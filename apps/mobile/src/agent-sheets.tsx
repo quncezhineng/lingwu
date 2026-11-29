@@ -40,11 +40,12 @@ import {
   Target,
 } from "./icons";
 import { InsightCard } from "./insight-card";
+import { InvestorProfileScreen } from "./investor-profile-screen";
 import { PreferencesScreen } from "./preferences-screen";
 import { FilesScreen } from "./screens";
 import { skillCatalog } from "./skill-catalog";
 import { TaskHubScreen } from "./task-hub";
-import { Button, colors, Field, HoverPressable, radius, Sheet, s } from "./ui";
+import { Button, colors, Field, HoverPressable, radius, SectionHeading, Sheet, s } from "./ui";
 import { WatchlistAddSheet } from "./watchlist";
 import { WatchlistHubScreen } from "./watchlist-hub";
 import { useWorkspace } from "./workspace";
@@ -667,6 +668,23 @@ function PreferencesSheet({ onClose }: { onClose: () => void }) {
             </View>
           </>
         )}
+      </View>
+      {/*
+        A1 投资档案与上方「称呼 / 风险偏好 / 期限 / 目标 / 关注方向」同属用户级设置，
+        因此并入本页展示；「我的」页的独立入口已移除，避免同一份数据两处进入。
+        投资档案自带「编辑」浮层与待审改动，纵向较长，用一条分隔线把它与偏好表单分开。
+      */}
+      <View
+        style={{
+          gap: 14,
+          marginTop: 22,
+          paddingTop: 20,
+          borderTopWidth: 1,
+          borderTopColor: colors.line,
+        }}
+      >
+        <SectionHeading title={t("investor.profileTitle")} />
+        <InvestorProfileScreen />
       </View>
     </Sheet>
   );

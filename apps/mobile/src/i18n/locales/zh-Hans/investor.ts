@@ -31,7 +31,6 @@ const investor = {
 
   // ── A1 投资档案：页面 ───────────────────────────────────
   "investor.profileTitle": "投资档案",
-  "investor.profileEntryDetail": "目标、风险约束与范围",
   "investor.profileIntro": "灵悟用它判断一次变化是否值得提醒你。每个字段都由你掌控。",
   "investor.profileMissingTitle": "以下字段还需要你确认",
   "investor.profileMissingDetail": "确认后，灵悟才会把它们作为判断变化的依据。",

@@ -22,7 +22,6 @@ export type Section =
   | "agent"
   | "channel"
   | "channels"
-  | "investor-profile"
   | "investor-consents"
   | "account";
 export interface Mail {

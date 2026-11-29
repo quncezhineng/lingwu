@@ -564,12 +564,6 @@ export function AccountScreen({
       </View>
       <Card style={{ paddingVertical: 4 }}>
         <LinkRow
-          icon={IdCard}
-          title={t("investor.profileTitle")}
-          detail={t("investor.profileEntryDetail")}
-          onPress={() => navigate("investor-profile")}
-        />
-        <LinkRow
           icon={ShieldCheck}
           title={t("investor.consentsTitle")}
           detail={t("investor.consentsEntryDetail")}

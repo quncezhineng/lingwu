@@ -68,7 +68,6 @@ import {
   X,
 } from "./icons";
 import { IdeasOverlay } from "./ideas-overlay";
-import { InvestorProfileScreen } from "./investor-profile-screen";
 import { IosStack } from "./ios-stack";
 import { type BotPreview, type HomePreviews, latestReplyPreview } from "./mobile-bots";
 import { MobileBotsHome } from "./mobile-bots-home";
@@ -1920,11 +1919,9 @@ function AgentHeader({
                                   ? t("details.settingsTitle")
                                   : section === "channels"
                                     ? t("app.navChannels")
-                                    : section === "investor-profile"
-                                      ? t("investor.profileTitle")
-                                      : section === "investor-consents"
-                                        ? t("investor.consentsTitle")
-                                        : t("app.navChat");
+                                    : section === "investor-consents"
+                                      ? t("investor.consentsTitle")
+                                      : t("app.navChat");
   return (
     <View
       style={{
@@ -2031,8 +2028,6 @@ function SecondarySection({
         return <ComputerScreen />;
       case "ideas":
         return <IdeasScreen />;
-      case "investor-profile":
-        return <InvestorProfileScreen />;
       case "investor-consents":
         return <ConsentCenterScreen />;
       default:

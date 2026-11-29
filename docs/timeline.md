@@ -5,6 +5,24 @@
 
 ## 变更记录
 
+### 2026-11-28 · 「投资档案」并入「称呼与投资偏好」，移除「我的」页独立入口
+
+**背景**
+
+用户要求把「我的 → 投资档案」的内容合并进「我的 → 称呼与投资偏好」，避免同一份用户级数据两处进入。
+
+**处理**
+
+- [agent-sheets.tsx](../apps/mobile/src/agent-sheets.tsx) `PreferencesSheet`：在偏好表单与「保存偏好 / 清空偏好」之下，用一条分隔线追加「投资档案」区块（`SectionHeading` + `InvestorProfileScreen`），四组字段展示、待审改动与「编辑」浮层原样保留，数据来源仍是 `/api/investor/profile`。
+- [account.tsx](../apps/mobile/src/account.tsx)：移除「投资档案」`LinkRow`，「我的」页保留「授权」入口。
+- 下线独立二级页：[agent-product.tsx](../apps/mobile/src/agent-product.tsx) 删除 `case "investor-profile"` 与顶栏标题分支；[index.ts](../packages/domain/src/index.ts) 的 `Section` 联合类型去掉 `"investor-profile"`。
+- i18n：删除不再使用的 `investor.profileEntryDetail`（en / zh-Hans 同步）。
+
+**说明**
+
+- 重叠字段采用「追加」策略：上方既有的「称呼 / 风险偏好 / 投资期限 / 目标 / 关注方向」保持不动（Agent 提示词取值链路不变），结构化投资档案追加在其下方。
+- 验证：`pnpm typecheck` 通过（root + mobile）；`biome check` 未见新增告警；`pnpm test` 1360 项中 2 项失败（`computer-e2b-desktop` 环境用例、`investor-api` 周末时钟用例），均为既有问题，与本次改动无关。
+
 ### 2026-11-28 · 修复频道对话产生的分析报告未归入频道：折叠长文产物缺失归属
 
 **背景**

@@ -141,7 +141,7 @@
 2. **可信状态三档**：`user_confirmed`（用户确认）/ `derived`（系统推断，可一键确认）/ `stale`（过期，需复核）。
 3. **模型只能提议，不能改写**：模型可产出 `ProfileChangeProposal`（如"你提到偏好低波动，是否更新风险偏好为稳健？"），用户确认后才落库；风险偏好、期限、禁止行业三项**强制确认**。
 4. **缺失显式提示**：未填风险偏好时，涉及适当性的分析必须显示"风险偏好未设置，无法判断适当性"，不得自行假设。
-5. **入口**：`我的 → 投资档案`；首次引导（onboarding）可作为可跳过的一步。
+5. **入口**：`我的 → 称呼与投资偏好`（投资档案作为该页下半部分的独立区块，与称呼 / 风险偏好等用户级偏好同页）；首次引导（onboarding）可作为可跳过的一步。
 
 **数据模型**
 
@@ -182,7 +182,7 @@ interface InvestmentProfile {
 
 **复用与落点**
 
-`packages/domain/src/investor.ts` 新增 `InvestmentProfile` schema；`apps/server/src/engine/` 新增 `investor-profile.ts` + 路由挂到已有 `/api/investor`；前端在 `apps/mobile/src/preferences-screen.tsx` 增入口。
+`packages/domain/src/investor.ts` 新增 `InvestmentProfile` schema；`apps/server/src/engine/` 新增 `investor-profile.ts` + 路由挂到已有 `/api/investor`；前端把 `apps/mobile/src/investor-profile-screen.tsx` 内嵌进 `apps/mobile/src/agent-sheets.tsx` 的「称呼与投资偏好」浮层（不再另设独立入口）。
 
 ---
 

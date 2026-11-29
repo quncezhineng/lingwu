@@ -33,7 +33,6 @@ const investor = {
 
   // ── A1 投资档案：页面 ───────────────────────────────────
   "investor.profileTitle": "Investment profile",
-  "investor.profileEntryDetail": "Goals, risk limits and scope",
   "investor.profileIntro":
     "The assistant uses this profile to judge whether a change matters to you. Every field stays under your control.",
   "investor.profileMissingTitle": "Some fields still need your confirmation",
