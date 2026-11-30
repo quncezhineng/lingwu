@@ -60,6 +60,8 @@ export interface AgentTask {
   parentTaskId?: string;
   delegatedBy?: string;
   assignedAgent?: string;
+  /** 终态结果已发布（发过通知、沉淀过记忆）的标记。维护任务据此跳过，避免重复拉取与重发。 */
+  publishedAt?: string;
 }
 export interface RunEvent {
   id: string;

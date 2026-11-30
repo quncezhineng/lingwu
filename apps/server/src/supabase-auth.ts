@@ -32,6 +32,18 @@ interface SupabaseErrorBody {
   error_description?: string;
 }
 
+/**
+ * 访问 Supabase 云端接口（`*.supabase.co`）的硬超时，用于登录/注册/验证码等
+ * 必须联网的动作。该域名走国外 CDN，国内不挂代理时会长时间无响应甚至永久挂起，
+ * 这里设上限保证「要么成功、要么快速报错」，不会把请求拖死。
+ * 取值偏宽松：实测该域名正常响应约 2~3 秒，登录这种关键动作宁可多等一会儿。
+ */
+const REMOTE_TIMEOUT_MS = 10_000;
+/** 纯展示资料（头像、昵称、签名地址）读取：超时更短，失败即降级，绝不阻塞工作区加载。 */
+const PROFILE_READ_TIMEOUT_MS = 4_000;
+/** 头像上传要传最多 5 MB 字节，给足时间，避免正常上传被超时打断。 */
+const AVATAR_UPLOAD_TIMEOUT_MS = 30_000;
+
 export class SupabaseAuth {
   constructor(
     private readonly url: string,
@@ -49,10 +61,13 @@ export class SupabaseAuth {
     init: RequestInit,
     fallbackMessage: string,
     preserveStatus = false,
+    timeoutMs = REMOTE_TIMEOUT_MS,
   ): Promise<T> {
     let response: Response;
     try {
-      response = await fetch(this.endpoint(path), init);
+      // 调用方已自带 signal 时以它为准；否则套上硬超时，防止云端无响应把请求挂死。
+      const signal = init.signal ?? AbortSignal.timeout(timeoutMs);
+      response = await fetch(this.endpoint(path), { ...init, signal });
     } catch {
       throw new AppError("Cannot reach the sign-in service. Try again shortly.", 503);
     }
@@ -207,7 +222,11 @@ export class SupabaseAuth {
         this.endpoint(
           `/rest/v1/user_profiles?id=eq.${encodeURIComponent(userId)}&select=nickname,bio,avatar_url&limit=1`,
         ),
-        { headers: this.jsonHeaders(this.serviceRoleKey) },
+        {
+          headers: this.jsonHeaders(this.serviceRoleKey),
+          // 展示资料读不到不影响登录，给个短超时快速降级即可。
+          signal: AbortSignal.timeout(PROFILE_READ_TIMEOUT_MS),
+        },
       );
       if (!response.ok) return undefined;
       const rows = (await response.json()) as {
@@ -269,6 +288,7 @@ export class SupabaseAuth {
         },
         "Could not upload your avatar.",
         true,
+        AVATAR_UPLOAD_TIMEOUT_MS,
       );
     } else if (input.removeAvatar) {
       avatarPath = null;
@@ -340,6 +360,8 @@ export class SupabaseAuth {
           body: JSON.stringify({ expiresIn: 3600 }),
         },
         "Could not sign the avatar.",
+        false,
+        PROFILE_READ_TIMEOUT_MS,
       );
       if (!payload.signedURL) return undefined;
       // Supabase 返回的是相对路径（/object/sign/...?token=...），需拼上

@@ -193,6 +193,25 @@ export class Store {
     return result.rows.map((row) => row.data as { owner: string; value: T });
   }
   /**
+   * 扫描「已成功但尚未发布结果」的任务 id（只取 owner/id，不取 data 正文）。
+   *
+   * 维护任务每 60 秒做一次补偿发布（进程在提交结果后崩溃的重启兜底）。正常运行时应为空：
+   * 任务发布后会在 publishOutcome 里打上 publishedAt 标记，这里在 SQL 层把它排除掉。
+   * 只取 id 而不取正文，是因为单条任务正文约 28KB，几十条即 ~1MB，慢网下整体传输会
+   * 超过 50 秒，既费 Egress 也会触发查询超时；按 id 逐条取用则单条可控、失败也只影响一条。
+   */
+  async scanPendingOutcomeTaskIds(): Promise<{ owner: string; id: string }[]> {
+    const result = await this.db.query(
+      `SELECT owner, id FROM records
+       WHERE kind='tasks' AND data->>'status'='succeeded' AND data->>'publishedAt' IS NULL
+       ORDER BY updated_at ASC`,
+    );
+    return result.rows.map((row) => {
+      const record = row as { owner: string; id: string };
+      return { owner: record.owner, id: record.id };
+    });
+  }
+  /**
    * 跨 owner 按 kind + id 取一条记录。
    *
    * 公开分享页访问者不知道记录属于谁，只能凭不可猜的随机 id 反查；

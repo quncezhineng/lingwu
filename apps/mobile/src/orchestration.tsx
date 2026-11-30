@@ -5,9 +5,9 @@ import {
   useContext,
   useEffect,
   useMemo,
-  useRef,
   useState,
 } from "react";
+import { AppState, Platform } from "react-native";
 import type { OrchestrationPlan } from "../../../packages/domain/src/orchestration";
 import { useWorkspace } from "./workspace";
 
@@ -23,43 +23,78 @@ interface OrchestrationContextValue {
   plans: OrchestrationPlan[];
   loading: boolean;
   error: string;
-  refresh: () => Promise<void>;
+  refresh: () => Promise<OrchestrationPlan[]>;
   /** 找到 parentTaskId 对应的最新编排计划。 */
   byParentTask: (parentTaskId: string) => OrchestrationPlan | undefined;
 }
 
 const OrchestrationContext = createContext<OrchestrationContextValue | null>(null);
 
-const POLL_MS = 2000;
+const ACTIVE_POLL_MS = 2_000;
+const IDLE_POLL_MS = 30_000;
+const ERROR_POLL_MS = 10_000;
+
+function nextPollDelay(plans: readonly OrchestrationPlan[], failed = false) {
+  if (failed) return ERROR_POLL_MS;
+  return plans.some((plan) => plan.status === "running") ? ACTIVE_POLL_MS : IDLE_POLL_MS;
+}
 
 export function OrchestrationProvider({ children }: { children: ReactNode }) {
   const { api } = useWorkspace();
   const [plans, setPlans] = useState<OrchestrationPlan[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
-  const timer = useRef<ReturnType<typeof setInterval> | null>(null);
 
   const refresh = useCallback(async () => {
     try {
       const list = await api.request<OrchestrationPlan[]>("/api/orchestrations");
       setPlans(list);
       setError("");
+      return list;
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
+      throw e;
     } finally {
       setLoading(false);
     }
   }, [api]);
 
-  // 首次加载 + 每 POLL_MS 轮询一次，跟踪进行中的编排直到终态。
+  // 编排进行中时高频轮询；空闲后自动退到低频，避免整个应用持续每 2 秒打一次接口。
   useEffect(() => {
+    const visible = () =>
+      AppState.currentState !== "background" &&
+      AppState.currentState !== "inactive" &&
+      (Platform.OS !== "web" || typeof document === "undefined" || !document.hidden);
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    let polling = false;
+    const schedule = (delay: number) => {
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(poll, delay);
+    };
+    const poll = () => {
+      if (!visible() || polling) return;
+      polling = true;
+      void refresh()
+        .then((next) => schedule(nextPollDelay(next)))
+        .catch(() => {
+          schedule(ERROR_POLL_MS);
+        })
+        .finally(() => {
+          polling = false;
+        });
+    };
     setLoading(true);
-    void refresh();
-    timer.current = setInterval(() => {
-      void refresh();
-    }, POLL_MS);
+    poll();
+    const subscription = AppState.addEventListener("change", (state) => {
+      if (state === "active") poll();
+    });
+    if (Platform.OS === "web" && typeof document !== "undefined")
+      document.addEventListener("visibilitychange", poll);
     return () => {
-      if (timer.current) clearInterval(timer.current);
+      if (timer) clearTimeout(timer);
+      subscription.remove();
+      if (Platform.OS === "web" && typeof document !== "undefined")
+        document.removeEventListener("visibilitychange", poll);
     };
   }, [refresh]);
 

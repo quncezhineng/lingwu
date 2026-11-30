@@ -8,6 +8,14 @@
 import type { Config } from "./config.ts";
 import { backgroundFailure } from "./log.ts";
 
+/**
+ * 访问 Supabase 云端接口（`*.supabase.co`）的硬超时。
+ *
+ * 日志/索引都是旁路写入，「写不进去」可以接受；但「一直等」不可接受——
+ * 国内不挂代理时该域名会长时间无响应，必须快速失败以免拖住主流程。
+ */
+const REMOTE_TIMEOUT_MS = 5_000;
+
 /** 一条操作行为日志。 */
 export interface AuditEntry {
   user_id: string;
@@ -47,6 +55,7 @@ export class SupabaseData {
           Prefer: "return=minimal",
         },
         body: JSON.stringify(row),
+        signal: AbortSignal.timeout(REMOTE_TIMEOUT_MS),
       });
       return response.ok;
     } catch {

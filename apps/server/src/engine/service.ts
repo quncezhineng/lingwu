@@ -279,12 +279,10 @@ export class AgentService {
       for (const { owner, value } of await this.actions.expireStale())
         await resolveTaskNotifications(this.db, owner, value.taskId);
       // Recover publications if the process exited after committing an outcome.
-      // publishOutcome 只处理 status==='succeeded' 的任务，因此只扫描该状态，
-      // 避免每次维护都把全量 tasks 拉回——与 worker 的状态过滤同源优化。
-      for (const { owner, value } of await this.db.scanByStatuses<AgentTask>("tasks", [
-        "succeeded",
-      ]))
-        await this.publishOutcome(owner, value);
+      // 只取「已成功且未打发布标记」的任务 id：正常情况为空，重启补偿也只拉少量数据。
+      // 已发布的任务在 publishOutcome 里打了 publishedAt，因此不再被反复拉回。
+      for (const { owner, id } of await this.db.scanPendingOutcomeTaskIds())
+        await this.publishOutcome(owner, { id });
       for (const { owner, value } of await this.db.scan<Monitor>("monitors"))
         await this.activateMonitor(owner, value);
       for (const { owner, value } of await this.db.scan<PriceAlertRecord>("price_alerts")) {
@@ -1889,11 +1887,14 @@ export class AgentService {
       plan: task.plan.map((s) => ({ ...s, status: "succeeded" as const })),
     };
   }
-  private async publishOutcome(owner: string, saved: AgentTask) {
+  private async publishOutcome(owner: string, saved: { id: string }) {
     const task = await this.getTask(owner, saved.id);
     // 编排子任务/父任务是中间产物：不逐条发通知，由父任务 finalize 后统一通知。
     // 父任务停在 waiting_input 等待子任务时，也不发「需要输入」的误导通知。
-    if (task.orchestrationId) return;
+    if (task.orchestrationId) {
+      await this.markOutcomePublished(owner, task);
+      return;
+    }
     if (task.status === "succeeded") {
       await this.notify(
         owner,
@@ -1988,6 +1989,27 @@ export class AgentService {
         { status: "active", error: task.error },
         { status: "paused" },
       );
+    // 发布成功后再打标记，避免维护任务每 60 秒把历史成功任务整体拉回重发。
+    await this.markOutcomePublished(owner, task);
+  }
+
+  /**
+   * 给已发布的任务打上 publishedAt 标记。
+   *
+   * 维护任务每 60 秒扫描一次「已成功且无标记」的任务做补偿发布；不标记的话，就会把几十条
+   * 历史成功任务（每条约 28KB、合计 ~1MB）反复拉回重发——虽然幂等但很费 Egress，慢网下还会
+   * 因单次传输超过查询超时而持续报错。标记失败不影响本次发布结果，因此吞掉错误。
+   */
+  private async markOutcomePublished(owner: string, task: AgentTask): Promise<void> {
+    await this.db
+      .compareAndSwap(
+        owner,
+        "tasks",
+        task.id,
+        { status: task.status },
+        { publishedAt: new Date().toISOString() },
+      )
+      .catch(() => undefined);
   }
 
   // ─── 多 Agent 编排（M2）───
