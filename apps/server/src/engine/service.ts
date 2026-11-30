@@ -279,7 +279,11 @@ export class AgentService {
       for (const { owner, value } of await this.actions.expireStale())
         await resolveTaskNotifications(this.db, owner, value.taskId);
       // Recover publications if the process exited after committing an outcome.
-      for (const { owner, value } of await this.db.scan<AgentTask>("tasks"))
+      // publishOutcome 只处理 status==='succeeded' 的任务，因此只扫描该状态，
+      // 避免每次维护都把全量 tasks 拉回——与 worker 的状态过滤同源优化。
+      for (const { owner, value } of await this.db.scanByStatuses<AgentTask>("tasks", [
+        "succeeded",
+      ]))
         await this.publishOutcome(owner, value);
       for (const { owner, value } of await this.db.scan<Monitor>("monitors"))
         await this.activateMonitor(owner, value);

@@ -167,6 +167,32 @@ export class Store {
     return result.rows.map((row) => row.data as { owner: string; value: T });
   }
   /**
+   * 跨 owner 按 kind + 状态列表扫描，用于 worker 只拾取「可能需要处理」的任务。
+   *
+   * 为什么不直接用 scan：worker 每 1 秒轮询一次，若每次都把全量 tasks（含已完成/
+   * 失败/暂停的历史记录）从数据库拉回，单条 891KB × 86400 次/天 ≈ 77GB/天的出网流量，
+   * 会很快耗尽 Supabase 的 Egress 配额。这里把终态记录过滤在 SQL 层，只返回活跃状态
+   * （queued/scheduled/running/waiting_approval）的少量记录，流量降到接近零。
+   *
+   * 时间相关的二次过滤（scheduled 是否到点、running 租约是否过期）仍由调用方在 JS 层做，
+   * 因为那部分逻辑依赖当前时间且需要和 inFlight 集合联动，放 SQL 里反而不直观。
+   */
+  async scanByStatuses<T>(
+    kind: string,
+    statuses: string[],
+  ): Promise<{ owner: string; value: T }[]> {
+    if (statuses.length === 0) return [];
+    const placeholders = statuses.map((_, i) => `$${i + 2}`).join(",");
+    const result = await this.db.query(
+      `SELECT jsonb_build_object('owner',owner,'value',data) AS data
+       FROM records
+       WHERE kind=$1 AND data->>'status' IN (${placeholders})
+       ORDER BY updated_at ASC`,
+      [kind, ...statuses],
+    );
+    return result.rows.map((row) => row.data as { owner: string; value: T });
+  }
+  /**
    * 跨 owner 按 kind + id 取一条记录。
    *
    * 公开分享页访问者不知道记录属于谁，只能凭不可猜的随机 id 反查；
@@ -393,6 +419,19 @@ export function createPool(connectionString: string) {
   const pool = new pg.Pool({
     connectionString,
     max: 5,
+    // 连接池超时策略：长跑的服务（如本机 dev 连续跑数小时）里，池中的连接可能被
+    // 代理（Stash/Clash 的 TUN 模式）或 NAT 静默掐断，表现为连接还在但发出去没有回音。
+    // 没有超时的话，请求会一直挂在等连接/等结果上，前端就停在「正在打开你的工作区…」。
+    // 下面四项让坏连接被主动发现并回收，而不是无限等待：
+    // · connectionTimeoutMillis：等不到空闲连接就报错，别把请求永远挂起。
+    // · idleTimeoutMillis：空闲超过 30s 的连接主动关闭，下次用时重建（回收被掐断的旧连接）。
+    // · keepAlive：开 TCP keepalive，让内核帮我们探测对端是否已经失联。
+    // · query_timeout / statement_timeout：单条查询的上限，避免慢查询占死连接。
+    connectionTimeoutMillis: 10_000,
+    idleTimeoutMillis: 30_000,
+    keepAlive: true,
+    query_timeout: 15_000,
+    statement_timeout: 15_000,
     // 远程库默认启用 TLS，粘贴 Supabase 连接串即可跑通；想改成严格校验 CA，
     // 在连接串里显式加 `?sslmode=verify-full` 覆盖此默认值即可。
     ...(needsDefaultTls(connectionString) ? { ssl: { rejectUnauthorized: false } } : {}),

@@ -28,6 +28,21 @@ export class TaskWorker {
   // Tasks this worker has started and not yet settled, including ones still being claimed.
   private inFlight = new Set<string>();
   lastTickAt?: string;
+  /**
+   * worker 只关心处于活跃状态的任务：
+   * - queued：等待执行
+   * - scheduled：到点后需要执行
+   * - running：租约过期需要重新拾取
+   * - waiting_approval：等待用户审批
+   * 终态任务（succeeded/failed/cancelled/paused）永远不会被 worker 拾取，
+   * 不需要每次轮询都拉回——这是避免 Supabase Egress 超标的关键优化。
+   */
+  private static readonly ACTIVE_STATUSES = [
+    "queued",
+    "scheduled",
+    "running",
+    "waiting_approval",
+  ] as const;
   constructor(
     private readonly db: Store,
     private readonly execute: TaskHandler,
@@ -75,7 +90,12 @@ export class TaskWorker {
     this.lastTickAt = new Date(this.now()).toISOString();
     const started: Promise<void>[] = [];
     try {
-      const records = await this.db.scan<AgentTask>("tasks");
+      // 只拉取活跃状态的任务，避免每次轮询都把全量历史任务（含已完成/失败/暂停）
+      // 从数据库传回——这是控制 Supabase Egress 的核心优化。
+      const records = await this.db.scanByStatuses<AgentTask>(
+        "tasks",
+        [...TaskWorker.ACTIVE_STATUSES],
+      );
       // 严格 FIFO：按入队时间（enqueuedAt，缺省回退 createdAt）升序拾取。
       // 稳定排序保证入队时间相同的任务（老数据无 enqueuedAt）仍按 scan 的
       // updated_at ASC 保持原有相对顺序；暂停/恢复不修改 enqueuedAt，
