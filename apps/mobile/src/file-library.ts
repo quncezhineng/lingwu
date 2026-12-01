@@ -96,8 +96,10 @@ export const UNASSIGNED_AGENT_ID = "unassigned";
  * 后台定时生成的每日市场简报、计划类任务、以及多 Agent 编排的根任务。
  * 这些任务创建时不带 threadId（只有对话内 delegate 才有），
  * 但产物实际由系统智能体「小悟」统筹完成，分组时兜底归入小悟名下。
+ *
+ * 导出给「任务」列表复用，保证产物与任务的归属口径一致。
  */
-function isSystemProducedTask(
+export function isSystemProducedTask(
   task: { kind?: AgentTask["kind"]; orchestrationId?: string } | undefined,
 ): boolean {
   if (!task) return false;

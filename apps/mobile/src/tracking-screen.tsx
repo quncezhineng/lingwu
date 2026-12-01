@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { ActivityIndicator, Pressable, useWindowDimensions, View } from "react-native";
 import type { Monitor } from "../../../packages/domain/src/agent";
 import { goalsEnabled } from "../../../packages/domain/src/features";
+import { useAgentSpace } from "./agent-space";
 import {
   AgentStatus,
   GOAL_CATEGORIES,
@@ -16,6 +17,7 @@ import {
 } from "./agent-ui";
 import { useAgentWorkspace } from "./agent-workspace";
 import { Text } from "./app-text";
+import { monitorOwnerId } from "./bot-resources";
 import { CardGrid } from "./card-grid";
 import { activeLocaleTag, type TranslationKey, useTranslation } from "./i18n";
 import { statusLabel } from "./i18n/translate";
@@ -475,9 +477,12 @@ export function TrackingScreen({
 }) {
   const { t } = useTranslation();
   const { data } = useAgentWorkspace();
+  const { agents } = useAgentSpace();
   const { open } = useWorkspace();
   const { width } = useWindowDimensions();
   const [filter, setFilter] = useState<TrackingFilter>("all");
+  // 归属分类（按智能体）：与「记忆」「资料」页同一套交互——点 chip 只看这一类，再点一次回到全部。
+  const [owner, setOwner] = useState<string | null>(null);
   const [composer, setComposer] = useState<ComposerStep>();
   const [selectedGoal, setSelectedGoal] = useState<string>();
   const [selectedMonitor, setSelectedMonitor] = useState<string>();
@@ -489,6 +494,33 @@ export function TrackingScreen({
   const orderedGoalTracks = useStableOrder(view?.goalTracks ?? [], goalTrackKey);
   const orderedReminders = useStableOrder(view?.reminders ?? [], reminderKey);
   const orderedStandalone = useStableOrder(view?.standaloneReminders ?? [], reminderKey);
+  // 自动化卡片按归属的智能体聚合，作为可点击的分类筛选（与「记忆」「资料」页同一套交互）。
+  const agentNameById = useMemo(
+    () => new Map(agents.map((agent) => [agent.id, agent.name])),
+    [agents],
+  );
+  const reminderOwners = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const item of orderedReminders) {
+      const id = monitorOwnerId(item, agents);
+      counts.set(id, (counts.get(id) ?? 0) + 1);
+    }
+    const order = [...agents.map((agent) => agent.id), ""];
+    return order
+      .filter((id) => (counts.get(id) ?? 0) > 0)
+      .map((id) => ({
+        id,
+        name: agentNameById.get(id) ?? t("agent.taskScopeOther"),
+        count: counts.get(id) ?? 0,
+      }));
+  }, [orderedReminders, agents, agentNameById, t]);
+  // 选中的分类可能因提醒被删除而消失，自动退回「全部」，避免停在空列表上。
+  const activeOwner =
+    owner !== null && reminderOwners.some((entry) => entry.id === owner) ? owner : null;
+  const visibleReminders =
+    activeOwner === null
+      ? orderedReminders
+      : orderedReminders.filter((item) => monitorOwnerId(item, agents) === activeOwner);
   const goal = data?.goals.find((item) => item.id === selectedGoal);
   const monitor = data?.monitors.find((item) => item.id === selectedMonitor);
   const monitorToEdit = data?.monitors.find((item) => item.id === editingMonitor);
@@ -730,20 +762,76 @@ export function TrackingScreen({
       )}
 
       {!showGoals ? (
-        <CardGrid
-          items={orderedReminders}
-          minColumnWidth={CARD_GRID_MIN}
-          maxColumns={CARD_GRID_MAX}
-          getKey={(item) => item.id}
-          trailing={<NewAutomationCard onPress={startNew} />}
-          render={(item) => (
-            <TrackingRow
-              monitor={item}
-              onOpen={() => setSelectedMonitor(item.id)}
-              onEdit={() => setEditingMonitor(item.id)}
-            />
+        <View style={{ gap: 12 }}>
+          {/*
+           * 归属分类：芯片列出每个智能体名下的自动化条数，点一颗只看该智能体，
+           * 再点一次（或点「全部」）恢复完整列表。只有一个归属时不出现，避免多余噪音。
+           */}
+          {reminderOwners.length > 1 && (
+            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+              {[
+                {
+                  id: null as string | null,
+                  name: t("agent.filterAll"),
+                  count: orderedReminders.length,
+                },
+                ...reminderOwners,
+              ].map((entry) => {
+                const active = activeOwner === entry.id;
+                return (
+                  <Pressable
+                    key={entry.id ?? "all"}
+                    accessibilityRole="button"
+                    accessibilityLabel={`${entry.name} · ${entry.count}`}
+                    accessibilityState={{ selected: active }}
+                    onPress={() => setOwner(active ? null : entry.id)}
+                    style={({ pressed }) => [
+                      s.card,
+                      {
+                        flexDirection: "row",
+                        alignItems: "center",
+                        gap: 7,
+                        paddingHorizontal: 11,
+                        paddingVertical: 7,
+                        borderColor: active ? colors.primary : colors.line,
+                        backgroundColor: active
+                          ? colors.sky
+                          : pressed
+                            ? colors.surface
+                            : colors.paper,
+                      },
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        s.small,
+                        { fontWeight: "600", color: active ? colors.primary : colors.text },
+                      ]}
+                    >
+                      {entry.name}
+                    </Text>
+                    <Text style={[s.small, { color: colors.muted }]}>{entry.count}</Text>
+                  </Pressable>
+                );
+              })}
+            </View>
           )}
-        />
+          <CardGrid
+            items={visibleReminders}
+            minColumnWidth={CARD_GRID_MIN}
+            maxColumns={CARD_GRID_MAX}
+            getKey={(item) => item.id}
+            trailing={<NewAutomationCard onPress={startNew} />}
+            render={(item) => (
+              <TrackingRow
+                monitor={item}
+                ownerName={agentNameById.get(monitorOwnerId(item, agents))}
+                onOpen={() => setSelectedMonitor(item.id)}
+                onEdit={() => setEditingMonitor(item.id)}
+              />
+            )}
+          />
+        </View>
       ) : !hasAny ? (
         <Empty
           icon={Target}

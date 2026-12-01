@@ -30,6 +30,7 @@ import { AssistantResponse } from "./assistant-response";
 import { CardGrid } from "./card-grid";
 import { useChannels } from "./channels";
 import { fileTypeName } from "./file-kind";
+import { isSystemProducedTask } from "./file-library";
 import { activeLocaleTag, type TranslationFn, type TranslationKey, useTranslation } from "./i18n";
 import {
   artifactTitle,
@@ -283,6 +284,7 @@ export function TaskCard({
   task,
   compact = false,
   stacked = false,
+  ownerName,
   onOpen,
   showGoal = goalsEnabled,
 }: {
@@ -290,6 +292,8 @@ export function TaskCard({
   compact?: boolean;
   /** 纵向布局（图标在上、文字在下），用于双列网格；默认横向布局用于窄列表。 */
   stacked?: boolean;
+  /** 传入选中的智能体名时，在状态/时间这一行的右侧标注这条任务归属的智能体。 */
+  ownerName?: string;
   onOpen?: () => void;
   showGoal?: boolean;
 }) {
@@ -394,9 +398,25 @@ export function TaskCard({
             {chevron}
           </View>
           {title}
-          <View style={{ flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
-            {status}
-            {stampText}
+          <View
+            style={{
+              flexDirection: "row",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: 8,
+            }}
+          >
+            <View
+              style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 8 }}
+            >
+              <View
+                style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 8 }}
+              >
+                {status}
+                {stampText}
+              </View>
+            </View>
+            {!!ownerName && <Chip>{ownerName}</Chip>}
           </View>
           {goal && (
             <Text
@@ -419,9 +439,32 @@ export function TaskCard({
           {iconBox}
           <View style={{ flex: 1, minWidth: 0, gap: 9 }}>
             {title}
-            <View style={{ flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
-              {status}
-              {stampText}
+            <View
+              style={{
+                flexDirection: "row",
+                alignItems: "center",
+                justifyContent: "space-between",
+                gap: 8,
+              }}
+            >
+              <View
+                style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 8 }}
+              >
+                <View
+                  style={{
+                    flex: 1,
+                    minWidth: 0,
+                    flexDirection: "row",
+                    alignItems: "center",
+                    flexWrap: "wrap",
+                    gap: 8,
+                  }}
+                >
+                  {status}
+                  {stampText}
+                </View>
+              </View>
+              {!!ownerName && <Chip>{ownerName}</Chip>}
             </View>
             {goal && (
               <Text
@@ -493,12 +536,15 @@ function matchesTaskFilter(task: AgentTask, filter: TaskFilter) {
  *   1. `input.channelId` —— 频道投研任务的显式标记；
  *   2. `threadId` 精确等于某个 Agent 的 threadId —— 对话里委派的任务；
  *   3. `threadId` 以 `${channelId}:` 开头 —— 频道对话给成员线程生成的 id；
- *   4. `assignedAgent` —— 多 Agent 编排时的执行方（可能是 id / threadId / 模板名）。
- * 都对不上就归到空串，界面上显示为「其它」，避免任务在选择分类后消失。
+ *   4. `assignedAgent` —— 多 Agent 编排时的执行方（可能是 id / threadId / 模板名）；
+ *   5. 没有线程、也没匹配到任何 Agent/频道时，若是系统智能体「小悟」统筹产出的任务
+ *      （后台市场简报 / 计划任务 / 多 Agent 编排根任务），归到小悟名下——与「资料」页
+ *      共用 `isSystemProducedTask`，避免这类任务被笼统显示成「账户级」。
+ * 仍对不上才归到空串，界面上显示为「账户级」，避免任务在选择分类后消失。
  */
 function taskOwnerId(
   task: AgentTask,
-  agents: readonly { id: string; threadId: string; template?: string }[],
+  agents: readonly { id: string; threadId: string; template?: string; system?: boolean }[],
   channels: readonly { id: string }[],
 ): string {
   const channelId = typeof task.input?.channelId === "string" ? task.input.channelId : "";
@@ -520,6 +566,11 @@ function taskOwnerId(
       (agent) => agent.id === value || agent.threadId === value || agent.template === value,
     );
     if (byDeclared) return byDeclared.id;
+  }
+  // 无线程的系统级产出（简报 / 计划 / 编排根任务）归到系统智能体「小悟」，而非「账户级」。
+  if (!threadId && isSystemProducedTask(task)) {
+    const systemAgent = agents.find((agent) => agent.system);
+    if (systemAgent) return systemAgent.id;
   }
   return "";
 }
@@ -663,7 +714,13 @@ export function AgentActivityScreen() {
         minColumnWidth={280}
         maxColumns={3}
         getKey={(task) => task.id}
-        render={(task) => <TaskCard task={task} stacked />}
+        render={(task) => (
+          <TaskCard
+            task={task}
+            stacked
+            ownerName={ownerName.get(taskOwnerId(task, agents, channels))}
+          />
+        )}
       />
       {!tasks.length && (
         <Empty
@@ -2748,9 +2805,15 @@ export function MonitorForm({
   const { t } = useTranslation();
   const { workspace } = useWorkspace();
   const { data, mutate } = useAgentWorkspace();
+  const { agents } = useAgentSpace();
   const [linkedGoalId, setLinkedGoalId] = useState(goalId ?? monitor?.goalId);
   const linkedGoal = linkedGoalId
     ? data?.goals.find((goal) => goal.id === linkedGoalId)
+    : undefined;
+  // 提醒归属的智能体：为空表示不指定，提醒任务留在系统默认智能体名下。
+  const [assignedAgentId, setAssignedAgentId] = useState<string | undefined>(monitor?.agentId);
+  const assignedAgent = assignedAgentId
+    ? agents.find((agent) => agent.id === assignedAgentId)
     : undefined;
   const linkableGoals = (data?.goals ?? []).filter(
     (goal) => goal.status !== "completed" || goal.id === linkedGoalId,
@@ -2830,6 +2893,7 @@ export function MonitorForm({
         schedule,
         ...(schedule === "interval" ? {} : { timeOfDay }),
         ...(schedule === "weekly" ? { weekday } : {}),
+        agentId: assignedAgentId ?? null,
         ...(goalsEnabled
           ? {
               goalId: linkedGoalId ?? null,
@@ -2846,6 +2910,34 @@ export function MonitorForm({
   }
   return (
     <Card style={{ gap: 2 }}>
+      <View style={{ gap: 9, marginBottom: 16 }}>
+        <Text style={s.small}>{t("agent.reminderAgentLabel")}</Text>
+        <View style={[s.row, { gap: 7, flexWrap: "wrap" }]}>
+          <Button small primary={!assignedAgentId} onPress={() => setAssignedAgentId(undefined)}>
+            {t("agent.reminderAgentNone")}
+          </Button>
+          {agents.map((agent) => (
+            <Button
+              small
+              primary={assignedAgentId === agent.id}
+              key={agent.id}
+              onPress={() => setAssignedAgentId(agent.id)}
+            >
+              {agent.name}
+            </Button>
+          ))}
+        </View>
+        {assignedAgent && (
+          <View
+            style={[s.row, { gap: 8, padding: 11, borderRadius: 8, backgroundColor: colors.sky }]}
+          >
+            <Users size={16} color={colors.primaryStrong} />
+            <Text style={[s.small, { flex: 1, color: colors.primaryStrong }]}>
+              {t("agent.reminderAgentContext", { agent: assignedAgent.name })}
+            </Text>
+          </View>
+        )}
+      </View>
       {goalsEnabled && (
         <>
           <View style={{ gap: 9, marginBottom: 16 }}>
@@ -3097,13 +3189,16 @@ export function MonitorForm({
  * 统一追踪行：目标与提醒共用同一版式（图标 + 标题 + 一行说明 + 类型标签）。
  * 提醒额外保留启停开关与行内编辑；停止 / 立即检查等操作下沉到详情浮层，
  * 合并后列表不再挂「上次检查 + 停止」底栏，视觉噪音更低。
+ * `ownerName` 传入选中的智能体名时，在卡片右下角额外标注这条自动化的归属智能体。
  */
 export function TrackingRow({
   monitor,
+  ownerName,
   onOpen,
   onEdit,
 }: {
   monitor: Monitor;
+  ownerName?: string;
   onOpen: () => void;
   onEdit: () => void;
 }) {
@@ -3188,6 +3283,12 @@ export function TrackingRow({
           </Pressable>
         </View>
       </View>
+      {/* 归属智能体标注固定放卡片右下角，不占标题行，避免挤压标题。 */}
+      {!!ownerName && (
+        <View style={{ flexDirection: "row", justifyContent: "flex-end" }}>
+          <Chip>{ownerName}</Chip>
+        </View>
+      )}
       <ErrorNotice error={error} />
     </Card>
   );

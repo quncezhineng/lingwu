@@ -86,6 +86,8 @@ export interface Monitor {
   /** Optional goal context. A reminder remains a Monitor; this only groups it in the UI. */
   goalId?: string;
   milestoneId?: string;
+  /** Optional Agent ownership (= agentSpaceSchema.agents[].id). The reminder shows on that Agent's task board. */
+  agentId?: string;
   title: string;
   /** 用户希望关注的内容；为空时回退到触发条件文案。 */
   description?: string;
@@ -278,6 +280,8 @@ export const monitorInputSchema = z
     weekday: z.number().int().min(1).max(7).optional(),
     goalId: z.string().min(1).max(200).nullable().optional(),
     milestoneId: z.string().min(1).max(200).nullable().optional(),
+    /** 归属智能体（AgentDefinition.id）；为空表示跟随系统默认智能体。 */
+    agentId: z.string().min(1).max(200).nullable().optional(),
   })
   .superRefine((v, c) => {
     if (v.goalId === null && v.milestoneId)

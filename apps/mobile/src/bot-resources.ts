@@ -1,16 +1,43 @@
 import type { Artifact } from "../../../packages/domain/src";
-import type { AgentWorkspace } from "../../../packages/domain/src/agent";
+import type { AgentTask, AgentWorkspace, Monitor } from "../../../packages/domain/src/agent";
 import type { AgentDefinition } from "./agent-space-model";
+
+/** 任务显式声明的归属智能体 id（独立入口 / 编排子任务写在 input.agentId）。 */
+export function taskAgentId(task: Pick<AgentTask, "input">): string {
+  const value = task.input?.agentId;
+  return typeof value === "string" ? value.trim() : "";
+}
+
+/**
+ * 自动化（提醒）归属的智能体 id。
+ *
+ * 规则与「不指定 = 跟随系统默认智能体」保持一致：
+ *   1. 提醒显式写了 `agentId`，且该 Agent 仍存在 → 用它（历史脏数据指向已删除的 Agent 时忽略）；
+ *   2. 未显式声明 → 归到系统默认智能体 —— 未指定归属的提醒本来就落在系统智能体名下。
+ * 找不到系统智能体时返回空串，调用方按「账户级」兜底。
+ */
+export function monitorOwnerId(
+  monitor: Pick<Monitor, "agentId">,
+  agents: readonly { id: string; system: boolean }[],
+): string {
+  const declared = typeof monitor.agentId === "string" ? monitor.agentId.trim() : "";
+  if (declared && agents.some((agent) => agent.id === declared)) return declared;
+  return agents.find((agent) => agent.system)?.id ?? "";
+}
 
 /** Keep the Bot overview and its independent resource pages on the same scope. */
 export function selectBotResources(
-  bot: Pick<AgentDefinition, "system" | "threadId">,
+  bot: Pick<AgentDefinition, "system" | "threadId"> & { id?: string },
   data?: Pick<AgentWorkspace, "tasks" | "artifacts" | "monitors">,
   files: readonly Artifact[] = [],
 ) {
-  const tasks = (data?.tasks ?? []).filter(
-    (task) => task.threadId === bot.threadId || (!task.threadId && bot.system),
-  );
+  const tasks = (data?.tasks ?? []).filter((task) => {
+    if (task.threadId === bot.threadId) return true;
+    // 独立入口创建的提醒任务不带 threadId，用 input.agentId 显式归属某个 Agent。
+    const owner = taskAgentId(task);
+    if (owner) return owner === bot.id;
+    return !task.threadId && bot.system;
+  });
   const taskIds = new Set(tasks.map((task) => task.id));
   const fileIds = new Set(tasks.flatMap((task) => task.artifactIds));
   return {

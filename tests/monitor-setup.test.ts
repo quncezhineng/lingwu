@@ -63,6 +63,60 @@ test("properly configured reminders still pause and resume normally", async () =
   assert.equal((await db.get<Monitor>(owner, "monitors", monitor.id))?.status, "active");
 });
 
+test("a reminder can be handed to a specific Agent", async () => {
+  await db.put(owner, "agent-settings", {
+    id: "space",
+    version: 1,
+    currentAgentId: "watcher-1",
+    agents: [
+      {
+        id: "watcher-1",
+        threadId: "thread-watcher",
+        template: "general",
+        name: "Watcher",
+        role: "观察员",
+        persona: "盯盘",
+        avatar: "orb",
+        system: false,
+        threadExists: true,
+        createdAt: new Date().toISOString(),
+        skills: [],
+        installedSkills: [],
+        customSkills: [],
+      },
+    ],
+    preferences: { name: "", risk: "", markets: [], areas: [], goal: "", horizon: "" },
+    onboardingDone: true,
+    onboardingStep: 4,
+  });
+  const response = await request("/monitors", {
+    title: "Handed to an Agent",
+    url: "sample://availability",
+    condition: "change",
+    intervalMinutes: 1,
+    agentId: "watcher-1",
+  });
+  assert.equal(response.status, 201);
+  const monitor = (await response.json()) as Monitor;
+  assert.equal(monitor.agentId, "watcher-1");
+  const task = await db.get<AgentTask>(owner, "tasks", monitor.taskId);
+  // 提醒任务带到目标智能体名下：input.agentId 决定它出现在哪个 Agent 的「任务」页。
+  assert.equal(task?.input.agentId, "watcher-1");
+  // 不写对话 threadId，避免它混进该智能体的对话线程。
+  assert.equal(task?.threadId, undefined);
+});
+
+test("a reminder cannot be handed to an unknown Agent", async () => {
+  const response = await request("/monitors", {
+    title: "Handed to a ghost",
+    url: "sample://availability",
+    condition: "change",
+    intervalMinutes: 1,
+    agentId: "ghost-agent",
+  });
+  assert.equal(response.status, 404);
+});
+
 test("a monitor belonging to another owner cannot complete a legacy task's setup", async () => {
   const monitor = await server.agent.createMonitor("another-user", {
     title: "Private reminder",

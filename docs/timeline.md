@@ -5,6 +5,46 @@
 
 ## 变更记录
 
+### 2026-12-01 · 「任务与自动化 → 自动化」：卡片标注归属智能体，并按智能体分类切换
+
+**背景**
+
+「任务与自动化」的「自动化」列表（[tracking-screen.tsx](../apps/mobile/src/tracking-screen.tsx)），会把所有
+自动化（提醒）平铺在一个网格里。当多个 Agent 都在跑自动化时，用户看不出某条自动化到底属于谁，
+也没法只看某一个智能体的自动化。用户要求参照「记忆」「资料」页的分类交互，按智能体把自动化分类查看。
+
+**处理**
+
+- 新增权威纯函数 `monitorOwnerId`（[bot-resources.ts](../apps/mobile/src/bot-resources.ts)）判断某条自动化的归属：
+  1. 自动化显式写了 `agentId` 且该 Agent 仍存在 → 用它；
+  2. 未显式声明（或指向已删除的 Agent）→ 归到系统默认智能体（与创建表单「不指定 = 交给系统默认智能体」一致）；
+  3. 找不到系统智能体 → 返回空串，按「账户级」兜底。
+  卡片标注与分类筛选共用这一个函数，口径不会走偏。
+- 自动化卡片本体（`TrackingRow`，[agent-ui.tsx](../apps/mobile/src/agent-ui.tsx)）新增可选 `ownerName`，
+  **卡片右下角**渲染一枚归属智能体名的 chip；自动化列表按归属聚合出「全部 + 各智能体」的分类 chip 行，
+  点一颗只看该智能体、再点一次（或点「全部」）恢复完整列表。交互与「记忆」「资料」页保持一致。
+- 仅当归属种类 > 1 时才显示分类行（只有系统智能体时不出现，避免多余噪音）；选中的分类因自动化被删除而消失时，
+  自动退回「全部」，不会停在空列表上。
+- 复用既有 i18n key（`agent.filterAll` / `agent.taskScopeOther` / `agent.remindersTab`），**未新增文案**。
+- 同一处风格也补到「任务与自动化 → 任务」列表：任务卡片（`TaskCard`）新增可选 `ownerName`，
+  在任务卡片的**状态/时间行右侧**标注该任务归属的智能体，让归属与时间显示在同一行。
+- 修正任务归属：系统智能体「小悟」统筹产出、但没带对话线程的任务（后台市场简报 / 计划任务 /
+  多 Agent 编排根任务）原先在「任务」列表里被判成空归属、显示成「账户级」。现复用「资料」页的
+  `isSystemProducedTask`（[file-library.ts](../apps/mobile/src/file-library.ts)，已导出）把这批任务归到小悟名下，
+  产物与任务的归属口径一致。
+
+**说明**
+
+- 该分类与卡片标注建立在「新建提醒可指定归属智能体」之上（提醒的 `agentId` 会复制到对应 `AgentTask`，
+  并显示在该智能体详情页的「任务」板块）。
+- `GoalsScreen`（`goalsEnabled = false` 时不渲染的旧路径）内的 `TrackingRow` 未传 `ownerName`，暂不标注。
+
+**验证**
+
+- `pnpm typecheck` 通过；`npx biome check` 四文件零错误。
+- `tests/monitor-setup.test.ts` + `apps/mobile/test/bot-resources.test.ts` + `apps/mobile/test/i18n.test.ts`
+  共 28 项全部通过（含新增的 `monitorOwnerId` 归属用例）。
+
 ### 2026-11-30 · 降低首页与对话页的后台自刷新压力：空闲时停止高频轮询
 
 **现象**

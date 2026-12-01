@@ -1053,7 +1053,10 @@ export class AgentService {
     const input = monitorInputSchema.parse(raw);
     const goalId = input.goalId ?? undefined;
     const milestoneId = input.milestoneId ?? undefined;
+    const agentId = input.agentId ?? undefined;
     await this.validateMonitorGoal(owner, goalId, milestoneId);
+    if (agentId && !(await resolveAgentForAssignment(this.db, owner, agentId)))
+      throw new AppError("Agent not found", 404);
     if (input.condition === "price_below") {
       input.currency = resolveMonitorCurrency(input);
       if (!input.currency) throw new AppError("Choose CNY, HKD or USD for this price watch", 422);
@@ -1077,20 +1080,26 @@ export class AgentService {
         kind: "monitor",
         title: input.title,
         prompt: `Watch ${input.url} for ${input.condition}${input.value ? `: ${input.value}` : ""}${input.description ? `. Context: ${input.description}` : ""}`,
-        input: { monitorId: id },
+        input: { monitorId: id, ...(agentId ? { agentId } : {}) },
         ...(goalId ? { goalId } : {}),
         ...(milestoneId ? { milestoneId } : {}),
       },
       `monitor:${id}`,
       true,
     );
-    const { goalId: _goalId, milestoneId: _milestoneId, ...monitorInput } = input;
+    const {
+      goalId: _goalId,
+      milestoneId: _milestoneId,
+      agentId: _agentId,
+      ...monitorInput
+    } = input;
     const monitor: Monitor = {
       id,
       taskId: task.id,
       ...monitorInput,
       ...(goalId ? { goalId } : {}),
       ...(milestoneId ? { milestoneId } : {}),
+      ...(agentId ? { agentId } : {}),
       status: "active",
       nextCheckAt: date(),
       checks: 0,
@@ -1117,6 +1126,9 @@ export class AgentService {
           : undefined;
     if (milestoneId && !goalId) throw new AppError("A milestone requires a goal", 422);
     await this.validateMonitorGoal(owner, goalId, milestoneId);
+    const agentId = input.agentId === undefined ? monitor.agentId : (input.agentId ?? undefined);
+    if (agentId && !(await resolveAgentForAssignment(this.db, owner, agentId)))
+      throw new AppError("Agent not found", 404);
     if (input.condition === "price_below") {
       input.currency = resolveMonitorCurrency({
         ...input,
@@ -1134,13 +1146,24 @@ export class AgentService {
 
     // A changed target or condition invalidates the old baseline. Reset it before the
     // worker can compare the next response, otherwise the first check could be skipped.
-    const { goalId: _previousGoalId, milestoneId: _previousMilestoneId, ...previous } = monitor;
-    const { goalId: _inputGoalId, milestoneId: _inputMilestoneId, ...monitorInput } = input;
+    const {
+      goalId: _previousGoalId,
+      milestoneId: _previousMilestoneId,
+      agentId: _previousAgentId,
+      ...previous
+    } = monitor;
+    const {
+      goalId: _inputGoalId,
+      milestoneId: _inputMilestoneId,
+      agentId: _inputAgentId,
+      ...monitorInput
+    } = input;
     const saved = await this.db.put<Monitor>(owner, "monitors", {
       ...previous,
       ...monitorInput,
       ...(goalId ? { goalId } : {}),
       ...(milestoneId ? { milestoneId } : {}),
+      ...(agentId ? { agentId } : {}),
       lastValue: "",
       lastHash: "",
       error: undefined,
@@ -1149,6 +1172,9 @@ export class AgentService {
     await this.db.remove(owner, "monitor-pages", monitor.id);
     const task = await this.getTask(owner, monitor.taskId);
     if (task) {
+      const nextInput: Record<string, unknown> = { ...task.input };
+      if (agentId) nextInput.agentId = agentId;
+      else delete nextInput.agentId;
       await this.db.compareAndSwap(
         owner,
         "tasks",
@@ -1159,6 +1185,7 @@ export class AgentService {
           prompt: `Watch ${input.url} for ${input.condition}${input.value ? `: ${input.value}` : ""}${input.description ? `. Context: ${input.description}` : ""}`,
           goalId: goalId ?? null,
           milestoneId: milestoneId ?? null,
+          input: nextInput,
           state: { ...task.state, lastHash: null, matched: false, failures: 0, notice: null },
         },
       );
