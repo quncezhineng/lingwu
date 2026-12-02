@@ -4,6 +4,7 @@ import { type Message, MessageSchema } from "@ag-ui/core";
 import { CopilotKitIntelligence } from "@copilotkit/runtime/v2";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
+import { compress } from "hono/compress";
 import { cors } from "hono/cors";
 import { z } from "zod";
 import {
@@ -82,7 +83,9 @@ import { WorkspaceService } from "./workspace.ts";
 const PREVIEW_SCAN = 30;
 
 /** 频道消息裁剪：只留预览文案用得到的字段，工具过程、附件等大字段不回传。 */
-function previewChannelMessage(message: ChannelMessage) {
+function previewChannelMessage(
+  message: Pick<ChannelMessage, "id" | "role" | "text" | "createdAt">,
+) {
   return { id: message.id, role: message.role, text: message.text, createdAt: message.createdAt };
 }
 
@@ -91,6 +94,10 @@ function previewChannelMessage(message: ChannelMessage) {
  *
  * 入参用 `unknown`：会话历史返回的是 Rich Threads 的 ThreadMessage，比 AG-UI 的
  * `Message` 宽（多了 activity 等形态），按字段安全取值即可。
+ *
+ * 只保留「用户 / 助手」正文：预览文案（latestReplyPreview / latestBotPreview）只读这两种角色，
+ * 而工具结果、系统消息可能高达数 MB（例如 agent_status 的整份任务清单、桌面截图），
+ * 带进预览会把响应体从几十 KB 撑到数 MB，是打开首页变慢的主因之一。
  */
 function previewAgentMessage(message: unknown) {
   const record = (message ?? {}) as {
@@ -99,10 +106,12 @@ function previewAgentMessage(message: unknown) {
     content?: unknown;
     createdAt?: unknown;
   };
+  const role = typeof record.role === "string" ? record.role : "";
+  const keepContent = role === "user" || role === "assistant";
   return {
     id: typeof record.id === "string" ? record.id : "",
-    role: typeof record.role === "string" ? record.role : "",
-    content: record.content,
+    role,
+    ...(keepContent ? { content: record.content } : {}),
     ...(typeof record.createdAt === "string" ? { createdAt: record.createdAt } : {}),
   };
 }
@@ -119,6 +128,39 @@ function isMissingCloudThread(error: unknown): boolean {
   const status =
     error && typeof error === "object" ? (error as { status?: unknown }).status : undefined;
   return status === 404 || status === 400;
+}
+
+/**
+ * 读 CopilotKit 云端时的硬超时（毫秒）。
+ *
+ * 该 SDK 内部的 fetch 没有任何超时（见 `@copilotkit/runtime` 的 Intelligence 客户端 `#request`），
+ * 跨区网络不畅（国内直连、境外机房抖动）时这些读调用会永久挂起：打开会话就一直停在
+ * 「加载对话」，首页预览也一直转圈。实测正常冷读约 2~4 秒，这里给足余量，只在真正挂死时兜底。
+ */
+const INTELLIGENCE_READ_TIMEOUT_MS = 10_000;
+
+/**
+ * 给「读云端」的调用套一层硬超时：宁可快速失败让上层降级，也不要把请求永久挂住。
+ *
+ * 超时抛 504，`isMissingCloudThread` 只认 404/400，因此不会被误判成「线程不存在」。
+ */
+function withDeadline<T>(work: Promise<T>, label: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(
+      () => reject(new AppError(`${label} timed out`, 504)),
+      INTELLIGENCE_READ_TIMEOUT_MS,
+    );
+    work.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (error) => {
+        clearTimeout(timer);
+        reject(error);
+      },
+    );
+  });
 }
 
 /**
@@ -304,7 +346,12 @@ export async function createApp(
   const conversationArchive = new ConversationArchive(db);
   const conversationHistory = new ConversationHistory(
     async (owner, threadId) =>
-      (await intelligence.getThreadMessages({ userId: owner, threadId })).messages,
+      (
+        await withDeadline(
+          intelligence.getThreadMessages({ userId: owner, threadId }),
+          "Loading conversation",
+        )
+      ).messages,
     async (owner, threadId) => (await conversationStream.status(owner, threadId)).lastEventId,
   );
   const runtime = makeRuntime(
@@ -344,6 +391,11 @@ export async function createApp(
    * 本服务转发流事件时记下的第一次出现时间（见 `ConversationStream.messageTimes`）。
    */
   const threadMessages = async (owner: string, threadId: string) => {
+    // 时间表（读本地会话流）与正文（读云端 Rich Threads）互不依赖，并发发出即可：
+    // 串行会把一次跨区往返白加在「打开会话」的关键路径上（异地库实测 0.15~1.2 秒）。
+    const times = conversationStream.messageTimes(owner, threadId);
+    // 时间表只用于给回复补时间，失败不该连累正文；这里先挂一个兜底，避免未处理的 rejection。
+    void times.catch(() => {});
     let messages: Awaited<ReturnType<typeof conversationHistory.messages>>;
     try {
       messages = await conversationHistory.messages(owner, threadId);
@@ -353,7 +405,7 @@ export async function createApp(
       if (isMissingCloudThread(error)) return [];
       throw error;
     }
-    return withMessageTimes(messages, await conversationStream.messageTimes(owner, threadId));
+    return withMessageTimes(messages, await times);
   };
   // 启动时恢复上一次在 App 里选中的模型，让选择跨重启保留。
   // 若该厂商的密钥已被移除，则回退到 .env 的 MODEL，避免指向不可用的模型。
@@ -361,6 +413,10 @@ export async function createApp(
   if (savedModel?.model && isOfferedModel(config, savedModel.model))
     applyModel(config, savedModel.model);
   const app = new Hono<{ Variables: { owner: string } }>();
+  // 响应压缩（gzip）：首屏有若干接口会返回数 MB 的 JSON（完整任务清单、报告、工具结果）。
+  // 数据库在异地时，未压缩的明文传输会让打开页面长时间停在「加载对话」。
+  // 放在最外层，对 JSON/文本统一压缩；内置过滤器已排除 text/event-stream，不会影响对话流。
+  app.use(compress());
   // 除显式白名单外，正式前端域名（PUBLIC_WEB_URL）与 API 域名也始终允许跨域。
   // 这样 Render 绑定自定义前端域名后，只要 PUBLIC_WEB_URL 已同步到该域名，
   // 登录等浏览器请求就不会因为漏配 ALLOWED_ORIGINS 而被拦成 “Failed to fetch”。
@@ -803,11 +859,18 @@ export async function createApp(
     const [space, channels, channelMessages] = await Promise.all([
       db.get<PersistedAgentSpace & { id: string }>(owner, "agent-settings", "space"),
       db.list<Channel>(owner, "channels"),
-      db.list<ChannelMessage>(owner, "channel_messages"),
+      // 预览只用到这几个小字段。频道消息整条可能带 `tools` 工具轨迹等大字段
+      // （实测该表整表约 6.5 MB），全字段拉回再裁剪会把首页预览拖慢到数秒；
+      // 这里在 SQL 层只投影所需字段，出网量降到几十 KB。
+      db.listFields<Pick<ChannelMessage, "id" | "channelId" | "role" | "text" | "createdAt">>(
+        owner,
+        "channel_messages",
+        ["id", "channelId", "role", "text", "createdAt"],
+      ),
     ]);
 
-    // 一条 SQL 取回全部频道消息，在内存里按 channelId 分组，避免每个频道查一次库。
-    const grouped = new Map<string, ChannelMessage[]>();
+    // 一条 SQL 取回全部频道消息（仅投影所需字段），在内存里按 channelId 分组，避免每个频道查一次库。
+    const grouped = new Map<string, Pick<ChannelMessage, "id" | "role" | "text" | "createdAt">[]>();
     for (const message of channelMessages) {
       const list = grouped.get(message.channelId);
       if (list) list.push(message);
@@ -1104,25 +1167,34 @@ export async function createApp(
     }>(owner, "conversation-settings", "main");
     if (!main) throw new AppError("Main conversation could not be loaded", 503);
     try {
-      const current = await intelligence.getOrCreateThread({
-        threadId: main.threadId,
-        userId: owner,
-        agentId: "default",
-      });
+      const current = await withDeadline(
+        intelligence.getOrCreateThread({
+          threadId: main.threadId,
+          userId: owner,
+          agentId: "default",
+        }),
+        "Connecting to Rich Threads",
+      );
       if (!current.created && main.initialized !== true) {
         const streamStatus = await conversationStream.status(owner, main.threadId);
         if (!streamStatus.active) {
           try {
-            const currentMessages = await intelligence.getThreadMessages({
-              threadId: main.threadId,
-              userId: owner,
-            });
-            if (currentMessages.messages.length === 0) {
-              const { threads } = await intelligence.listThreads({
+            const currentMessages = await withDeadline(
+              intelligence.getThreadMessages({
+                threadId: main.threadId,
                 userId: owner,
-                agentId: "default",
-                limit: 20,
-              });
+              }),
+              "Checking the main conversation",
+            );
+            if (currentMessages.messages.length === 0) {
+              const { threads } = await withDeadline(
+                intelligence.listThreads({
+                  userId: owner,
+                  agentId: "default",
+                  limit: 20,
+                }),
+                "Listing conversations",
+              );
               const candidates = threads
                 .filter((thread) => thread.id !== main.threadId && !thread.archived)
                 .sort(
@@ -1132,10 +1204,13 @@ export async function createApp(
                 .slice(0, 3);
               for (const candidate of candidates) {
                 try {
-                  const history = await intelligence.getThreadMessages({
-                    threadId: candidate.id,
-                    userId: owner,
-                  });
+                  const history = await withDeadline(
+                    intelligence.getThreadMessages({
+                      threadId: candidate.id,
+                      userId: owner,
+                    }),
+                    "Checking a conversation",
+                  );
                   if (history.messages.length === 0) continue;
                   await db.put(owner, "conversation-settings", {
                     ...main,
@@ -1182,11 +1257,14 @@ export async function createApp(
       if (status === 404 || status === 409) {
         const replacement = randomUUID();
         try {
-          await intelligence.getOrCreateThread({
-            threadId: replacement,
-            userId: owner,
-            agentId: "default",
-          });
+          await withDeadline(
+            intelligence.getOrCreateThread({
+              threadId: replacement,
+              userId: owner,
+              agentId: "default",
+            }),
+            "Rebuilding the main conversation",
+          );
           await db.put(owner, "conversation-settings", {
             id: "main",
             threadId: replacement,

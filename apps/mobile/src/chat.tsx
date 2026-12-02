@@ -1555,18 +1555,22 @@ export function ChatScreen({
     ? savedThread?.name ||
       (threadId === mainId ? t("threads.mainChatTitle") : t("threads.untitledConversation"))
     : t("chat.localChatName");
-  const headerState: ConversationHeaderState = primaryError
-    ? "error"
-    : !loaded || !isReady
-      ? "working"
-      : stream.state.phase === "reconnecting"
-        ? "reconnecting"
-        : replying || stream.state.phase === "connecting" || analysisInProgress
-          ? "working"
-          : "ready";
-  const headerStatus =
-    headerState === "error"
-      ? primaryError
+  const headerState: ConversationHeaderState =
+    primaryError || historyError
+      ? "error"
+      : !loaded || !isReady
+        ? "working"
+        : stream.state.phase === "reconnecting"
+          ? "reconnecting"
+          : replying || stream.state.phase === "connecting" || analysisInProgress
+            ? "working"
+            : "ready";
+  const headerStatus = primaryError
+    ? primaryError
+    : // 正文没读出来时不要再报「正在加载对话」：加载已经结束（只是失败了），
+      // 顶栏必须如实说明失败原因，否则用户会一直以为还在加载（见 hydrate 的 catch）。
+      historyError
+      ? historyError
       : !isReady
         ? t("chat.connecting")
         : !loaded

@@ -477,19 +477,7 @@ function channelParityTools(
       parameters: z.object({}),
       execute: async () => {
         if (!deps.service) return unavailable;
-        const snapshot = await deps.service.snapshot(owner);
-        if (goalsEnabled) return snapshot;
-        const { goals: _goals, ...rest } = snapshot;
-        return {
-          ...rest,
-          tasks: rest.tasks.map(({ goalId: _goalId, milestoneId: _milestoneId, ...task }) => task),
-          monitors: rest.monitors.map(
-            ({ goalId: _goalId, milestoneId: _milestoneId, ...monitor }) => monitor,
-          ),
-          ideas: rest.ideas.filter(
-            (idea) => idea.kind !== "plan" && typeof idea.input.goalId !== "string",
-          ),
-        };
+        return deps.service.agentStatus(owner);
       },
     }),
     defineTool({

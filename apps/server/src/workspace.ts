@@ -322,10 +322,12 @@ export class WorkspaceService {
     wantMail: boolean,
     wantEvents: boolean,
     query?: string,
+    /** 预先算好的「是否已连 Google」。首页快照会先并发取一次，避免这里再查一次库。 */
+    connectedOverride?: Promise<boolean>,
   ): Promise<{ mail: Mail[]; events: CalendarEvent[]; connected: boolean }> {
     let mail: Mail[] = [];
     let events: CalendarEvent[] = [];
-    const connected = await this.connected(owner);
+    const connected = connectedOverride ? await connectedOverride : await this.connected(owner);
     if (this.config.mode === "live" && connected) {
       const connection = await this.connection(owner);
       if (!connection) throw new AppError("Google is disconnected", 409);
@@ -352,12 +354,42 @@ export class WorkspaceService {
   }
 
   async snapshot(owner: string, query?: string): Promise<Workspace> {
-    const model = await this.models.resolve(owner);
-    const { mail, events, connected } = await this.sourceSections(owner, true, true, query);
-    const [tokens, installedCapabilities] = await Promise.all([
-      this.config.mode === "live" ? this.googleAuth.tokens(owner) : null,
-      this.installedCapabilities(owner),
-    ]);
+    // 首屏性能的关键：把互不依赖的读取一次性并发发出去，并把多组「按 kind 读列表」
+    // 合并成一条批量查询。记录库多在异地，往返一次几百毫秒；原来这里串行十几次，
+    // 首屏就要等好几秒。现在并发成两三波、并成一条 SQL，链路长度大幅缩短。
+    const tokensPromise =
+      this.config.mode === "live" ? this.googleAuth.tokens(owner) : Promise.resolve(null);
+    // Google 是否已连接只查一次：live 模式复用上面的 tokens，sample 模式读一次设置。
+    const connectedPromise =
+      this.config.mode === "sample"
+        ? this.db
+            .get<{ enabled: boolean }>(owner, "settings", "google")
+            .then((value) => value?.enabled !== false)
+        : tokensPromise.then((tokens) => Boolean(tokens));
+
+    const [model, tokens, connected, files, batched, modelOptions, customLabels, sections] =
+      await Promise.all([
+        this.models.resolve(owner),
+        tokensPromise,
+        connectedPromise,
+        this.files.list(owner),
+        this.db.listKinds(owner, [
+          "capability-installs",
+          "research-spaces",
+          "deliverables",
+          "browsers",
+          "actions",
+          "activity",
+        ]),
+        this.models.choices(owner),
+        this.models.customLabels(owner),
+        this.sourceSections(owner, true, true, query, connectedPromise),
+      ]);
+
+    const { mail, events } = sections;
+    // 批量读回来的都是 JSON 行，按各自的领域类型断言（与逐个 db.list<T> 语义一致）。
+    const rows = batched as Record<string, unknown[]>;
+    const installedCapabilities = rows["capability-installs"] as unknown as CapabilityInstall[];
     return {
       mode: this.config.mode,
       profile: {
@@ -366,12 +398,12 @@ export class WorkspaceService {
       },
       mail: mail.sort((a, b) => b.date.localeCompare(a.date)),
       events: events.sort((a, b) => a.start.localeCompare(b.start)),
-      files: await this.files.list(owner),
-      researchSpaces: await this.db.list<ResearchSpace>(owner, "research-spaces"),
-      deliverables: await this.db.list<Deliverable>(owner, "deliverables"),
-      browsers: await this.db.list<BrowserSession>(owner, "browsers"),
-      actions: await this.db.list<ActionProposal>(owner, "actions"),
-      activity: await this.db.list<ActivityEntry>(owner, "activity"),
+      files,
+      researchSpaces: rows["research-spaces"] as unknown as ResearchSpace[],
+      deliverables: rows.deliverables as unknown as Deliverable[],
+      browsers: rows.browsers as unknown as BrowserSession[],
+      actions: rows.actions as unknown as ActionProposal[],
+      activity: rows.activity as unknown as ActivityEntry[],
       installedCapabilities,
       connections: [
         {
@@ -409,9 +441,9 @@ export class WorkspaceService {
         model: model.model,
         modelSource: model.source,
         // 自定义模型的展示名按账号存，内置模型沿用厂商标签。
-        modelLabels: { ...this.models.labels(), ...(await this.models.customLabels(owner)) },
+        modelLabels: { ...this.models.labels(), ...customLabels },
         // Only the model backend reads MODEL; sample and AG-UI runtimes are not switchable.
-        modelOptions: await this.models.choices(owner),
+        modelOptions,
       },
     };
   }

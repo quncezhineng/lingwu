@@ -32,6 +32,99 @@ export class Store {
     return result.rows.map((row) => row.data as T);
   }
   /**
+   * 一次查询取回同一 owner 下多个 kind 的记录，按 kind 分组返回（每个 kind 内仍按
+   * updated_at DESC,id 排序，与 `list` 一致）。
+   *
+   * 为什么需要它：记录库常托管在异地（如新加坡），每次往返固定要几十到几百毫秒。
+   * 首页快照原本要按 kind 依次读七八次，串起来就是几秒；这里合并成一条 SQL
+   * （`kind = ANY(...)`），把往返次数从「kind 的个数」降到 1，是首屏提速的关键。
+   */
+  async listKinds<T = Record<string, unknown>>(
+    owner: string,
+    kinds: string[],
+  ): Promise<Record<string, T[]>> {
+    const grouped: Record<string, T[]> = {};
+    for (const kind of kinds) grouped[kind] = [];
+    if (kinds.length === 0) return grouped;
+    const result = await this.db.query(
+      "SELECT kind, data FROM records WHERE owner=$1 AND kind = ANY($2::text[]) ORDER BY updated_at DESC,id",
+      [owner, kinds],
+    );
+    for (const row of result.rows) {
+      const kind = (row as unknown as { kind?: string }).kind;
+      if (typeof kind === "string" && grouped[kind]) grouped[kind].push(row.data as T);
+    }
+    return grouped;
+  }
+  /**
+   * 一次读取「首页快照」用的多个 kind，并在 SQL 层顺手裁掉体积巨大、界面用不到的字段。
+   *
+   * 为什么需要它：任务与产物上都挂着研究来源清单 `evidence`（每条含来源正文 `excerpt`），
+   * 实测占 `/api/agent` 响应体积的九成以上；而界面只在全局搜索里用到它的 `title`，
+   * 正文从不渲染。数据库在异地时，这些字节要跨区传输两遍（库→服务→客户端），
+   * 是首页快照几秒不返回的主因。裁剪规则按 kind 区分：
+   * - `tasks`：`evidence` 压成 `[{ title }]`，搜索仍能按来源标题命中；
+   * - `agent-artifacts`：`data.evidence` 界面完全不读，整段删除；
+   * - 其余 kind：原样返回。
+   *
+   * 另一重收益与 `listKinds` 相同：把「kind 的个数」次往返合并成 1 次。
+   * 只用于只读快照；任务详情与 Worker 仍走 `get`/`list` 取完整记录。
+   */
+  async snapshotKinds<T = Record<string, unknown>>(
+    owner: string,
+    kinds: string[],
+  ): Promise<Record<string, T[]>> {
+    const grouped: Record<string, T[]> = {};
+    for (const kind of kinds) grouped[kind] = [];
+    if (kinds.length === 0) return grouped;
+    const result = await this.db.query(
+      `SELECT kind,
+         CASE kind
+           WHEN 'tasks' THEN (data - 'evidence') || jsonb_build_object('evidence',
+             CASE WHEN jsonb_typeof(data->'evidence') = 'array'
+                  THEN COALESCE((SELECT jsonb_agg(jsonb_build_object('title', entry->>'title'))
+                                 FROM jsonb_array_elements(data->'evidence') entry), '[]'::jsonb)
+                  ELSE '[]'::jsonb END)
+           WHEN 'agent-artifacts' THEN jsonb_set(data, '{data}', COALESCE(data->'data','{}'::jsonb) - 'evidence')
+           ELSE data
+         END AS data
+       FROM records WHERE owner=$1 AND kind = ANY($2::text[]) ORDER BY updated_at DESC,id`,
+      [owner, kinds],
+    );
+    for (const row of result.rows) {
+      const kind = (row as unknown as { kind?: string }).kind;
+      if (typeof kind === "string" && grouped[kind]) grouped[kind].push(row.data as T);
+    }
+    return grouped;
+  }
+  /**
+   * 只取回 data 里的指定字段（其余字段在 SQL 层就丢弃，不经过网络）。
+   *
+   * 异地库下这是「预览类」接口的关键提速点：整条记录可能带着数 MB 的大字段
+   * （例如频道消息的 `tools` 工具轨迹），而列表 / 预览只需要其中几个小字段。
+   * 全字段拉回再在 JS 层裁剪，会把整表（实测约 6.5 MB）都搬一遍，耗时数秒；
+   * 这里用 `jsonb_build_object` 只投影需要的列，出网量降到几十 KB。
+   *
+   * `fields` 只接受本仓库代码里写死的字段名（不接受外部输入）；仍做一次白名单
+   * 校验，避免将来误把用户输入拼进 SQL。
+   */
+  async listFields<T = Record<string, unknown>>(
+    owner: string,
+    kind: string,
+    fields: string[],
+  ): Promise<T[]> {
+    if (fields.length === 0) return [];
+    for (const field of fields)
+      if (!/^[A-Za-z][A-Za-z0-9_]*$/.test(field))
+        throw new Error(`Invalid projection field: ${field}`);
+    const projection = fields.map((field) => `'${field}', data->>'${field}'`).join(",");
+    const result = await this.db.query(
+      `SELECT jsonb_build_object(${projection}) AS data FROM records WHERE owner=$1 AND kind=$2 ORDER BY updated_at DESC,id`,
+      [owner, kind],
+    );
+    return result.rows.map((row) => row.data as T);
+  }
+  /**
    * 分页读取某 owner 下某 kind 的记录，按 data->>'id' 升序，且 id 严格大于游标。
    * 用于存量迁移：游标即上次已处理的最大 id，天然支持断点续传、避免 OFFSET 深翻页。
    */
@@ -437,7 +530,14 @@ function needsDefaultTls(connectionString: string): boolean {
 export function createPool(connectionString: string) {
   const pool = new pg.Pool({
     connectionString,
-    max: 5,
+    // 上限从 5 提到 10：打开页面时前端会并发请求多个接口，每个接口内部又会并发发多条
+    // 查询；上限太低会让这些查询互相排队，把异地往返的延迟成倍放大。
+    // 托管 Postgres（Supabase Supavisor 6543）在服务端做连接复用，客户端 10 条连接负担很小。
+    max: 10,
+    // 保留 2 条常驻连接：异地库（本机→新加坡、Render→新加坡）首次建连要先做 TCP+TLS
+    // 握手，实测冷启动一次要 1 秒以上；只留「上限」不留「下限」时，空闲 30 秒后连接被
+    // 回收，下一次打开页面又从头付这笔握手钱。至少留 2 条后，打开会话/刷新的首包不再等它。
+    min: 2,
     // 连接池超时策略：长跑的服务（如本机 dev 连续跑数小时）里，池中的连接可能被
     // 代理（Stash/Clash 的 TUN 模式）或 NAT 静默掐断，表现为连接还在但发出去没有回音。
     // 没有超时的话，请求会一直挂在等连接/等结果上，前端就停在「正在打开你的工作区…」。

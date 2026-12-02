@@ -142,6 +142,79 @@ export function nextMonitorCheckAt(
   return candidate.toISOString();
 }
 
+/** 工具结果里每条自由文本保留的最大字符数；超出即截断并标注省略量。 */
+const STATUS_TEXT_LIMIT = 500;
+/** 工具结果里每类集合保留的最大条数（按 updated_at DESC 取最近的），避免无上限膨胀。 */
+const STATUS_LIST_LIMIT = 60;
+
+/** 截断长正文，保留开头；`undefined`/空串原样返回，避免造出 `"undefined…"`。 */
+function clip(value: unknown, limit = STATUS_TEXT_LIMIT): string | undefined {
+  if (typeof value !== "string" || !value) return undefined;
+  return value.length <= limit ? value : `${value.slice(0, limit)}…(省略 ${value.length - limit} 字)`;
+}
+
+/**
+ * 把完整的工作区快照压成 `agent_status` 工具能安全下发的精简版。
+ *
+ * 完整 `snapshot()` 会带上全部任务、产物、记忆、通知连同正文；用户用得越久这份
+ * JSON 越大（实测已到 MB 级）。它会被 CopilotKit 作为一条工具结果**原样持久化**进
+ * 线程，而云端读线程的 `getThreadMessages` 没有分页——于是这条几 MB 的记录会让
+ * 「打开会话」每次都整段下载，前端长时间停在「加载对话」。
+ *
+ * 模型读 `agent_status` 只为知道「现在有哪些任务/目标/点子、各自什么状态」，并不
+ * 需要产物全文或记忆正文。这里只保留判断状态所需的小字段，长正文统一截断，把单次
+ * 工具结果从 MB 级压回几十 KB。
+ */
+export function summarizeWorkspace(snapshot: AgentWorkspace, withGoals: boolean) {
+  // 非目标模式沿用旧行为：过滤掉挂在目标下的 plan 点子。
+  const ideas = snapshot.ideas.filter(
+    (idea) => withGoals || (idea.kind !== "plan" && typeof idea.input.goalId !== "string"),
+  );
+  return {
+    ...(withGoals ? { goals: snapshot.goals } : {}),
+    tasks: snapshot.tasks.slice(0, STATUS_LIST_LIMIT).map((task) => ({
+      id: task.id,
+      title: task.title,
+      kind: task.kind,
+      status: task.status,
+      plan: task.plan.map((step) => ({ title: step.title, status: step.status })),
+      result: clip(task.result),
+      updatedAt: task.updatedAt,
+    })),
+    monitors: snapshot.monitors
+      .slice(0, STATUS_LIST_LIMIT)
+      .map(({ goalId, milestoneId, ...monitor }) =>
+        withGoals ? { goalId, milestoneId, ...monitor } : monitor,
+      ),
+    ideas: ideas.slice(0, STATUS_LIST_LIMIT).map((idea) => ({
+      id: idea.id,
+      title: idea.title,
+      kind: idea.kind,
+      status: idea.status,
+      reason: clip(idea.reason, 300),
+    })),
+    memories: snapshot.memories.slice(0, STATUS_LIST_LIMIT).map((memory) => ({
+      id: memory.id,
+      text: clip(memory.text, 300),
+      category: memory.category,
+      createdAt: memory.createdAt,
+    })),
+    artifacts: snapshot.artifacts.slice(0, STATUS_LIST_LIMIT).map((artifact) => ({
+      id: artifact.id,
+      taskId: artifact.taskId,
+      kind: artifact.kind,
+      title: artifact.title,
+    })),
+    notifications: snapshot.notifications.slice(0, STATUS_LIST_LIMIT).map((notification) => ({
+      id: notification.id,
+      title: clip(notification.title, 200),
+      body: clip(notification.body, 300),
+      createdAt: notification.createdAt,
+      read: notification.read,
+    })),
+  };
+}
+
 export class AgentService {
   readonly worker: TaskWorker;
   readonly search: SearchService;
@@ -388,26 +461,42 @@ export class AgentService {
   }
   async snapshot(owner: string): Promise<AgentWorkspace> {
     await this.ensure(owner);
-    const [tasks, goals, monitors, ideas, memories, artifacts, notifications, identity] =
-      await Promise.all([
-        this.db.list<AgentTask>(owner, "tasks"),
-        this.db.list<Goal>(owner, "goals"),
-        this.db.list<Monitor>(owner, "monitors"),
-        this.db.list<Idea>(owner, "ideas"),
-        this.db.list<AgentMemory>(owner, "memories"),
-        this.db.list<AgentArtifact>(owner, "agent-artifacts"),
-        this.db.list<AgentNotification>(owner, "notifications"),
-        this.db.get<AgentIdentity>(owner, "agent-settings", "identity"),
-      ]);
-    const heartbeat = await this.db.get<{ lastTickAt: string }>("system", "worker-status", "tasks");
+    // 首页快照：七八类记录合并成一次查询，并在 SQL 层裁掉界面用不到的巨型 `evidence`
+    // 正文（见 `Store.snapshotKinds`）。此前是逐 kind 各发一次 `list`，再串一次心跳查询，
+    // 异地库下固定要好几秒；现在往返降到一轮，出网量也大幅下降。
+    // 身份与心跳是单条记录，和上面的批量读并行发出，不再串行追加一次往返。
+    const [kinds, identity, heartbeat] = await Promise.all([
+      this.db.snapshotKinds(owner, [
+        "tasks",
+        "goals",
+        "monitors",
+        "ideas",
+        "memories",
+        "agent-artifacts",
+        "notifications",
+      ]),
+      this.db.get<AgentIdentity>(owner, "agent-settings", "identity"),
+      this.db.get<{ lastTickAt: string }>("system", "worker-status", "tasks"),
+    ]);
+    // 记录按 kind 分组返回，此处按各自的领域类型取用；`tasks` / `agent-artifacts`
+    // 的 evidence 正文已被 SQL 裁掉，但类型仍是完整记录（列表层不使用被裁字段）。
+    const rows = kinds as unknown as {
+      tasks: AgentTask[];
+      goals: Goal[];
+      monitors: Monitor[];
+      ideas: Idea[];
+      memories: AgentMemory[];
+      "agent-artifacts": AgentArtifact[];
+      notifications: AgentNotification[];
+    };
     return {
-      tasks,
-      goals,
-      monitors,
-      ideas,
-      memories,
-      artifacts,
-      notifications,
+      tasks: rows.tasks,
+      goals: rows.goals,
+      monitors: rows.monitors,
+      ideas: rows.ideas,
+      memories: rows.memories,
+      artifacts: rows["agent-artifacts"],
+      notifications: rows.notifications,
       identity: identity ?? { name: defaultAgentName, tone: "warm" },
       worker: {
         running:
@@ -416,6 +505,16 @@ export class AgentService {
         lastTickAt: heartbeat?.lastTickAt ?? this.worker.lastTickAt,
       },
     };
+  }
+  /**
+   * `agent_status` 工具专用：返回**精简**的工作区快照（见 `summarizeWorkspace`）。
+   *
+   * 不再直接把完整 `snapshot()` 交给模型——那份 JSON 会随使用量涨到 MB 级并被
+   * CopilotKit 持久化成一条巨型工具结果，拖垮「打开会话」。这里保留状态判断所需
+   * 的小字段，长正文截断。
+   */
+  async agentStatus(owner: string) {
+    return summarizeWorkspace(await this.snapshot(owner), goalsEnabled);
   }
   async getTask(owner: string, id: string) {
     const task = await this.db.get<AgentTask>(owner, "tasks", id);

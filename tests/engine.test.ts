@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { createStore } from "../apps/server/src/db.ts";
 import { analyzeSpending } from "../apps/server/src/engine/finance.ts";
+import { summarizeWorkspace } from "../apps/server/src/engine/service.ts";
 import { TaskWorker } from "../apps/server/src/engine/worker.ts";
 import type { AgentTask } from "../packages/domain/src/agent.ts";
 
@@ -241,4 +242,98 @@ test("a failed run record does not leave the task stuck in the worker", async ()
   } finally {
     await db.close();
   }
+});
+
+test("agent_status summary clips long text and drops heavy fields", () => {
+  // 用一段远超上限的正文，模拟「产物全文 / 记忆正文 / 任务结果」这类会撑爆快照的字段。
+  const long = "字".repeat(5000);
+  const snapshot = {
+    tasks: [
+      {
+        ...task("t1"),
+        result: long,
+        prompt: long,
+        input: { big: long },
+        state: { big: long },
+        evidence: [{ id: "e1", kind: "web", title: "来源", excerpt: long }],
+        goalId: "g1",
+        milestoneId: "ms1",
+      },
+    ],
+    goals: [{ id: "g1", title: "目标", description: long, category: "投资", status: "active", milestones: [], createdAt: "2026-01-01T00:00:00.000Z" }],
+    monitors: [
+      {
+        id: "m1",
+        taskId: "t1",
+        title: "盯网页",
+        url: "https://example.com",
+        condition: "change",
+        value: "",
+        intervalMinutes: 15,
+        status: "active",
+        nextCheckAt: "2026-01-01T00:00:00.000Z",
+        checks: 0,
+        goalId: "g1",
+        milestoneId: "ms1",
+      },
+    ],
+    ideas: [
+      {
+        id: "i1",
+        title: "点子",
+        reason: long,
+        evidence: [],
+        prompt: long,
+        kind: "agent",
+        input: {},
+        status: "new",
+        createdAt: "2026-01-01T00:00:00.000Z",
+      },
+    ],
+    memories: [{ id: "mem1", text: long, source: "user", createdAt: "2026-01-01T00:00:00.000Z" }],
+    artifacts: [
+      {
+        id: "a1",
+        taskId: "t1",
+        kind: "report",
+        title: "报告",
+        summary: long,
+        data: { big: long },
+        createdAt: "2026-01-01T00:00:00.000Z",
+      },
+    ],
+    notifications: [
+      { id: "n1", title: "标题", body: long, createdAt: "2026-01-01T00:00:00.000Z", read: false },
+    ],
+    identity: { name: "Xiao Wu", tone: "casual" },
+    worker: { running: false },
+  } as never;
+
+  const summary = summarizeWorkspace(snapshot, false) as unknown as Record<
+    string,
+    unknown[] | undefined
+  >;
+  const serialized = JSON.stringify(summary);
+  // 核心断言：无论正文多长，工具结果都被压到很小的量级，不再随使用量线性膨胀。
+  assert.ok(serialized.length < 4000, `summary too large: ${serialized.length}`);
+
+  const taskSummary = summary.tasks?.[0] as unknown as Record<string, unknown>;
+  // 任务只保留轻字段：不再带 evidence / prompt / input / state。
+  for (const dropped of ["evidence", "prompt", "input", "state"]) {
+    assert.equal(taskSummary[dropped], undefined, `task kept ${dropped}`);
+  }
+  assert.equal(typeof taskSummary.result, "string");
+  assert.ok((taskSummary.result as string).length < 600);
+  // 非目标模式不返回 goals，monitors 也不带目标归属字段。
+  assert.equal("goals" in summary, false);
+  const monitorSummary = summary.monitors?.[0] as unknown as Record<string, unknown>;
+  assert.equal(monitorSummary.goalId, undefined);
+  assert.equal(monitorSummary.milestoneId, undefined);
+  // 产物只留元信息，报告全文与 data 不再下发。
+  const artifactSummary = summary.artifacts?.[0] as unknown as Record<string, unknown>;
+  assert.equal(artifactSummary.summary, undefined);
+  assert.equal(artifactSummary.data, undefined);
+  // 目标模式下才带上 goals。
+  const withGoals = summarizeWorkspace(snapshot, true) as Record<string, unknown>;
+  assert.ok(Array.isArray(withGoals.goals));
 });

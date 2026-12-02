@@ -9,21 +9,45 @@ export const API_URL = (
   (Platform.OS === "android" ? "http://10.0.2.2:8787" : "http://127.0.0.1:8787")
 ).replace(/\/$/, "");
 
+/**
+ * 单次请求的兜底超时（毫秒）。
+ *
+ * 服务端对云端读已有 10 秒硬超时，正常最坏情况十几秒内必定返回；这里给足余量，
+ * 只为防止网络异常时请求永久挂起——那是「一直加载、永远转圈」的直接来源。
+ */
+const REQUEST_TIMEOUT_MS = 30_000;
+
+/** 上传这类大体积请求给更长余量，避免慢网下被误杀。 */
+const UPLOAD_TIMEOUT_MS = 120_000;
+
 export class LingWuApi {
   constructor(readonly token: string) {}
   async request<T>(path: string, body?: unknown, method?: string): Promise<T> {
-    const response = await fetch(`${API_URL}${path}`, {
-      method: method ?? (body === undefined ? "GET" : "POST"),
-      headers: {
-        Authorization: `Bearer ${this.token}`,
-        ...(body === undefined || body instanceof FormData
-          ? {}
-          : { "Content-Type": "application/json" }),
-      },
-      body: body === undefined ? undefined : body instanceof FormData ? body : JSON.stringify(body),
-    });
-    const payload = await readApiPayload<T>(response);
-    return payload;
+    // 包一层超时：无论卡在连接、响应头还是读取响应体，到点就中断，让上层走错误分支，
+    // 而不是让界面无限停在 loading。
+    const controller = new AbortController();
+    const timer = setTimeout(
+      () => controller.abort(),
+      body instanceof FormData ? UPLOAD_TIMEOUT_MS : REQUEST_TIMEOUT_MS,
+    );
+    try {
+      const response = await fetch(`${API_URL}${path}`, {
+        method: method ?? (body === undefined ? "GET" : "POST"),
+        headers: {
+          Authorization: `Bearer ${this.token}`,
+          ...(body === undefined || body instanceof FormData
+            ? {}
+            : { "Content-Type": "application/json" }),
+        },
+        body:
+          body === undefined ? undefined : body instanceof FormData ? body : JSON.stringify(body),
+        signal: controller.signal,
+      });
+      const payload = await readApiPayload<T>(response);
+      return payload;
+    } finally {
+      clearTimeout(timer);
+    }
   }
   async text(path: string): Promise<string> {
     const response = await fetch(`${API_URL}${path}`, {

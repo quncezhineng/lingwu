@@ -5,6 +5,93 @@
 
 ## 变更记录
 
+### 2026-12-02 · 「打开会话」久等根治：跨区往返 + 巨型工具结果，两条来源同时压缩
+
+**现象**
+
+用户反馈本地启动与 Render 云端部署后打开前端都慢，长时间停在「加载对话」，怀疑上一轮并未真正解决。
+
+**根因（两条，均已定位并量化）**
+
+1. **应用服务器与数据库异地**：[render.yaml](../render.yaml) 的 `lingwu-api` 没有写 `region`，
+   Render 默认落在**俄勒冈（美西）**；而 Supabase 项目在**新加坡**
+   （连接串 host `aws-0-ap-southeast-1.pooler.supabase.com:6543`）。首屏要打十几个~几十个接口，
+   每次数据库往返都要跨区多花 0.15~1.2 秒，叠加后就是「一直在加载」。
+2. **巨型工具结果被持久化**：单聊 `agent_status` 工具原先把**整份工作区快照**（含每篇简报全文、
+   研究来源正文）作为一条工具结果返回，CopilotKit 会把它**原样持久化**进线程；而云端读线程接口
+   `getThreadMessages` **无分页、无字段选择**，每次冷读都要整段下载。实测某线程 9 条消息共
+   **2,549,256 字节**，其中单条工具消息 **2,545,842 字节（占 99.87%）**，冷读一次 1.7~2.8 秒。
+3. **「加载对话」会永久停留（症状放大器）**：读正文失败时（例如第 2 条那枚 2.5MB 消息撞上
+   10 秒硬超时），[chat.tsx](../apps/mobile/src/chat.tsx) 的 hydrate 只把遮罩收起、`loaded` 仍为
+   false，而顶栏的文字只按 `!loaded` 判断——于是加载其实早已结束（失败），页面却一直显示
+   「加载对话」，看不出「是失败了、可以重试」。另外全程用 10 条上限、不保底常驻连接，
+   空闲 30 秒后连接被回收，下次打开又要重新付一次跨区建连（实测冷启动一次 >1 秒）。
+
+**处理**
+
+- 源头精简（单聊 + 频道两处同名工具）：
+  - [service.ts](../apps/server/src/engine/service.ts) 新增 `summarizeWorkspace()` 与 `AgentService.agentStatus()`：
+    只保留界面与模型真正需要的字段，长正文按上限截断、集合按键取最近 N 条。真实数据实测
+    `旧（整份快照）715KB → 新（agent_status）78KB`，压缩 **9.2 倍**。
+  - [conversation.ts](../apps/server/src/engine/conversation.ts)（单聊）与
+    [channel-chat.ts](../apps/server/src/engine/channel-chat.ts)（频道）的 `agent_status` 工具执行体
+    统一改为调用 `agentStatus()`，不再各自内联整份 `snapshot()`。
+- 读取侧裁剪与并行：
+  - [db.ts](../apps/server/src/db.ts) 新增 `snapshotKinds()`：在 SQL 层把 `tasks.evidence` 压成
+    `[{title}]`、删除 `agent-artifacts.data.evidence`（界面从不渲染其正文），并把「按 kind 多次往返」合并为 1 次；
+    新增 `listFields()` 投影，预览类接口只取出网所需字段。
+  - [app.ts](../apps/server/src/app.ts) `threadMessages()`：会话流时间表与云端正文**并发发出**，
+    省掉关键路径上一次跨区往返（异地库实测 0.15~1.2 秒）。
+  - [conversation-history.ts](../apps/server/src/conversation-history.ts)：冷读时「版本号」与「正文」并发
+    （`load()`）；新增 `capMessageContent()` 把单条工具结果截到 64K 再下发客户端。
+  - `app.ts` 全局启用 `compress()`（gzip），并对云端读加了 10 秒硬超时 `withDeadline()`；
+    [api.ts](../apps/mobile/src/api.ts) 给每次请求加 `AbortController` 兜底超时，避免界面永久停在 loading。
+- 如实反馈与保活连接（针对第 3 条）：
+  - [chat.tsx](../apps/mobile/src/chat.tsx) 顶栏：把 `historyError` 也纳入状态判断——读正文失败后
+    顶栏转为红色错误态并显示失败原因（原本会一直显示「加载对话」），配合既有的「重新加载」按钮，
+    用户能立刻看出「是失败了、可以重试」而不是「还在加载」。
+  - [db.ts](../apps/server/src/db.ts) 连接池：`max: 10` 之外新增 `min: 2`，保底保留 2 条常驻连接，
+    空闲 30 秒回收后不再重新付一次跨区建连（实测冷启动 >1 秒）。
+- 存量清理工具（针对云端无法改写的那条 2.5MB 旧消息）：
+  [cleanup-thread.ts](../apps/server/src/cleanup-thread.ts) 新增运维脚本，逐用户列出各线程的消息条数与体积
+  （标出主线程、最大单条），默认**只体检不删除**；加 `--force` 才会删，删到主线程时同步把
+  `conversation-settings/main` 指针换成新 id，下次打开 App 自动重建一条干净主会话。用法：
+  `pnpm thread:cleanup`（体检）/ `-- --force`（删除）/ `-- --force --thread <id>`（只处理某条）/
+  `-- --threshold <bytes>`（自定义阈值，默认 512 KiB）。已在 [package.json](../package.json) 挂 `thread:cleanup` 脚本。
+- 回归测试：[tests/engine.test.ts](../tests/engine.test.ts) 新增用例
+  「agent_status summary clips long text and drops heavy fields」，锁住「无论正文多长，工具结果都被压到 < 4KB」。
+
+**结果（实测）**
+
+- `agent_status` 工具结果：**715KB → 78KB（9.2x）**；新产生的工具消息不再随使用量线性膨胀。
+- 读正文失败时顶栏不再「假加载」：直接转为错误态并给出「重新加载」，失败与加载中不再混为一谈。
+- 池内常驻 2 条连接，空闲后重开页面的首包不再等一次跨区建连。
+- 单聊与频道两处工具均已切到精简方法，`pnpm typecheck` 通过、全量测试 **1328/1328** 通过。
+
+**已处理但需用户在控制台执行的操作（配置已改好，动作不可逆故留给用户）**
+
+- **存量旧工具结果**：清理脚本 [cleanup-thread.ts](../apps/server/src/cleanup-thread.ts) 已就绪（见上），
+  在仓库根目录先跑 `pnpm thread:cleanup` 体检、确认目标后再 `pnpm thread:cleanup -- --force` 删除并重建主线程。
+- **区域对齐（治本）**：[render.yaml](../render.yaml) 已把 `lingwu-api` 与 `lingwu-browser` 都加上
+  `region: singapore`（`lingwu-browser` 必须同区——Render 私有网络按区域隔离，API 靠内网地址
+  `http://lingwu-browser:8790` 调它）。**Render 不支持原地改区域**，需在控制台删除旧服务、重新同步蓝图重建；
+  重建后要在控制台**手填所有 `sync:false` 变量**（`DATABASE_URL` / `SUPABASE_*` / `SESSION_SIGNING_KEY` /
+  `TOKEN_ENCRYPTION_KEY` / `DEEPSEEK_API_KEY` / `GOOGLE_CLIENT_ID/SECRET` / `WEB_SEARCH_API_KEY` /
+  `CPK_INTELLIGENCE_API_KEY` / `CPK_TELEMETRY_ID` / `HINDSIGHT_*` / `E2B_API_KEY` / `COMPUTER_DEPLOYMENT_ID`），
+  并把 Google OAuth 回调地址等外部配置同步到新的 `RENDER_EXTERNAL_URL`（前端 `EXPO_PUBLIC_API_URL`
+  经 `fromService` 引用会自动更新，无需手改）。**逐项照抄填写清单见
+  [render-migrate-checklist.md](./render-migrate-checklist.md)**（16 个手填变量 + 无需手填项 + 外部配置同步 + 重建后自检）。
+
+**尚待处理（需用户确认后再动）**
+
+- `/api/agent` 仍返回完整快照（实测 715KB，前端确实要用其中的 `tasks.result`、`artifact.summary/data`
+  来渲染报告，不能盲裁）——后续若要瘦身需按接口拆分为「列表 + 详情」。
+
+**验证**
+
+- `pnpm -s typecheck` 通过（含新脚本 `cleanup-thread.ts`）；`pnpm -s test` 全量 **1328 通过 / 0 失败**（63.6s）；
+  `biome check` 干净。
+
 ### 2026-12-01 · 「任务与自动化 → 自动化」：卡片标注归属智能体，并按智能体分类切换
 
 **背景**

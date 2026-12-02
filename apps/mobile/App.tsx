@@ -547,21 +547,31 @@ function WorkspaceApp({ token, onSignOut }: { token: string; onSignOut: () => vo
   const [error, setError] = useState("");
   const [prompt, setPrompt] = useState<ComposerPrompt>();
   const refresh = useCallback(async () => {
-    const [snapshot, account] = await Promise.all([
-      api.request<Workspace>("/api/workspace"),
-      api.request<AccountProfile>("/api/auth/me").catch(() => undefined),
-    ]);
-    const accountName =
-      account?.displayName?.trim() || account?.email?.split("@")[0]?.trim() || undefined;
-    setWorkspace({
-      ...snapshot,
-      profile: {
-        name: accountName || snapshot.profile.name,
-        email: account?.email?.trim() || snapshot.profile.email,
-        avatarUrl: account?.avatarUrl ?? undefined,
-      },
-    });
+    // 首屏只等 /api/workspace：它决定了整个界面能不能画出来。
+    const snapshot = await api.request<Workspace>("/api/workspace");
+    setWorkspace(snapshot);
     setError("");
+    // 头像/昵称/邮箱是展示信息，单独再取一次。它要读远程用户档案（跨区网络往返），
+    // 慢的时候会把首屏拖住，所以放到渲染之后再异步补，回来时只覆盖 profile 三个字段。
+    void api
+      .request<AccountProfile>("/api/auth/me")
+      .then((account) => {
+        const accountName =
+          account?.displayName?.trim() || account?.email?.split("@")[0]?.trim() || undefined;
+        setWorkspace((current) =>
+          current
+            ? {
+                ...current,
+                profile: {
+                  name: accountName || current.profile.name,
+                  email: account?.email?.trim() || current.profile.email,
+                  avatarUrl: account?.avatarUrl ?? undefined,
+                },
+              }
+            : current,
+        );
+      })
+      .catch(() => undefined);
   }, [api]);
   /** 统一处理刷新失败：令牌过期/无效（401）时退回登录页，其余错误提示重试。 */
   const runRefresh = useCallback(() => {

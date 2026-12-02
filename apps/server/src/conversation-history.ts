@@ -4,26 +4,51 @@ import { AppError } from "./errors.ts";
 /** Share cloud snapshots between pages; a local run invalidates them immediately. */
 export class ConversationHistory<T extends { id: string; role: string }> {
   private readonly snapshots = new Map<string, { messages: T[]; version: number; at: number }>();
-  private readonly pending = new Map<string, { version: number; request: Promise<T[]> }>();
+  private readonly pending = new Map<
+    string,
+    { request: Promise<T[]>; version: Promise<number>; resolved?: number }
+  >();
   constructor(
     private readonly read: (owner: string, threadId: string) => Promise<T[]>,
     private readonly version: (owner: string, threadId: string) => Promise<number>,
     private readonly now = Date.now,
   ) {}
+  /**
+   * 读取某线程的云端正文快照（30 秒内可复用）。
+   *
+   * 提速要点：冷读时「版本号」（读本地会话流记录）与「正文」（读云端 Rich Threads）
+   * 互不依赖，改为**并发发出**（见 load）——数据库在异地时，这一步就把打开会话多等的
+   * 一整次跨区往返（实测约 0.6~1.3 秒）省掉了。命中未过期快照时仍先核对版本号，保证
+   * 本地刚跑完的一轮不会被旧快照盖住；版本号变了才另起一笔新的读取。
+   */
   async messages(owner: string, threadId: string): Promise<T[]> {
     const key = JSON.stringify([owner, threadId]);
-    const version = await this.version(owner, threadId);
     const snapshot = this.snapshots.get(key);
-    if (snapshot && snapshot.version === version && this.now() - snapshot.at < 30_000)
-      return snapshot.messages;
+    if (snapshot && this.now() - snapshot.at < 30_000) {
+      const version = await this.version(owner, threadId);
+      if (snapshot.version === version) return snapshot.messages;
+    }
+    // 已有一笔在途读取：版本号没变就复用它，避免重复打云端；变了才另起一笔，避免旧快照盖住新一轮。
     const running = this.pending.get(key);
-    if (running?.version === version) return running.request;
-    const request = this.read(owner, threadId)
-      .then((messages) => {
+    if (running) {
+      const version = await this.version(owner, threadId);
+      if (running.resolved === version) return running.request;
+      // 在途读取的版本号还没取到时，等它一起比对再决定，避免误复用旧快照。
+      if (running.resolved === undefined)
+        return running.version.then((startedAt) =>
+          startedAt === version ? running.request : this.load(key, owner, threadId),
+        );
+    }
+    return this.load(key, owner, threadId);
+  }
+  private load(key: string, owner: string, threadId: string): Promise<T[]> {
+    const version = this.version(owner, threadId);
+    const request = Promise.all([version, this.read(owner, threadId)])
+      .then(([startedAt, messages]) => {
         // A slower read started before a new run must not replace its newer snapshot.
-        if ((this.snapshots.get(key)?.version ?? -1) > version) return messages;
+        if ((this.snapshots.get(key)?.version ?? -1) > startedAt) return messages;
         this.snapshots.delete(key);
-        this.snapshots.set(key, { messages, version, at: this.now() });
+        this.snapshots.set(key, { messages, version: startedAt, at: this.now() });
         if (this.snapshots.size > 20) {
           const oldest = this.snapshots.keys().next().value;
           if (oldest !== undefined) this.snapshots.delete(oldest);
@@ -33,7 +58,18 @@ export class ConversationHistory<T extends { id: string; role: string }> {
       .finally(() => {
         if (this.pending.get(key)?.request === request) this.pending.delete(key);
       });
-    this.pending.set(key, { version, request });
+    const entry: { request: Promise<T[]>; version: Promise<number>; resolved?: number } = {
+      request,
+      version,
+    };
+    this.pending.set(key, entry);
+    // 记住已取到的版本号，供并发请求同步比对（省掉一次额外的跨区往返）。
+    void version.then(
+      (startedAt) => {
+        entry.resolved = startedAt;
+      },
+      () => {},
+    );
     return request;
   }
 }
@@ -62,6 +98,35 @@ export function withMessageTimes<
   });
 }
 
+/**
+ * 单条工具结果正文上限。
+ *
+ * 客户端只展示每条工具结果的前 12K 字符（见 apps/mobile/src/tool-step.tsx 的 RESULT_LIMIT），
+ * 但有些工具会一次性产出数 MB 结果：`agent_status` 会带回整份任务清单（含每篇简报全文），
+ * 桌面/浏览器工具会带回 base64 截图。这些结果原样下发会让打开会话的请求膨胀到数 MB，
+ * 是「加载对话」久等的主因。这里统一截断到展示所需的大小（保留开头，工具任务 id 一般在前部）。
+ */
+const MESSAGE_CONTENT_LIMIT = 64_000;
+
+/**
+ * 截断超大正文，只对工具结果生效（用户/助手正文是真人输入，保持原样）。
+ * 截断保留开头，尾注说明省略了多少字符，避免看起来像数据丢失。
+ */
+export function capMessageContent<T extends { role?: string; content?: unknown }>(
+  messages: readonly T[],
+): T[] {
+  return messages.map((message) => {
+    if (message.role !== "tool") return message;
+    const content = message.content;
+    if (typeof content !== "string" || content.length <= MESSAGE_CONTENT_LIMIT) return message;
+    const omitted = content.length - MESSAGE_CONTENT_LIMIT;
+    return {
+      ...message,
+      content: `${content.slice(0, MESSAGE_CONTENT_LIMIT)}\n…(省略 ${omitted} 个字符)`,
+    } as T;
+  });
+}
+
 /** Page visible messages, keeping the tool results attached to their assistant. */
 export function conversationHistoryPage<T extends { id: string; role: string }>(
   messages: readonly T[],
@@ -81,7 +146,7 @@ export function conversationHistoryPage<T extends { id: string; role: string }>(
     if (count === limit) break;
   }
   return {
-    messages: messages.slice(start, end),
+    messages: capMessageContent(messages.slice(start, end)),
     hasMore: start > 0,
     before: start > 0 ? messages[start].id : null,
   };

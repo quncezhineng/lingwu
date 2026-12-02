@@ -5,6 +5,13 @@ services:
     # starter (512 MB) gets OOM-killed before the server binds a port, because
     # the default PGlite store loads an embedded Postgres WASM build.
     plan: standard
+    # 与数据库同区部署（Supabase 在 ap-southeast-1 = 新加坡）。此前没有 region，
+    # Render 默认落在俄勒冈（美西），与新加坡的库跨太平洋：每个请求都要多花
+    # 0.15~1.2 秒，首屏十几个请求叠起来就是用户看到的「一直在加载对话」。
+    # Render 不支持原地改区域：把这里改对之后，需要在控制台删除旧服务、重新同步
+    # 蓝图来重建。新服务会拿到新的 RENDER_EXTERNAL_URL，前端会经 fromService 自动
+    # 重建，但 Google OAuth 回调地址等外部配置要手动同步成新地址（见 docs/timeline.md）。
+    region: singapore
     # No corepack: Render preinstalls pnpm at /usr/bin and /usr is read-only, so
     # `corepack enable` dies with EROFS. Render's pnpm honors packageManager.
     buildCommand: pnpm install --frozen-lockfile && pnpm build:server
@@ -213,6 +220,9 @@ services:
     name: lingwu-browser
     runtime: docker
     plan: standard
+    # 必须与 lingwu-api 同区：Render 的私有网络按区域隔离，跨区无法用内网地址
+    # `http://lingwu-browser:8790` 直连（API 就是通过 BROWSER_WORKER_URL 调它）。
+    region: singapore
     dockerfilePath: ./apps/worker/Dockerfile
     dockerContext: ./apps/worker
     disk:

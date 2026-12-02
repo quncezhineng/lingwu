@@ -13,7 +13,8 @@ export class AppError extends Error {
       | 429
       | 500
       | 502
-      | 503 = 400,
+      | 503
+      | 504 = 400,
     public readonly code?: string,
   ) {
     super(message);
