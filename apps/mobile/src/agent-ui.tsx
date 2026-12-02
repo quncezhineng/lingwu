@@ -2810,8 +2810,13 @@ export function MonitorForm({
   const linkedGoal = linkedGoalId
     ? data?.goals.find((goal) => goal.id === linkedGoalId)
     : undefined;
-  // 提醒归属的智能体：为空表示不指定，提醒任务留在系统默认智能体名下。
-  const [assignedAgentId, setAssignedAgentId] = useState<string | undefined>(monitor?.agentId);
+  // 提醒归属的智能体：必须显式指定，默认交给系统默认智能体（「不指定」入口已下线）。
+  // 编辑旧数据时，若原归属的 Agent 已被删除，同样回退到系统默认智能体。
+  const [assignedAgentId, setAssignedAgentId] = useState<string | undefined>(() =>
+    monitor?.agentId && agents.some((agent) => agent.id === monitor.agentId)
+      ? monitor.agentId
+      : agents.find((agent) => agent.system)?.id,
+  );
   const assignedAgent = assignedAgentId
     ? agents.find((agent) => agent.id === assignedAgentId)
     : undefined;
@@ -2913,9 +2918,6 @@ export function MonitorForm({
       <View style={{ gap: 9, marginBottom: 16 }}>
         <Text style={s.small}>{t("agent.reminderAgentLabel")}</Text>
         <View style={[s.row, { gap: 7, flexWrap: "wrap" }]}>
-          <Button small primary={!assignedAgentId} onPress={() => setAssignedAgentId(undefined)}>
-            {t("agent.reminderAgentNone")}
-          </Button>
           {agents.map((agent) => (
             <Button
               small

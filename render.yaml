@@ -14,7 +14,9 @@ services:
     region: singapore
     # No corepack: Render preinstalls pnpm at /usr/bin and /usr is read-only, so
     # `corepack enable` dies with EROFS. Render's pnpm honors packageManager.
-    buildCommand: pnpm install --frozen-lockfile && pnpm build:server
+    # Live A-share quotes also need python3 + akshare, so the build step creates
+    # a small venv under the Render worktree and pins a known-good akshare wheel.
+    buildCommand: ./scripts/render-build-api.sh
     startCommand: pnpm start
     healthCheckPath: /api/health
     # 持久盘：配置 DATABASE_URL 后不再承载记录库；配好 SUPABASE_URL + SUPABASE_SECRET_KEY
@@ -85,6 +87,10 @@ services:
       # market_data.akshare.status. Keep long enough to avoid spawning python3
       # on every health poll; python3 + akshare must be preinstalled for live
       # A-share data, otherwise A-shares fall back to Yahoo (15-min delay).
+      - key: AKSHARE_PYTHON
+        value: /opt/render/project/src/.akshare/bin/python
+      - key: MARKET_DATA_AKSHARE_TIMEOUT_MS
+        value: "10000"
       - key: MARKET_DATA_HEALTH_TTL_MS
         value: "300000"
       # P1 financial report parsing: POST /api/financials/parse extracts PDF text

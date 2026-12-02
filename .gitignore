@@ -6,6 +6,7 @@ build/
 .env.local
 .env.*.local
 .lingwu/
+.render-home/
 apps/mobile/ios/
 apps/mobile/android/
 .DS_Store

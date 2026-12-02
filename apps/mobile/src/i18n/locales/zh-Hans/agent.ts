@@ -77,7 +77,6 @@ const agent = {
   "agent.reminderMilestoneLabel": "关联里程碑",
   "agent.reminderGoalContext": "这个提醒会归入「{goal}」的目标轨道。",
   "agent.reminderAgentLabel": "交给智能体",
-  "agent.reminderAgentNone": "不指定",
   "agent.reminderAgentContext": "创建后，这个提醒会出现在「{agent}」的任务里。",
   "agent.taskNotCompleted": "未完成",
   "agent.taskContinueLater": "稍后继续",

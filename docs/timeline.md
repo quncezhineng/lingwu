@@ -5,6 +5,77 @@
 
 ## 变更记录
 
+### 2026-12-03 · 对话历史消失排查：Supabase 里有归档，不等于左侧栏一定能恢复
+
+**用户反馈**
+
+- Render 重建部署后，左侧栏里先前的智能体 / 系统智能体对话历史看起来都不见了；
+  用户追问「不是历史消息都已经进 Supabase 了吗」。
+
+**排查结论**
+
+1. **左侧栏不是直接读 Supabase**  
+   左侧栏会话菜单来自 CopilotKit Rich Threads（移动端 `useThreads({ agentId: "default" })`），
+   不是直接读取 `records.kind=conversation_messages`。
+2. **Supabase 里保留的是 durable archive 副本**  
+   单聊消息会额外归档到 `records.kind=conversation_messages`，用于长期保存、导出与恢复依据；
+   但当前前端没有实现「从 archive 反向重建 CopilotKit thread list」。
+3. **本轮确实执行过一次“删掉重建主线程”**  
+   已按用户确认执行：
+   `pnpm thread:cleanup -- --force --thread 89ce4a12-83fc-4bf0-b8bb-650515786c9d`  
+   该命令会删除 CopilotKit 云端线程，并把 `conversation-settings/main` 指向新的空线程 id。
+
+**本次对账证据**
+
+- Supabase `records` 中，owner `85f3172a-8ec5-4617-8963-d9e9ce4a0ce3`
+  仍有：
+  - `conversation_messages = 21`
+  - `channel_messages = 38`
+- 其中单聊归档按 threadId 分布：
+  - `0fd524c7-0149-40e9-a9a8-a8d78f40ec6a` → 19 条
+  - `89ce4a12-83fc-4bf0-b8bb-650515786c9d` → 2 条（已从 CopilotKit 删除）
+- 当前 `conversation-settings/main` 已变为新线程：
+  - `2dece5ed-4112-4527-9c4a-2e0508891ee0`
+- 用当前 `CPK_INTELLIGENCE_API_KEY` 对账 CopilotKit 后确认：
+  - owner `85f3172a-8ec5-4617-8963-d9e9ce4a0ce3` 仍有 5 条 thread
+  - 其中 4 条为空线程，1 条历史线程 `0fd524c7-0149-40e9-a9a8-a8d78f40ec6a` 仍可读到 37 条云端消息
+  - 被清理的 `89ce4a12-83fc-4bf0-b8bb-650515786c9d` 已不在 CopilotKit thread list 中
+
+**结论**
+
+- “历史消息是否进了 Supabase”这件事，答案是：**进了，但那是归档副本**。
+- “为什么左侧栏看不到历史”这件事，直接原因是：**左侧栏依赖 CopilotKit thread list；被删掉或未连接到该 thread 时，UI 不会从 Supabase 自动长回来**。
+- 当前至少还有一部分历史同时存在于 CopilotKit 与 Supabase；并不是数据库整体丢失。
+
+**后续建议**
+
+- 若要把 archive 里的历史重新恢复到左侧栏，需要新增一次性恢复脚本或恢复入口：
+  1. 以 `conversation_messages` 为源重建 CopilotKit threads；
+  2. 或先做只读历史页 / 导出页，避免“数据还在但 UI 看不到”。
+
+### 2026-12-03 · 新建自动化：下线「不指定智能体」入口，归属必须显式指定
+
+**背景**
+
+「任务与自动化 → 新建自动化」表单里，「交给智能体」下方第一个 chip 是「不指定」。用户点击后会产生误导：
+入口文案看着像「不归任何智能体」，但实际会落到系统内置的默认智能体「小悟」名下（`agentId: null`
+在展示层被 `monitorOwnerId` 回退到系统智能体）。用户要求删除这个入口。
+
+**处理**
+
+- [agent-ui.tsx](../apps/mobile/src/agent-ui.tsx) `MonitorForm`：删除「不指定」按钮，归属改为**默认选中系统默认
+  智能体**（`agents.find(a => a.system)`），用户手动点其它 Agent 即可切换。新建/编辑的默认值同时兼容旧数据：
+  若原归属的 Agent 已被删除，也回退到系统默认智能体，避免写入脏 `agentId`。
+- 归属文案只在选中某个 Agent 后展示（`agent.reminderAgentContext`），语义与列表卡片、分类 chip 的口径一致。
+- 下线两处 i18n key `agent.reminderAgentNone`（[zh-Hans](../apps/mobile/src/i18n/locales/zh-Hans/agent.ts) /
+  [en](../apps/mobile/src/i18n/locales/en/agent.ts)），保持中英 key 集合对齐。
+- 历史数据兼容规则不变：`null` 归属仍回退系统智能体（[bot-resources.ts](../apps/mobile/src/bot-resources.ts)
+  `monitorOwnerId`），仅更新注释说明该入口已下线。
+
+**验证**
+
+- `pnpm -s typecheck` 通过；`apps/mobile/test/i18n.test.ts` + `apps/mobile/test/bot-resources.test.ts` 共 21 项通过。
+
 ### 2026-12-02 · 「打开会话」久等根治：跨区往返 + 巨型工具结果，两条来源同时压缩
 
 **现象**
@@ -68,19 +139,41 @@
 - 池内常驻 2 条连接，空闲后重开页面的首包不再等一次跨区建连。
 - 单聊与频道两处工具均已切到精简方法，`pnpm typecheck` 通过、全量测试 **1328/1328** 通过。
 
-**已处理但需用户在控制台执行的操作（配置已改好，动作不可逆故留给用户）**
+**本轮已完成的线上动作（2026-12-02 晚）**
 
-- **存量旧工具结果**：清理脚本 [cleanup-thread.ts](../apps/server/src/cleanup-thread.ts) 已就绪（见上），
-  在仓库根目录先跑 `pnpm thread:cleanup` 体检、确认目标后再 `pnpm thread:cleanup -- --force` 删除并重建主线程。
-- **区域对齐（治本）**：[render.yaml](../render.yaml) 已把 `lingwu-api` 与 `lingwu-browser` 都加上
-  `region: singapore`（`lingwu-browser` 必须同区——Render 私有网络按区域隔离，API 靠内网地址
-  `http://lingwu-browser:8790` 调它）。**Render 不支持原地改区域**，需在控制台删除旧服务、重新同步蓝图重建；
-  重建后要在控制台**手填所有 `sync:false` 变量**（`DATABASE_URL` / `SUPABASE_*` / `SESSION_SIGNING_KEY` /
-  `TOKEN_ENCRYPTION_KEY` / `DEEPSEEK_API_KEY` / `GOOGLE_CLIENT_ID/SECRET` / `WEB_SEARCH_API_KEY` /
-  `CPK_INTELLIGENCE_API_KEY` / `CPK_TELEMETRY_ID` / `HINDSIGHT_*` / `E2B_API_KEY` / `COMPUTER_DEPLOYMENT_ID`），
-  并把 Google OAuth 回调地址等外部配置同步到新的 `RENDER_EXTERNAL_URL`（前端 `EXPO_PUBLIC_API_URL`
-  经 `fromService` 引用会自动更新，无需手改）。**逐项照抄填写清单见
-  [render-migrate-checklist.md](./render-migrate-checklist.md)**（16 个手填变量 + 无需手填项 + 外部配置同步 + 重建后自检）。
+- 已用 Render 控制台重新创建 Blueprint `lingwu`，按 [render.yaml](../render.yaml) 读取
+  `quncezhineng/lingwu@main`，并补齐 16 个 `sync:false` 变量（值来自旧环境导出与本地 `.env`）。
+- 新服务已重建成功：
+  - `lingwu-browser` → **singapore**（私有浏览器 worker）
+  - `lingwu-api` → **singapore**（`https://lingwu-api.onrender.com`）
+  - `lingwu-web` → `https://lingwu-web.onrender.com`
+- 实测：
+  - `curl https://lingwu-api.onrender.com/api/health` 返回 `ok: true`
+  - `curl -I https://lingwu-web.onrender.com` 返回 `HTTP 200`
+  - Blueprint 资源页与 CLI 均显示 `lingwu-api` / `lingwu-browser` 地区为 **singapore**
+  - `curl -I https://app.lingwu.xyz` 已恢复返回 `HTTP 200`，自定义域名与 TLS 已恢复正常
+  - 已执行 `pnpm thread:cleanup -- --force --thread 89ce4a12-83fc-4bf0-b8bb-650515786c9d`，
+    删除那条 2.43 MiB 的旧主线程，并为对应用户重建干净主线程指针
+  - 已在线更新 `lingwu-api` 的 Render 构建/启动命令，并触发两轮 deploy；最新 `service_updated`
+    部署 `dep-dc84jejlkjfs73bp9dbg` 已 `live`
+  - `curl https://lingwu-api.onrender.com/api/health` 现返回
+    `market_data.akshare.status = available`、`version = 1.18.91`
+
+**部署后剩余说明**
+
+- **A 股实时链路已恢复**：现已补上自动化修复：Render API 构建阶段会执行
+  [scripts/render-build-api.sh](../scripts/render-build-api.sh)，创建 `.akshare` venv 并安装
+  `akshare==1.18.91`，运行时通过 `AKSHARE_PYTHON=/opt/render/project/src/.akshare/bin/python`
+  指向该解释器；线上还把 `MARKET_DATA_AKSHARE_TIMEOUT_MS` 提到 `10000`，
+  避免冷启动首次 `import akshare` 时超时。
+- **其余存量旧工具结果**：清理脚本 [cleanup-thread.ts](../apps/server/src/cleanup-thread.ts) 已就绪（见上），
+  当前最重的旧主线程已处理完；如果后面还想继续瘦身其它历史线程，可在仓库根目录先跑
+  `pnpm thread:cleanup` 体检，再按需用 `pnpm thread:cleanup -- --force --thread <线程id>` 定点清理。
+
+**部署填写与核对清单**
+
+- 逐项照抄填写清单见 [render-migrate-checklist.md](./render-migrate-checklist.md)
+  （16 个手填变量 + 无需手填项 + 外部配置同步 + 重建后自检）。
 
 **尚待处理（需用户确认后再动）**
 

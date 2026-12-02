@@ -82,7 +82,6 @@ const agent = {
   "agent.reminderMilestoneLabel": "Milestone",
   "agent.reminderGoalContext": "This reminder will appear in the “{goal}” goal track.",
   "agent.reminderAgentLabel": "Assigned agent",
-  "agent.reminderAgentNone": "Unassigned",
   "agent.reminderAgentContext": "Once created, this reminder will appear in {agent}'s tasks.",
   "agent.taskNotCompleted": "Not completed",
   "agent.taskContinueLater": "Continuing later",

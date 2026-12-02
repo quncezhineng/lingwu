@@ -56,6 +56,11 @@
 1. 打开 `https://<新 API 域名>/api/health`，应返回正常。
 2. 打开前端首页，能正常登录、能打开会话（不再长时间转圈）。
 3. 若之前用「电脑」功能，确认 E2B 沙箱能连上（`COMPUTER_DEPLOYMENT_ID` 抄对了才行）。
+4. 若你平时用 `https://app.lingwu.xyz`，再单独检查一次；当前这次迁移后已恢复 `HTTP 200`，
+   后续若再出现证书/SSL 错误，再回 Render 控制台检查 `lingwu-web` 的自定义域名绑定与证书状态。
+5. 打开 `https://<新 API 域名>/api/health` 的 `market_data.akshare` 字段：
+   当前这次迁移补装后应看到 `available`；若仍是 `akshare_missing` / `timeout`，说明
+   `lingwu-api` 的构建/启动命令没有带上 AKShare 安装或超时配置，A 股会退化为延迟数据。
 
 ## 第四步：清理存量「超重」旧会话（与迁移独立）
 
@@ -64,4 +69,5 @@ pnpm thread:cleanup                       # 只体检，列出各会话体积，
 pnpm thread:cleanup -- --force            # 确认后再删（会重建干净主会话）
 pnpm thread:cleanup -- --force --thread <线程id>   # 只删指定会话
 ```
+本次已实删 1 条超重主线程：`89ce4a12-83fc-4bf0-b8bb-650515786c9d`。
 详见 [cleanup-thread.ts](../apps/server/src/cleanup-thread.ts) 头部注释。

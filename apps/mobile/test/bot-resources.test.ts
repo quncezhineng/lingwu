@@ -181,7 +181,7 @@ test("monitorOwnerId resolves an automation's owning Agent, defaulting to the sy
   ];
   // 显式归属且 Agent 仍在 → 用该 Agent。
   assert.equal(monitorOwnerId({ ...monitor("m", "t"), agentId: "watcher-1" }, agents), "watcher-1");
-  // 未指定归属 → 跟随系统默认智能体（与创建时「不指定」的语义一致）。
+  // 历史遗留的未指定归属数据 → 跟随系统默认智能体。
   assert.equal(monitorOwnerId(monitor("m", "t"), agents), "system-agent");
   // 指向已被删除的 Agent → 忽略脏数据，回落到系统默认智能体。
   assert.equal(monitorOwnerId({ ...monitor("m", "t"), agentId: "gone" }, agents), "system-agent");
