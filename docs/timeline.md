@@ -53,6 +53,55 @@
   1. 以 `conversation_messages` 为源重建 CopilotKit threads；
   2. 或先做只读历史页 / 导出页，避免“数据还在但 UI 看不到”。
 
+**进一步定位（决定性证据，同日续查）**
+
+- 已落地「重放式恢复」一次性脚本 `pnpm thread:restore`（[restore-archive.ts](../apps/server/src/restore-archive.ts)）：
+  零模型调用，用 `ReplayAgent` 把归档内容转成 AG-UI 事件写回云端。
+  第一条缺失线程已恢复：`89ce4a12… → 5f53c357…`（owner `85f3172a`，2 条提问，无助手回复）。
+  注意：重放后消息不带原始 `at` 时间；原 id 因软删除占用，缺失线程必须用**全新 UUID** 重建。
+- 逐一比对「每个 owner 的 `agent-settings/space` agents[].threadId」与「CopilotKit 云端 `agentId=default` 线程」后确认根因：
+  **左侧栏 AgentRail 渲染的是 agent-space 里的 agents 列表（每个 agent 对应它自己的 `threadId`），
+  并不是直接列出 CopilotKit 全部线程。** 因此当某 agent 的 `threadId` 在云端不存在时，打开该智能体就看不到历史。
+  - owner `85f3172a`（752114565@qq.com）：云端 6 条 default 线程；agent-space 4 个 agent 中仅
+    `system-agent 小悟`(`2dece5ed`) 在线，资产(`bc3e97a2`)/研究(`9507c522`)/复盘(`c53b727f`) 三个都**不在云端**
+    （其中两个 `threadExists` 误标为 true）；云端另有若干 orphan 线程不映射任何当前 agent。
+  - owner `d5aa1f4a`（ben.wangzj@gmail.com）：云端 9 条，6 个 agent 的 `threadId` **全部**存在 → 历史完整可见（对照）。
+  - owner `96a81b18`：云端 1 条（仅 system-agent）；`b7304026`：云端 0 条。
+- 云端历史整体健在，并非被清空；「看不到」的直接原因是 **agent-space 与云端 thread 失配**。
+
+**处理（挂回，经用户确认后执行）**
+
+- 按用户确认，对 owner `85f3172a` 执行两处「挂回」（箭头右侧为改后新值）：
+  - `conversation-settings/main.threadId`：`2dece5ed…（空）` → `0fd524c7…（深度研究股票，37 条云端消息）`
+    → 系统智能体「小悟」重新显示这段历史（其 threadId 在前端恒等于主线程，见
+    [agent-space-model.ts](../apps/mobile/src/agent-space-model.ts) `normalizeAgent`）。
+  - `agent-settings/space` 里「研究 Agent」的 `threadId`：`9507c522…（云端不存在）` → `5f53c357…（新能源景气度）`，
+    并把 `threadExists` 置回 `true`。
+- 执行方式：一次性脚本直连库写 `records`（与 `db.put` 同款 upsert），先预演后 `--apply`；
+  改前已打印原值便于回滚。回读验证：`getOrCreateThread` 两段线程 `created=false`（存在），
+  `getThreadMessages` 分别 37 / 2 条。
+- **三个自定义智能体（资产/研究/复盘）中，资产与复盘在云端与归档都无内容，无可恢复**；
+  仅「研究 Agent」承接了 `5f53c357` 可恢复历史。
+- 注意：前端有 agent-space 本地缓存，用户需**刷新/重登**后才会拉到新映射。
+
+**修复（服务端「自动捞回」，已落地）**
+
+- 根因：[app.ts](../apps/server/src/app.ts) 的 `/api/main-thread` 把历史恢复做成了「一次性开关」——
+  用 `initialized` 判断，且**当次没找到历史时也会把 `initialized` 写死为 true**，于是主线程一旦被标成
+  initialized 就再也不会自动挂回。这正是「Supabase 里有归档、左侧栏却看不到」、且只能靠人工脚本
+  `thread:restore` / 直连库「挂回」才能恢复的直接原因。
+- 修复：触发条件由「`!created && initialized !== true`」改为**仅「主线程为空」**。恢复成功后主线程不再为空、
+  扫描自然停止，`initialized` 仅作为「已恢复过」的标记保留、不再参与判断；同时删掉「没找到历史也写死
+  initialized」这一步，未恢复成功时下次打开会继续尝试。
+- 影响面：只调整主线程「挂回」的时机，不改库结构、不改前端；恢复只在「主线程为空 + 无进行中的流」时发生，
+  且只读取最近 3 条非归档线程，成本有界。
+- 说明：**非系统智能体的线程暂无法自动捞回**——每个 agent 只在 `agent-space` 里存了自己的 `threadId`，
+  一旦与云端失配，服务端没有可靠依据判断它「原本该指向哪条云端线程」，强行猜测会张冠李戴；
+  这类仍靠 `thread:restore` 一次性脚本或先修正 agent-space 映射（如本日「挂回」）处理。
+- 验证：[rich-threads.test.ts](../tests/rich-threads.test.ts) 新增两条回归用例并通过（本文件共 12 项）：
+  1. 已标 initialized 的空主线程仍能挂回历史；2. 无可恢复历史时不写死 initialized（下次打开会重试）。
+  `pnpm -s typecheck` 通过。
+
 ### 2026-12-03 · 新建自动化：下线「不指定智能体」入口，归属必须显式指定
 
 **背景**

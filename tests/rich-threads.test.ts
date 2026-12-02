@@ -168,6 +168,86 @@ test("a newly created main thread is not replaced by a side-chat history", async
   assert.equal(listThreads.mock.callCount(), 0);
 });
 
+test("an empty main thread still recovers history after it was marked initialized", async (t) => {
+  // 回归：早期实现把 `initialized` 当一次性开关，且「当次没找到历史」时也会写死它，
+  // 于是主线程一旦被标成 initialized 就再也不会自动捞回——这正是线上「Supabase 里有归档、
+  // 左侧栏却看不到」的直接成因。修复后仅以「主线程为空」为触发条件，锁死场景也能自愈。
+  await db.put("local-user", "conversation-settings", {
+    id: "main",
+    threadId: "empty-main",
+    existing: false,
+    initialized: true,
+  });
+  t.mock.method(
+    CopilotKitIntelligence.prototype,
+    "getOrCreateThread",
+    async (input: Parameters<CopilotKitIntelligence["getOrCreateThread"]>[0]) => ({
+      thread: { id: input.threadId },
+      created: false,
+    }),
+  );
+  t.mock.method(
+    CopilotKitIntelligence.prototype,
+    "getThreadMessages",
+    async (input: Parameters<CopilotKitIntelligence["getThreadMessages"]>[0]) => ({
+      messages:
+        input.threadId === "history-main"
+          ? [{ id: "user-1", role: "user", content: "Recovered research" }]
+          : [],
+    }),
+  );
+  t.mock.method(CopilotKitIntelligence.prototype, "listThreads", async () => ({
+    threads: [
+      { id: "empty-main", archived: false, updatedAt: "2026-10-29T15:04:51.164Z" },
+      { id: "history-main", archived: false, updatedAt: "2026-10-28T04:23:55.360Z" },
+    ],
+    joinCode: "test",
+    nextCursor: null,
+  }));
+  const response = await (await app.request("/api/main-thread", { headers: headers() })).json();
+  assert.deepEqual(response, { threadId: "history-main", existing: true });
+  assert.deepEqual(await db.get("local-user", "conversation-settings", "main"), {
+    id: "main",
+    threadId: "history-main",
+    existing: true,
+    initialized: true,
+  });
+});
+
+test("an empty main thread with no readable history is re-checked on the next open", async (t) => {
+  await db.put("local-user", "conversation-settings", {
+    id: "main",
+    threadId: "empty-main",
+    existing: false,
+  });
+  t.mock.method(
+    CopilotKitIntelligence.prototype,
+    "getOrCreateThread",
+    async (input: Parameters<CopilotKitIntelligence["getOrCreateThread"]>[0]) => ({
+      thread: { id: input.threadId },
+      created: false,
+    }),
+  );
+  t.mock.method(CopilotKitIntelligence.prototype, "getThreadMessages", async () => ({
+    messages: [],
+  }));
+  const listThreads = t.mock.method(CopilotKitIntelligence.prototype, "listThreads", async () => ({
+    threads: [{ id: "empty-main", archived: false, updatedAt: "2026-10-29T15:04:51.164Z" }],
+    joinCode: "test",
+    nextCursor: null,
+  }));
+  await app.request("/api/main-thread", { headers: headers() });
+  await app.request("/api/main-thread", { headers: headers() });
+  // 没找到可恢复历史时不得写死 `initialized`，否则会把后续恢复永久锁死。
+  assert.equal(listThreads.mock.callCount(), 2);
+  const main = await db.get<{ initialized?: boolean }>(
+    "local-user",
+    "conversation-settings",
+    "main",
+  );
+  assert.equal(main?.initialized, undefined);
+});
+
 test("Rich Threads lists through CopilotKit, scopes by authenticated owner and preserves pagination", async (t) => {
   const calls: Parameters<CopilotKitIntelligence["listThreads"]>[0][] = [];
   t.mock.method(

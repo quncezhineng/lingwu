@@ -92,10 +92,9 @@ export class TaskWorker {
     try {
       // 只拉取活跃状态的任务，避免每次轮询都把全量历史任务（含已完成/失败/暂停）
       // 从数据库传回——这是控制 Supabase Egress 的核心优化。
-      const records = await this.db.scanByStatuses<AgentTask>(
-        "tasks",
-        [...TaskWorker.ACTIVE_STATUSES],
-      );
+      const records = await this.db.scanByStatuses<AgentTask>("tasks", [
+        ...TaskWorker.ACTIVE_STATUSES,
+      ]);
       // 严格 FIFO：按入队时间（enqueuedAt，缺省回退 createdAt）升序拾取。
       // 稳定排序保证入队时间相同的任务（老数据无 enqueuedAt）仍按 scan 的
       // updated_at ASC 保持原有相对顺序；暂停/恢复不修改 enqueuedAt，

@@ -260,7 +260,17 @@ test("agent_status summary clips long text and drops heavy fields", () => {
         milestoneId: "ms1",
       },
     ],
-    goals: [{ id: "g1", title: "目标", description: long, category: "投资", status: "active", milestones: [], createdAt: "2026-01-01T00:00:00.000Z" }],
+    goals: [
+      {
+        id: "g1",
+        title: "目标",
+        description: long,
+        category: "投资",
+        status: "active",
+        milestones: [],
+        createdAt: "2026-01-01T00:00:00.000Z",
+      },
+    ],
     monitors: [
       {
         id: "m1",

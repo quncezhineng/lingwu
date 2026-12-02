@@ -150,7 +150,9 @@ const STATUS_LIST_LIMIT = 60;
 /** 截断长正文，保留开头；`undefined`/空串原样返回，避免造出 `"undefined…"`。 */
 function clip(value: unknown, limit = STATUS_TEXT_LIMIT): string | undefined {
   if (typeof value !== "string" || !value) return undefined;
-  return value.length <= limit ? value : `${value.slice(0, limit)}…(省略 ${value.length - limit} 字)`;
+  return value.length <= limit
+    ? value
+    : `${value.slice(0, limit)}…(省略 ${value.length - limit} 字)`;
 }
 
 /**

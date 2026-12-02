@@ -1175,7 +1175,13 @@ export async function createApp(
         }),
         "Connecting to Rich Threads",
       );
-      if (!current.created && main.initialized !== true) {
+      // 主线程「自动捞回」：只要当前主线程还是空的，就尝试把最近有内容的历史线程挂回来。
+      //
+      // 早期实现用 `initialized` 当一次性开关，问题在于**当次没找到历史时它也会被置为 true**，
+      // 于是把恢复永久锁死：之后即便历史线程变得可读，主线程也不会再被挂回去——这正是
+      // 「Supabase 里有归档、左侧栏却看不到」的直接成因。现在改为仅以「主线程为空」为触发条件：
+      // 恢复成功后主线程不再为空，扫描自然停止；`initialized` 只作「已恢复过」的标记保留，不再参与判断。
+      if (!current.created) {
         const streamStatus = await conversationStream.status(owner, main.threadId);
         if (!streamStatus.active) {
           try {
@@ -1234,7 +1240,7 @@ export async function createApp(
               }
             }
           } catch (error) {
-            // Keep initialization pending so a transient provider failure can retry later.
+            // 单次云端读取失败不影响本次会话；下次打开会再试（不再写死 `initialized` 导致锁死）。
             console.error({
               timestamp: new Date().toISOString(),
               context: { phase: "main-thread history check" },
@@ -1242,10 +1248,6 @@ export async function createApp(
             });
           }
         }
-        await db.put(owner, "conversation-settings", {
-          ...main,
-          initialized: true,
-        });
       }
     } catch (error) {
       // getOrCreateThread 只在异常时抛错：线程不存在时会走创建成功路径。

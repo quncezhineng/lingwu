@@ -23,6 +23,7 @@
     "files:migrate": "node --env-file-if-exists=.env --import tsx apps/server/src/migrate-files.ts",
     "archive:backfill": "node --env-file-if-exists=.env --import tsx apps/server/src/backfill-archive.ts",
     "thread:cleanup": "node --env-file-if-exists=.env --import tsx apps/server/src/cleanup-thread.ts",
+    "thread:restore": "node --env-file-if-exists=.env --import tsx apps/server/src/restore-archive.ts",
     "start": "node dist/apps/server/src/index.js",
     "build:web": "pnpm --dir apps/mobile build:web",
     "build:ios": "pnpm --dir apps/mobile build:ios",
