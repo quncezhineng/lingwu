@@ -982,6 +982,7 @@ test("channel members can call the quote tool instead of a connector", async () 
   );
   const names = tools.map((tool) => tool.name);
   assert.ok(names.includes("get_quote"));
+  assert.ok(names.includes("get_market_data"));
   assert.ok(names.includes("search_web"));
   assert.ok(names.includes("list_files"));
   assert.ok(names.includes("read_file"));

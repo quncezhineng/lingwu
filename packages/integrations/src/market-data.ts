@@ -21,7 +21,7 @@ export interface Quote {
   fiftyTwoWeekLow?: number;
   /** Time the upstream quote was produced. */
   asOf: string;
-  source: "yahoo" | "akshare" | "cache";
+  source: "yahoo" | "akshare" | "cache" | "financedb";
   /** True when the data came from a stale cache after an upstream failure. */
   stale?: boolean;
   /** Session state from the upstream; "unknown" when it cannot be determined. */
@@ -542,6 +542,18 @@ interface CacheEntry {
   staleUntil: number;
 }
 
+export interface AuthoritativeSource {
+  latestQuote(
+    symbol: string,
+    now?: Date,
+  ): Promise<{ ok: true; quote: Quote } | { ok: false; reason: string }>;
+  latestHistory(
+    symbol: string,
+    range: HistoryRange,
+    now?: Date,
+  ): Promise<{ ok: true; bars: HistoryBar[] } | { ok: false; reason: string }>;
+}
+
 export interface MarketDataServiceOptions {
   fetch?: typeof fetch;
   yahoo?: MarketDataProvider;
@@ -561,6 +573,11 @@ export interface MarketDataServiceOptions {
   akshareEnabled?: boolean;
   /** Set false to skip returning an expired cache when providers fail. */
   staleFallbackEnabled?: boolean;
+  /**
+   * Authoritative finance database. Undefined uses FINANCEDB_API_BASE / FINANCEDB_API_KEY.
+   * Null skips it and keeps the cache → Yahoo → AKShare chain.
+   */
+  financeDb?: AuthoritativeSource | null;
   now?: () => number;
   onError?: (context: MarketDataLogContext, error: unknown) => void;
 }
@@ -580,7 +597,11 @@ function defaultErrorLogger(context: MarketDataLogContext, error: unknown) {
 
 /**
  * Cached facade over market data providers.
- * Order: fresh cache → Yahoo → AKShare (A-shares only) → stale cache → error.
+ * Order: fresh cache → authoritative finance database → Yahoo → AKShare (A-shares only) → stale cache → error.
+ * A fresh cache hit is returned as stored, including a quote previously saved from the finance database.
+ * A fresh, non-empty finance-database read is stored in that same cache and stops the chain.
+ * A miss (no key, HTTP error, timeout, empty rows, or a session date older than the expected trading day)
+ * keeps Yahoo, then AKShare for A-shares, then a stale cache entry.
  * Every symbol is bounded by `quoteTimeoutMs`, so a hanging provider cannot stall a summary.
  */
 export class MarketDataService {
@@ -594,6 +615,8 @@ export class MarketDataService {
   private readonly historyTimeoutMs: number;
   private readonly historyCacheTtlMs: number;
   private readonly staleFallbackEnabled: boolean;
+  private readonly financeDb: AuthoritativeSource | null | undefined;
+  private financeDbPromise?: Promise<AuthoritativeSource | null>;
   private readonly now: () => number;
   private readonly onError: (context: MarketDataLogContext, error: unknown) => void;
   private readonly cache = new Map<string, CacheEntry>();
@@ -626,6 +649,7 @@ export class MarketDataService {
       options.historyCacheTtlMs ?? envNumber("MARKET_DATA_HISTORY_CACHE_TTL_MS", 30 * 60_000);
     this.staleFallbackEnabled =
       options.staleFallbackEnabled ?? process.env.MARKET_DATA_STALE_CACHE_ENABLED !== "false";
+    this.financeDb = options.financeDb;
     this.now = options.now ?? Date.now;
     this.onError = options.onError ?? defaultErrorLogger;
   }
@@ -667,11 +691,46 @@ export class MarketDataService {
     this.onError(context, error);
   }
 
+  private resolveFinanceDb(): Promise<AuthoritativeSource | null> {
+    if (this.financeDb === null) return Promise.resolve(null);
+    if (this.financeDb) return Promise.resolve(this.financeDb);
+    this.financeDbPromise ??= import("./finance-db.ts")
+      .then((mod) => {
+        const config = mod.financeDbConfig();
+        return config.apiKey ? new mod.FinanceDbClient(config) : null;
+      })
+      .catch((error: unknown) => {
+        this.report({ phase: "getQuote", provider: "financedb", kind: "provider_error" }, error);
+        return null;
+      });
+    return this.financeDbPromise;
+  }
+
+  private async authoritativeQuote(symbol: string): Promise<Quote | null> {
+    const source = await this.resolveFinanceDb();
+    if (!source) return null;
+    try {
+      const hit = await source.latestQuote(symbol, new Date(this.now()));
+      return hit.ok ? hit.quote : null;
+    } catch (error) {
+      this.report(
+        { phase: "getQuote", provider: "financedb", kind: "provider_error", symbol },
+        error,
+      );
+      return null;
+    }
+  }
+
   async getQuote(symbol: string, options: { forceRefresh?: boolean } = {}): Promise<Quote> {
     const key = this.cacheKey(symbol);
     if (!options.forceRefresh) {
       const fresh = this.readFresh(key);
       if (fresh) return fresh;
+    }
+    const authoritative = await this.authoritativeQuote(symbol);
+    if (authoritative) {
+      this.store(key, authoritative);
+      return authoritative;
     }
 
     // Bound the whole provider chain so one hanging source cannot stall callers.
@@ -804,9 +863,28 @@ export class MarketDataService {
   /** Daily closes with a long-lived cache; stale history is acceptable for risk metrics. */
   async getHistory(symbol: string, range: HistoryRange = "1y"): Promise<HistoryBar[]> {
     const key = `history:${normalizeYahooSymbol(symbol)}:${range}`;
-    const cached = this.historyCache.get(key);
     const at = this.now();
+    const cached = this.historyCache.get(key);
     if (cached && cached.expiresAt > at) return cached.value;
+    const source = await this.resolveFinanceDb();
+    if (source) {
+      try {
+        const hit = await source.latestHistory(symbol, range, new Date(at));
+        if (hit.ok) {
+          this.historyCache.set(key, {
+            value: hit.bars,
+            expiresAt: at + this.historyCacheTtlMs,
+            staleUntil: at + this.historyCacheTtlMs * 4,
+          });
+          return hit.bars;
+        }
+      } catch (error) {
+        this.report(
+          { phase: "getHistory", provider: "financedb", kind: "provider_error", symbol },
+          error,
+        );
+      }
+    }
     if (!this.yahoo.getHistory)
       throw new MarketDataError("unsupported", "History is not supported by this provider");
     try {

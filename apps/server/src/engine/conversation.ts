@@ -39,6 +39,7 @@ import {
   selectedSkillsFromRun,
   skillGuidanceForThread,
 } from "./bot-skills.ts";
+import { financeDataTool } from "./finance-data-tool.ts";
 import { readArtifact, readArtifactDescription, threadLongformContext } from "./longform.ts";
 import { filterMemoriesForScope, memoryAgentKey, memoryScopeKeys } from "./memory-scope.ts";
 import {
@@ -573,6 +574,7 @@ export class ConversationAgent extends AbstractAgent {
           return formatQuoteToolResult(quotes);
         },
       }),
+      financeDataTool(browserAbort.signal),
       defineTool({
         name: "agent_status",
         description: goalsEnabled
@@ -823,6 +825,7 @@ export class ConversationAgent extends AbstractAgent {
           : " Full-page browsing is not configured. Do not claim to have opened pages; distinguish search excerpts from full-page content.") +
         computerInstructions(this.config.computerProvider) +
         (this.config.webSearchEnabled ? searchInstructions : "") +
+        " For daily bars, financial statements, index levels, fund net values, or company announcements, call get_market_data before search_web or use_connection. If it returns source financedb, answer from those rows and do not call another source for the same facts. If it returns fallback, keep the existing sources: get_quote already tries its cache, Yahoo, and AKShare for A-shares; public web stays on search_web; connected accounts stay on use_connection. Uploaded files and memory stay on their own tools. " +
         // 长文约定先说清楚：超阈值自动收成卡片，流里只留摘要；细节一律走 read_artifact，
         // 不猜、不要求用户重发，也不要因为只看到摘要就说「内容被截断了」。
         " Long-form rule: a reply longer than about 2000 characters is saved as a card and only its summary stays in the conversation. The transcript keeps summaries, so when a question needs exact figures, wording or sections from an earlier long reply, call read_artifact with that artifact ID before answering. Never claim a document was truncated or ask the person to paste it again while its card is listed above. " +

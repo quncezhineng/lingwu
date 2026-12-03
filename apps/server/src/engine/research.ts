@@ -2,6 +2,10 @@ import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import type { ResearchReport } from "../../../../packages/domain/src/agent.ts";
 import {
+  FinanceDbClient,
+  financeDbConfig,
+} from "../../../../packages/integrations/src/finance-db.ts";
+import {
   MarketDataError,
   type MarketDataService,
   normalizeYahooSymbol,
@@ -53,6 +57,8 @@ export interface ResearchDeps {
   db: Store;
   market: MarketDataService;
   search?: Pick<SearchService, "search">;
+  /** Null skips the finance database. Undefined uses FINANCEDB_API_BASE / FINANCEDB_API_KEY. */
+  financeDb?: FinanceDbClient | null;
   now?: () => Date;
 }
 
@@ -71,12 +77,49 @@ function resolveProfile(
     .catch(() => ({}));
 }
 
+function researchFinance(deps: ResearchDeps): FinanceDbClient | null {
+  if (deps.financeDb === null) return null;
+  if (deps.financeDb) return deps.financeDb;
+  const config = financeDbConfig();
+  return config.apiKey ? new FinanceDbClient({ ...config, now: deps.now }) : null;
+}
+
 async function collectNews(
   deps: ResearchDeps,
   owner: string,
   symbol: string,
   name?: string,
 ): Promise<{ news: ResearchNewsItem[]; note?: string }> {
+  const finance = researchFinance(deps);
+  if (finance) {
+    try {
+      const hit = await finance.queryTopic("news", symbol, deps.now?.() ?? new Date());
+      if (hit.source === "financedb") {
+        const news = hit.datasets
+          .flatMap((dataset) => dataset.rows)
+          .map((row) => {
+            const url = typeof row.url === "string" ? row.url : "";
+            const title = typeof row.title === "string" && row.title ? row.title : "公告";
+            const published =
+              typeof row.rec_time === "string"
+                ? row.rec_time
+                : typeof row.ann_date === "string"
+                  ? row.ann_date
+                  : undefined;
+            if (!url) return null;
+            return {
+              title,
+              url,
+              ...(published ? { publishedAt: published } : {}),
+            };
+          })
+          .filter((item): item is ResearchNewsItem => item !== null);
+        if (news.length > 0) return { news };
+      }
+    } catch {
+      // A finance-database failure falls through to public web search.
+    }
+  }
   if (!deps.search) return { news: [], note: "新闻检索未配置（缺少搜索服务）。" };
   try {
     const result = await deps.search.search(owner, `research:${symbol}`, {
@@ -213,10 +256,37 @@ export async function generateResearchReport(
   }
   const profile = await resolveProfile(deps, symbol);
 
-  await progress("search_news", `Searching recent news for ${profile.name ?? symbol}`);
+  await progress("search_news", `Loading recent news for ${profile.name ?? symbol}`);
   const { news, note: newsNote } = await collectNews(deps, owner, symbol, profile.name);
 
   await progress("get_financials", "Deriving available financial fields");
+  const finance = researchFinance(deps);
+  let statements:
+    | {
+        source: "financedb";
+        asOf: string;
+        datasets: { dataset: string; rows: Record<string, unknown>[] }[];
+      }
+    | undefined;
+  if (finance) {
+    try {
+      const hit = await finance.queryTopic("financials", symbol, now);
+      if (hit.source === "financedb")
+        statements = { source: "financedb", asOf: hit.asOf, datasets: hit.datasets };
+    } catch {
+      statements = undefined;
+    }
+  }
+  const incomeRow = statements?.datasets.find((item) => item.dataset === "income")?.rows[0];
+  const unavailable = [
+    quote.dayHigh === undefined ? "dayHigh" : null,
+    quote.dayLow === undefined ? "dayLow" : null,
+    quote.volume === undefined ? "volume" : null,
+    "marketCap",
+    "peRatio",
+    incomeRow?.revenue == null ? "revenue" : null,
+    incomeRow?.n_income == null ? "netIncome" : null,
+  ].filter((field): field is string => field !== null);
   const financials: Record<string, unknown> = {
     price: quote.price,
     previousClose: quote.previousClose,
@@ -230,15 +300,10 @@ export async function generateResearchReport(
     currency: quote.currency ?? null,
     asOf: quote.asOf,
     source: quote.source,
-    unavailable: [
-      quote.dayHigh === undefined ? "dayHigh" : null,
-      quote.dayLow === undefined ? "dayLow" : null,
-      quote.volume === undefined ? "volume" : null,
-      "marketCap",
-      "peRatio",
-      "revenue",
-      "netIncome",
-    ].filter((field): field is string => field !== null),
+    ...(incomeRow?.revenue != null ? { revenue: incomeRow.revenue } : {}),
+    ...(incomeRow?.n_income != null ? { netIncome: incomeRow.n_income } : {}),
+    ...(statements ? { statements } : {}),
+    unavailable,
   };
 
   await progress("compare_peers", "Comparing peers");
