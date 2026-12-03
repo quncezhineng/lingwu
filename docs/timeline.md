@@ -5,6 +5,48 @@
 
 ## 变更记录
 
+### 2026-12-03 · 组合页视觉层级重构（主板块 / 子标签 / 所属分类三级）
+
+**背景**
+
+- 「自选与组合」的投资组合展示模块信息层级不清：主板块「CNY 组合」组标题仅 15px，反而**小于**其下属子标签（「风险与收益 / 资产配置 / 持仓」= SectionHeading 16/24/600），主次读反；资产配置图例里「所属分类名称」与其权重同为 12px 深色，二者无区分度。用户无法快速识别层级关系。
+
+**改动**（[portfolio-screen.tsx](../apps/mobile/src/portfolio-screen.tsx)）
+
+- 新增 L1 主板块标题组件 `GroupHeading`（仅消费 theme 令牌）：**20/28 w700 深灰标题 + 3px 品牌蓝左侧强调条**，右侧可挂更新时间 / 行情覆盖警示等 meta；「组合总览」与各币种组合（CNY/USD/HKD…）统一使用，主板块获得明确视觉突出。
+- 「组合总览」由 `SectionHeading` 换为 `GroupHeading`；各币种分组标题由原先写死的 `s.heading` + `fontSize 15` 换为 `GroupHeading`，并将组间留白由 26 提升到 28（`space.relaxed`）以强化分区断点。
+- L2 子标签（风险与收益 / 资产配置 / 持仓）保持 `SectionHeading` 16/24/600，与 L1 形成「20/700 + 强调条」对「16/600」的清晰落差。
+- L3 所属分类（资产配置图例）：名称改为次要色（`colors.muted`）、权重保持主色 600，名称与数值一眼分离。
+- 三级层级约定写入 `GroupHeading` 注释，作为组合页的层级规范。
+
+**验证**
+
+- `pnpm typecheck` 通过；`biome check`（编辑文件）无问题；`apps/mobile/test/portfolio.test.ts` + `i18n.test.ts` 共 26 例全部通过。
+- 多场景走查（静态）：多币种分组（样式统一）、桌面/移动（GroupHeading 不依赖断点）、嵌入「自选与组合」页签与独立页、空态（无分组时不渲染标题）、数据不足/不可估值（警示作为 meta 右对齐于 L1 标题）、中英双语（"CNY portfolio" 等）下层级均保持可辨。
+
+### 2026-12-03 · 自选搜索接入全市场名录（A股/美股/港股/ETF/基金）
+
+**背景**
+
+- 「添加标的」的搜索原先只查 Yahoo，覆盖面有限：A 股、港股、基金常搜不到，搜不到就退回本地内置的少量样本。用户希望搜索并添加全市场的 A 股、美股、港股以及各类基金。
+
+**改动**
+
+- [finance-db.ts](../packages/integrations/src/finance-db.ts) 新增 `list()`：按响应里的 `next_cursor` 翻页整表拉取（每页上限 1000，默认最多 80 页），任一页失败即停并标记 `complete:false`。
+- 新增名录模块 [symbol-catalog.ts](../packages/integrations/src/symbol-catalog.ts)：按需把 6 张基础信息表（`stock_basic` / `hk_basic` / `us_basic` / `etf_basic` / `us_etf_basic` / `fund_basic`）整表拉回，映射成应用规范代码（`600519.SS` / `0700.HK` / `AAPL`），建内存索引并支持代码、名称、拼音缩写模糊搜索；结果落盘到 `DATA_DIR/symbol-catalog.json`（默认 12 小时过期，失败 60 秒后可重试）。
+  - 过滤：退市/暂停标的（状态缺省或为 `L` 才保留）、美股非普通股（只留 `classify=EQ`）。
+- [market-data.ts](../packages/integrations/src/market-data.ts) 的 `searchSymbols` 改为**并行**查名录与 Yahoo，名录在前、Yahoo 补齐，按「代码｜市场」去重截断；名录缺失或失败时静默回退 Yahoo，不影响原有搜索。
+- [service.ts](../apps/server/src/engine/service.ts) 默认构造注入 `symbolCatalogCacheDir: config.dataDir`。
+
+**验证**
+
+- 新增 [tests/symbol-catalog.test.ts](../tests/symbol-catalog.test.ts)（9 例）：翻页、无密钥不发网络、代码/名称/拼音搜索、退市与优先股过滤、合并去重、回退 Yahoo 等，全部通过。
+- 行情/简报/预警/研究等 94 例测试全通过；`pnpm typecheck` 与 `biome` 通过。
+
+**修复（顺带）**
+
+- [tests/setup.ts](../tests/setup.ts) 预先占位 `FINANCEDB_API_KEY` / `FINANCEDB_API_BASE`，避免开发机 `.env` 里的真实密钥被 `config.ts` 自动加载后，使注入假行情源的单元测试误打**线上权威库**（此前表现为 8 个测试因拿到真实价格而失败，与本次改动无关，现已一并修复）。
+
 ### 2026-12-03 · 部署：render.yaml 同步权威金融库环境变量
 
 **背景**

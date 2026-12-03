@@ -1,4 +1,6 @@
 import { execFile } from "node:child_process";
+import type { FinanceDbClient } from "./finance-db.ts";
+import { SymbolCatalog } from "./symbol-catalog.ts";
 
 /** Markets supported by the P0 investment research features. */
 export type Market = "US" | "CN" | "HK";
@@ -131,6 +133,27 @@ export function withTimeout<T>(
       },
     );
   });
+}
+
+/**
+ * 合并两路搜索结果：按「代码+市场」去重，主源优先，副源补齐，最终截断到 limit。
+ * 主源通常是权威库名录（覆盖更全、类别更准），副源是 Yahoo。
+ */
+export function mergeSymbolMatches(
+  primary: SymbolMatch[],
+  secondary: SymbolMatch[],
+  limit: number,
+): SymbolMatch[] {
+  const merged: SymbolMatch[] = [];
+  const seen = new Set<string>();
+  for (const match of [...primary, ...secondary]) {
+    if (merged.length >= limit) break;
+    const key = `${match.symbol.toUpperCase()}|${match.market}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    merged.push(match);
+  }
+  return merged;
 }
 
 /** Indexes shown in the daily market briefing. */
@@ -578,6 +601,13 @@ export interface MarketDataServiceOptions {
    * Null skips it and keeps the cache → Yahoo → AKShare chain.
    */
   financeDb?: AuthoritativeSource | null;
+  /**
+   * 市场名录（全部 A 股/港股/美股/ETF/基金）搜索源。缺省时若有 FINANCEDB_API_KEY 会自动构建；
+   * 显式传 null 可关闭（保持仅 Yahoo 的搜索）。
+   */
+  symbolCatalog?: SymbolCatalog | null;
+  /** 名录索引落盘目录；缺省只放内存（进程内复用，重启后重拉）。 */
+  symbolCatalogCacheDir?: string;
   now?: () => number;
   onError?: (context: MarketDataLogContext, error: unknown) => void;
 }
@@ -616,7 +646,10 @@ export class MarketDataService {
   private readonly historyCacheTtlMs: number;
   private readonly staleFallbackEnabled: boolean;
   private readonly financeDb: AuthoritativeSource | null | undefined;
-  private financeDbPromise?: Promise<AuthoritativeSource | null>;
+  private readonly symbolCatalog: SymbolCatalog | null | undefined;
+  private readonly symbolCatalogCacheDir?: string;
+  private clientPromise?: Promise<FinanceDbClient | null>;
+  private symbolCatalogPromise?: Promise<SymbolCatalog | null>;
   private readonly now: () => number;
   private readonly onError: (context: MarketDataLogContext, error: unknown) => void;
   private readonly cache = new Map<string, CacheEntry>();
@@ -650,6 +683,8 @@ export class MarketDataService {
     this.staleFallbackEnabled =
       options.staleFallbackEnabled ?? process.env.MARKET_DATA_STALE_CACHE_ENABLED !== "false";
     this.financeDb = options.financeDb;
+    this.symbolCatalog = options.symbolCatalog;
+    this.symbolCatalogCacheDir = options.symbolCatalogCacheDir;
     this.now = options.now ?? Date.now;
     this.onError = options.onError ?? defaultErrorLogger;
   }
@@ -694,7 +729,12 @@ export class MarketDataService {
   private resolveFinanceDb(): Promise<AuthoritativeSource | null> {
     if (this.financeDb === null) return Promise.resolve(null);
     if (this.financeDb) return Promise.resolve(this.financeDb);
-    this.financeDbPromise ??= import("./finance-db.ts")
+    return this.resolveClient();
+  }
+
+  /** 懒加载权威库客户端（有 key 才创建）；行情与名录共用同一实例。 */
+  private resolveClient(): Promise<FinanceDbClient | null> {
+    this.clientPromise ??= import("./finance-db.ts")
       .then((mod) => {
         const config = mod.financeDbConfig();
         return config.apiKey ? new mod.FinanceDbClient(config) : null;
@@ -703,7 +743,31 @@ export class MarketDataService {
         this.report({ phase: "getQuote", provider: "financedb", kind: "provider_error" }, error);
         return null;
       });
-    return this.financeDbPromise;
+    return this.clientPromise;
+  }
+
+  /**
+   * 解析市场名录。显式注入优先；缺省时仅当权威库为自动构建（未显式注入 financeDb）才创建，
+   * 因为只有自动构建的客户端才具备整表 list() 能力。
+   */
+  private resolveSymbolCatalog(): Promise<SymbolCatalog | null> {
+    if (this.symbolCatalog === null) return Promise.resolve(null);
+    if (this.symbolCatalog) return Promise.resolve(this.symbolCatalog);
+    if (this.financeDb !== undefined) return Promise.resolve(null);
+    this.symbolCatalogPromise ??= this.resolveClient().then((client) =>
+      client
+        ? new SymbolCatalog({
+            source: client,
+            ...(this.symbolCatalogCacheDir ? { cacheDir: this.symbolCatalogCacheDir } : {}),
+            onError: (error) =>
+              this.report(
+                { phase: "searchSymbols", provider: "financedb", kind: "provider_error" },
+                error,
+              ),
+          })
+        : null,
+    );
+    return this.symbolCatalogPromise;
   }
 
   private async authoritativeQuote(symbol: string): Promise<Quote | null> {
@@ -843,21 +907,52 @@ export class MarketDataService {
     });
   }
 
+  /**
+   * 标的全市场搜索：并行查询权威库名录（全部 A 股/港股/美股/ETF/基金）与 Yahoo。
+   * 名录结果优先（覆盖全、类别/交易所准确），Yahoo 结果补齐未命中的裸代码。
+   * 名录缺失或失败时静默回退 Yahoo；仅当两边都没有结果且 Yahoo 报错时，才向上抛出。
+   */
   async searchSymbols(query: string, limit = 10): Promise<SymbolMatch[]> {
     if (!query.trim()) return [];
-    try {
-      const matches = await withTimeout(
-        this.yahoo.searchSymbols(query, limit),
-        this.searchTimeoutMs,
-        "Timed out searching symbols",
+    const [catalogMatches, yahooResult] = await Promise.all([
+      this.searchCatalogSymbols(query, limit),
+      this.searchYahooSymbols(query, limit).then(
+        (matches) => ({ matches }),
+        (error: unknown) => ({ error }),
+      ),
+    ]);
+    if ("error" in yahooResult) {
+      this.report(
+        { phase: "searchSymbols", provider: "yahoo", kind: "provider_error" },
+        yahooResult.error,
       );
-      return matches;
-    } catch (error) {
-      this.report({ phase: "searchSymbols", provider: "yahoo", kind: "provider_error" }, error);
-      throw error instanceof MarketDataError
-        ? error
-        : new MarketDataError("network", "Symbol search failed");
+      if (catalogMatches.length === 0) {
+        throw yahooResult.error instanceof MarketDataError
+          ? yahooResult.error
+          : new MarketDataError("network", "Symbol search failed");
+      }
+      return catalogMatches.slice(0, limit);
     }
+    return mergeSymbolMatches(catalogMatches, yahooResult.matches, limit);
+  }
+
+  /** 权威库名录搜索；任何失败都只回报并退化为空数组，不影响 Yahoo。 */
+  private async searchCatalogSymbols(query: string, limit: number): Promise<SymbolMatch[]> {
+    try {
+      const catalog = await this.resolveSymbolCatalog();
+      return catalog ? catalog.search(query, limit) : [];
+    } catch (error) {
+      this.report({ phase: "searchSymbols", provider: "financedb", kind: "provider_error" }, error);
+      return [];
+    }
+  }
+
+  private searchYahooSymbols(query: string, limit: number): Promise<SymbolMatch[]> {
+    return withTimeout(
+      this.yahoo.searchSymbols(query, limit),
+      this.searchTimeoutMs,
+      "Timed out searching symbols",
+    );
   }
 
   /** Daily closes with a long-lived cache; stale history is acceptable for risk metrics. */

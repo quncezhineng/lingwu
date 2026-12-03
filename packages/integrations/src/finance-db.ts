@@ -369,6 +369,55 @@ export class FinanceDbClient {
     }
   }
 
+  /**
+   * 拉取整张快照数据集（snapshot 类），用响应里的 `next_cursor` 翻页直到取完。
+   *
+   * 权威库的 /rows 不支持按名称/关键词模糊搜索，只能按 code 精确查；因此「搜索全部标的」
+   * 需要先把基础信息数据集（股票/基金名录）整体拉回本地建索引。翻页要求每页的
+   * limit/fields 完全一致，否则服务端返回 `422 invalid_cursor`；单页上限 1000。
+   *
+   * 返回值里 `complete=false` 表示达到 maxPages 仍未取完（避免异常大表无限拉取）。
+   */
+  async list(
+    dataset: string,
+    query: { fields?: string; pageSize?: number; maxPages?: number; signal?: AbortSignal } = {},
+  ): Promise<{ ok: true; rows: Row[]; complete: boolean } | { ok: false; reason: FinanceDbMiss }> {
+    if (!this.apiKey) return { ok: false, reason: "no_key" };
+    const pageSize = Math.min(Math.max(Math.trunc(query.pageSize ?? 1000), 1), 1000);
+    const maxPages = Math.max(Math.trunc(query.maxPages ?? 80), 1);
+    const rows: Row[] = [];
+    let cursor: string | undefined;
+    for (let page = 0; page < maxPages; page += 1) {
+      const request = new URL(`${this.baseUrl}/v1/datasets/${encodeURIComponent(dataset)}/rows`);
+      if (query.fields) request.searchParams.set("fields", query.fields);
+      request.searchParams.set("limit", String(pageSize));
+      request.searchParams.set("format", "json");
+      if (cursor) request.searchParams.set("cursor", cursor);
+      const timeout = AbortSignal.timeout(this.timeoutMs);
+      const requestSignal = query.signal ? AbortSignal.any([query.signal, timeout]) : timeout;
+      try {
+        const response = await this.fetchImpl(request, {
+          headers: { "X-API-Key": this.apiKey, Accept: "application/json" },
+          signal: requestSignal,
+        });
+        if (!response.ok) return { ok: false, reason: statusReason(response.status) };
+        const body = (await response.json()) as { rows?: unknown; next_cursor?: unknown };
+        const batch = Array.isArray(body.rows) ? (body.rows as Row[]) : [];
+        rows.push(...batch);
+        const next =
+          typeof body.next_cursor === "string" && body.next_cursor.length > 0
+            ? body.next_cursor
+            : undefined;
+        if (!next || batch.length === 0) return { ok: true, rows, complete: true };
+        cursor = next;
+      } catch (error) {
+        if (query.signal?.aborted) throw error;
+        return { ok: false, reason: isTimeout(error) ? "timeout" : "network" };
+      }
+    }
+    return { ok: true, rows, complete: false };
+  }
+
   private async routedRows(
     route: QuoteRoute,
     limit: number,

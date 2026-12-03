@@ -250,7 +250,7 @@ export class AgentService {
     readonly actions: ActionService,
     readonly browser: BrowserService,
     readonly computer: ComputerService = new ComputerService(db, config),
-    market: MarketDataService = new MarketDataService(),
+    market: MarketDataService = new MarketDataService({ symbolCatalogCacheDir: config.dataDir }),
     search?: SearchService,
   ) {
     this.search = search ?? new SearchService(db, config.webSearchApiKey);

@@ -8,7 +8,7 @@
  * 硬口径：不做汇率换算，按币种分组；无法估值的持仓显式排除并披露；
  * 样本不足显示「数据不足」而不是 0。
  */
-import { useEffect, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import {
   ActivityIndicator,
   Pressable,
@@ -61,6 +61,7 @@ import {
   SectionHeading,
   Sheet,
   s,
+  textScale,
 } from "./ui";
 import { useWorkspace } from "./workspace";
 
@@ -180,6 +181,33 @@ function SegmentedChips<T extends string>({
           </Pressable>
         );
       })}
+    </View>
+  );
+}
+
+/**
+ * 主板块标题（L1）：组合总览与各币种组合共用同一套视觉。
+ *
+ * 层级约定（自上而下，仅消费 theme 令牌）：
+ *  - L1 主板块（本组件）：20/28 w700 深灰标题 + 3px 品牌蓝强调条，明显高于下属子标签；
+ *  - L2 子标签：16/24 w600 区块标题（SectionHeading，见「风险与收益 / 资产配置 / 持仓」）；
+ *  - L3 所属分类：12/19 次要色名称 + 600 主色权重（见资产配置图例）。
+ *
+ * 强调条落在标题左侧 10px 处，为长页滚动提供稳定的视觉锚点，一眼定位分区边界。
+ */
+function GroupHeading({ title, meta }: { title: string; meta?: ReactNode }) {
+  return (
+    <View style={[s.between, { gap: 12, flexWrap: "wrap" }]}>
+      <View style={[s.row, { gap: 10, flexShrink: 1, minWidth: 0 }]}>
+        <View style={{ width: 3, height: 18, borderRadius: 2, backgroundColor: colors.primary }} />
+        <Text
+          numberOfLines={1}
+          style={[textScale.titleLarge, { fontWeight: "700", color: colors.text }]}
+        >
+          {title}
+        </Text>
+      </View>
+      {meta ? <View style={[s.row, { gap: 12, flexWrap: "wrap" }]}>{meta}</View> : null}
     </View>
   );
 }
@@ -787,10 +815,14 @@ function AllocationSection({
                         : ALLOCATION_COLORS[index % ALLOCATION_COLORS.length],
                   }}
                 />
-                <Text style={[s.text, { fontSize: 12, flex: 1, minWidth: 0 }]} numberOfLines={1}>
+                {/* L3 所属分类：名称走次要色、权重走主色 600，名称与数值一眼分离。 */}
+                <Text
+                  style={[s.text, { fontSize: 12, color: colors.muted, flex: 1, minWidth: 0 }]}
+                  numberOfLines={1}
+                >
                   {labelFor(slice.key)}
                 </Text>
-                <Text style={[s.metric, { fontSize: 12, fontWeight: "600" }]}>
+                <Text style={[s.metric, { fontSize: 12, fontWeight: "600", color: colors.text }]}>
                   {slice.weight.toFixed(1)}%
                 </Text>
               </View>
@@ -1360,14 +1392,13 @@ export function PortfolioScreen({ embedded = false }: { embedded?: boolean } = {
       {/* 第一层：总览。各币种并排成一张矮卡，一眼读完市值 / 盈亏 / 成本。*/}
       {groups.length > 0 && (
         <View style={{ gap: 12 }}>
-          <SectionHeading
+          <GroupHeading
             title={t("portfolio.overviewTitle")}
-            actions={
-              !!updatedLabel && (
+            meta={
+              updatedLabel ? (
                 <Text style={[s.small, { color: colors.faint }]}>{updatedLabel}</Text>
-              )
+              ) : undefined
             }
-            style={{ marginBottom: 0 }}
           />
           <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 12 }}>
             {groups.map((group) => (
@@ -1378,56 +1409,61 @@ export function PortfolioScreen({ embedded = false }: { embedded?: boolean } = {
       )}
 
       {/* 第二层：明细。每个币种一个分区，分区之间用一条细线 + 更大留白断开。*/}
-      {groups.map((group, index) => (
-        <View
-          key={group.currency}
-          style={{
-            gap: 18,
-            paddingTop: index ? 26 : 0,
-            borderTopWidth: index ? 1 : 0,
-            borderTopColor: colors.line,
-          }}
-        >
-          <View style={[s.between, { gap: 10, flexWrap: "wrap" }]}>
-            <Text style={[s.heading, { fontSize: 15 }]}>
-              {t("portfolio.groupTitle", { currency: group.currency })}
-            </Text>
-            {(group.pricedCount < group.totalCount || group.unvaluedCount > 0) && (
-              <Text style={[s.small, { color: colors.alertVolumeText }]}>
-                {t("portfolio.pricedCount", {
-                  priced: group.pricedCount,
-                  total: group.totalCount,
-                })}
-              </Text>
-            )}
-          </View>
+      {groups.map((group, index) => {
+        const incomplete = group.pricedCount < group.totalCount || group.unvaluedCount > 0;
+        return (
+          <View
+            key={group.currency}
+            style={{
+              gap: 18,
+              paddingTop: index ? 28 : 0,
+              borderTopWidth: index ? 1 : 0,
+              borderTopColor: colors.line,
+            }}
+          >
+            <GroupHeading
+              title={t("portfolio.groupTitle", { currency: group.currency })}
+              meta={
+                incomplete ? (
+                  <Text style={[s.small, { color: colors.alertVolumeText }]}>
+                    {t("portfolio.pricedCount", {
+                      priced: group.pricedCount,
+                      total: group.totalCount,
+                    })}
+                  </Text>
+                ) : undefined
+              }
+            />
 
-          <RiskSection
-            group={group}
-            benchmark={benchmarks[group.currency]}
-            onBenchmark={(id) => setBenchmarks((current) => ({ ...current, [group.currency]: id }))}
-            onExplain={() => setRiskExplain(true)}
-            onRetry={() => refreshSummary(api)}
-            loading={state.summaryStatus === "loading"}
-            desktop={desktop}
-          />
-          <AllocationSection
-            group={group}
-            mode={allocationMode}
-            onMode={setAllocationMode}
-            desktop={desktop}
-          />
-          <HoldingsSection
-            group={group}
-            sort={sorts[group.currency]}
-            onSort={(sort) => setSorts((current) => ({ ...current, [group.currency]: sort }))}
-            onAdd={() => setHoldingForm({ mode: "create" })}
-            onMenu={(holding) => setRowMenu(holding)}
-            onOpen={openPosition}
-            desktop={width >= 600}
-          />
-        </View>
-      ))}
+            <RiskSection
+              group={group}
+              benchmark={benchmarks[group.currency]}
+              onBenchmark={(id) =>
+                setBenchmarks((current) => ({ ...current, [group.currency]: id }))
+              }
+              onExplain={() => setRiskExplain(true)}
+              onRetry={() => refreshSummary(api)}
+              loading={state.summaryStatus === "loading"}
+              desktop={desktop}
+            />
+            <AllocationSection
+              group={group}
+              mode={allocationMode}
+              onMode={setAllocationMode}
+              desktop={desktop}
+            />
+            <HoldingsSection
+              group={group}
+              sort={sorts[group.currency]}
+              onSort={(sort) => setSorts((current) => ({ ...current, [group.currency]: sort }))}
+              onAdd={() => setHoldingForm({ mode: "create" })}
+              onMenu={(holding) => setRowMenu(holding)}
+              onOpen={openPosition}
+              desktop={width >= 600}
+            />
+          </View>
+        );
+      })}
 
       {!embedded ? <DisclaimerNote /> : null}
 

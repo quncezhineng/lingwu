@@ -34,7 +34,7 @@ const markets = {
   "markets.watchlistDeleteCancel": "Cancel",
   "markets.watchlistDeleteConfirm": "Delete list",
   "markets.watchlistDeleteError": "Couldn’t delete this list. Try again.",
-  "markets.watchlistSearchPlaceholder": "Search a ticker or company",
+  "markets.watchlistSearchPlaceholder": "Search code or name (CN / US / HK / funds)",
   "markets.watchlistSearchEmpty": "No matching symbols",
   "markets.watchlistSearchHint": "Type a ticker or company name to add a symbol.",
   "markets.watchlistAddAction": "Add to watchlist",

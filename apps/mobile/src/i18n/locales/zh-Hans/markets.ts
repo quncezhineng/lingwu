@@ -32,7 +32,7 @@ const markets = {
   "markets.watchlistDeleteCancel": "取消",
   "markets.watchlistDeleteConfirm": "删除列表",
   "markets.watchlistDeleteError": "删除失败，请重试。",
-  "markets.watchlistSearchPlaceholder": "搜索股票代码或名称",
+  "markets.watchlistSearchPlaceholder": "搜索代码或名称（A股/美股/港股/基金）",
   "markets.watchlistSearchEmpty": "没有匹配的标的",
   "markets.watchlistSearchHint": "输入代码或公司名称即可添加标的。",
   "markets.watchlistAddAction": "添加自选",
