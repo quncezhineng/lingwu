@@ -168,6 +168,12 @@ const RUNTIME_LABEL_KEYS: Record<string, string> = {
   "Stopped by you.": "agent.run.event.stoppedByUser",
   "The agent reached the end of this run without confirming completion. Give it a follow-up instruction to continue.":
     "agent.run.event.runEndedWithoutCompletion",
+  // 通知固定文案：service.ts 在数据源刷新失败时写入的标题与正文。
+  "Source refresh needs attention": "agent.run.event.sourceRefreshNeedsAttention",
+  "Reconnect the source or refresh Ideas to see the error.": "agent.run.event.sourceRefreshRetry",
+  // 通知固定文案：service.ts 在已接受的灵感落任务失败时写入的标题与正文。
+  "Accepted idea needs attention": "agent.run.event.acceptedIdeaNeedsAttention",
+  "Open the idea again after making room for another task.": "agent.run.event.acceptedIdeaRetry",
   // 模型 / 引擎抛出的固定错误消息（model.ts / service.ts）
   "Model run timed out after five minutes": "agent.run.event.modelTimedOut",
   // 浏览器工作进程的错误消息（browser.ts），会作为任务失败原因进入通知正文

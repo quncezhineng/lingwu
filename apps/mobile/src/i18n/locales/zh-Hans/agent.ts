@@ -794,6 +794,12 @@ const agent = {
   "agent.run.event.stoppedByUser": "你已停止这项任务。",
   "agent.run.event.runEndedWithoutCompletion":
     "智能体在本次运行结束时未确认完成。请给它一条后续指令以继续。",
+  // 通知固定文案：数据源刷新失败时写入的标题与正文。
+  "agent.run.event.sourceRefreshNeedsAttention": "数据源刷新需要关注",
+  "agent.run.event.sourceRefreshRetry": "请重新连接数据源，或刷新灵感以查看错误详情。",
+  // 通知固定文案：已接受的灵感落任务失败时写入的标题与正文。
+  "agent.run.event.acceptedIdeaNeedsAttention": "已接受的灵感需要关注",
+  "agent.run.event.acceptedIdeaRetry": "请腾出一个任务名额后重新打开该灵感。",
   "agentSpace.myAgents": "我的 Agent",
   "agentSpace.createAgent": "创建 Agent",
   "agentSpace.createEntry": "新建",

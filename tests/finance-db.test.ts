@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { Store } from "../apps/server/src/db.ts";
+import {
+  listFinanceDatasetsTool,
+  queryFinanceDatasetTool,
+} from "../apps/server/src/engine/finance-dataset-tool.ts";
 import { generateResearchReport } from "../apps/server/src/engine/research.ts";
 import {
   expectedReportEnd,
@@ -243,4 +247,151 @@ test("research news uses a fresh announcement and skips web search", async () =>
   assert.equal(searched, false);
   assert.equal(report.sections.news[0]?.title, "业绩说明");
   assert.equal(report.sections.news[0]?.url, "https://example.com/ann");
+});
+
+/** 用临时环境变量和替身 fetch 跑一段逻辑，结束后还原，避免污染其它测试。 */
+async function withFinanceEnv(
+  env: { baseUrl: string; apiKey?: string },
+  fetchImpl: typeof fetch,
+  run: () => Promise<void>,
+): Promise<void> {
+  const originalBase = process.env.FINANCEDB_API_BASE;
+  const originalKey = process.env.FINANCEDB_API_KEY;
+  const originalFetch = globalThis.fetch;
+  process.env.FINANCEDB_API_BASE = env.baseUrl;
+  if (env.apiKey) process.env.FINANCEDB_API_KEY = env.apiKey;
+  else delete process.env.FINANCEDB_API_KEY;
+  globalThis.fetch = fetchImpl;
+  try {
+    await run();
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (originalBase === undefined) delete process.env.FINANCEDB_API_BASE;
+    else process.env.FINANCEDB_API_BASE = originalBase;
+    if (originalKey === undefined) delete process.env.FINANCEDB_API_KEY;
+    else process.env.FINANCEDB_API_KEY = originalKey;
+  }
+}
+
+/** defineTool 的 execute 在类型上是可选且返回 unknown，测试里收窄成本地结果类型。 */
+type DatasetListResult =
+  | {
+      source: "financedb";
+      count: number;
+      datasets: { id: string; code_field: string | null }[];
+    }
+  | { source: "fallback"; reason: string };
+
+type DatasetQueryResult =
+  | {
+      source: "financedb";
+      dataset: string;
+      count: number;
+      fields: string[];
+      rows: Record<string, unknown>[];
+    }
+  | { source: "fallback"; reason: string };
+
+const listTool = listFinanceDatasetsTool() as {
+  execute: (args: { category?: string; query?: string }) => Promise<DatasetListResult>;
+};
+const queryTool = queryFinanceDatasetTool() as {
+  execute: (args: {
+    dataset: string;
+    code?: string;
+    fields?: string;
+    limit?: number;
+  }) => Promise<DatasetQueryResult>;
+};
+
+test("list_finance_datasets returns queryable datasets, filters, and caches the catalog", async () => {
+  let calls = 0;
+  const fetchImpl: typeof fetch = async () => {
+    calls += 1;
+    return jsonResponse({
+      datasets: [
+        {
+          id: "fut_daily",
+          title: "期货日线",
+          category: "期货",
+          description: "国内期货主力合约日线行情",
+          mode: "history",
+          code_field: "ts_code",
+          date_field: "trade_date",
+          row_count: 100000,
+          min_date: "20200101",
+          max_date: "20261202",
+          queryable: true,
+        },
+        { id: "spot_quote", title: "现货报价", category: "现货", queryable: false },
+      ],
+    });
+  };
+  await withFinanceEnv(
+    { baseUrl: "http://catalog.example", apiKey: "test-key" },
+    fetchImpl,
+    async () => {
+      const first = await listTool.execute({});
+      assert.equal(first.source, "financedb");
+      if (first.source !== "financedb") return;
+      // 不可查询的快照表被过滤掉。
+      assert.equal(first.count, 1);
+      assert.equal(first.datasets[0]?.id, "fut_daily");
+      assert.equal(first.datasets[0]?.code_field, "ts_code");
+      // 第二次调用命中 12 小时缓存，不再打网络。
+      await listTool.execute({});
+      assert.equal(calls, 1);
+
+      const byKeyword = await listTool.execute({ query: "期货" });
+      assert.equal(byKeyword.source, "financedb");
+      const byCategory = await listTool.execute({ category: "期货" });
+      assert.equal(byCategory.source, "financedb");
+      const miss = await listTool.execute({ query: "不存在的主题" });
+      assert.equal(miss.source, "financedb");
+      if (miss.source === "financedb") assert.equal(miss.count, 0);
+    },
+  );
+});
+
+test("query_finance_dataset reads rows by id and reports the column names", async () => {
+  const seen: string[] = [];
+  const fetchImpl: typeof fetch = async (input) => {
+    seen.push(String(input));
+    return jsonResponse({
+      rows: [{ ts_code: "CU2612", trade_date: "20261202", close: 70000 }],
+      fields: ["ts_code", "trade_date", "close"],
+    });
+  };
+  await withFinanceEnv(
+    { baseUrl: "http://query.example", apiKey: "test-key" },
+    fetchImpl,
+    async () => {
+      const result = await queryTool.execute({ dataset: "fut_daily", code: "CU2612", limit: 5 });
+      assert.equal(result.source, "financedb");
+      if (result.source !== "financedb") return;
+      assert.equal(result.count, 1);
+      assert.deepEqual(result.fields, ["ts_code", "trade_date", "close"]);
+      assert.equal(result.rows[0]?.close, 70000);
+      // 按 id 精确命中，code 透传到查询串。
+      assert.ok(seen[0]?.startsWith("http://query.example/v1/datasets/fut_daily/rows?"));
+      assert.ok(seen[0]?.includes("code=CU2612"));
+    },
+  );
+});
+
+test("both finance-dataset tools fall back without an API key and never hit the network", async () => {
+  let calls = 0;
+  const fetchImpl: typeof fetch = async () => {
+    calls += 1;
+    return jsonResponse({});
+  };
+  await withFinanceEnv({ baseUrl: "http://nokey.example" }, fetchImpl, async () => {
+    const list = await listTool.execute({});
+    assert.equal(list.source, "fallback");
+    if (list.source === "fallback") assert.equal(list.reason, "no_key");
+    const query = await queryTool.execute({ dataset: "fut_daily" });
+    assert.equal(query.source, "fallback");
+    if (query.source === "fallback") assert.equal(query.reason, "no_key");
+    assert.equal(calls, 0);
+  });
 });

@@ -5,6 +5,39 @@
 
 ## 变更记录
 
+### 2026-12-04 · 报告目录标题本地化（长文折叠卡片字段）
+
+**背景**
+
+- 研究报告弹层里，长文折叠卡片（`kind: report`，`data.longform === true`）的「本页目录」出现了英文标题 `Outline` / `Longform` / `Chat Brief` / `Fallback Brief`。根因是这些章节标题由产物字段名（`outline`、`longform`、`chatBrief`、`fallbackBrief`）经 [artifact-html.ts](../apps/mobile/src/artifact-html.ts) 的 `humanize()` 兜底生成，而 `DOMAIN_LABELS` 未登记这四个键，中文页面于是漏出英文。
+
+**改动**
+
+- [artifact-html.ts](../apps/mobile/src/artifact-html.ts) 的 `DOMAIN_LABELS` 新增长文卡片字段的中英映射：`longform`、`outline`、`chatBrief`/`chat_brief`、`fallbackBrief`/`fallback_brief`。`labelText()` 既有的「按 `getActiveLocale()` 取 `zh`/`en`」逻辑不变，因此中文页面显示中文、英文页面显示英文。
+
+**验证**
+
+- [apps/mobile/test/artifact-html.test.ts](../apps/mobile/test/artifact-html.test.ts) 新增 1 例：英文下目录为 `Outline / Long-form / Chat brief / Fallback brief`，中文下为 `章节大纲 / 长文 / 对话摘要 / 备用摘要`。该文件 15 例通过，`pnpm typecheck`、`biome check` 通过。
+
+### 2026-12-04 · 权威金融库扩展：通用数据集目录 + 按 id 取数（单聊 / 频道共用）
+
+**背景**
+
+- 上一轮把权威金融库（open.invstbot.com）接进单聊、频道和研究报告，但只覆盖日线、财报、指数、基金净值、公告五类主题。权威库实际有上百张表（期货、期权、可转债、ETF 持仓、资金流向、融资融券、宏观指标、量化因子、研究报告、新闻快讯等），为每张表硬编码映射不现实，用户希望把自己能拿到的更多金融数据集都用于分析对话。
+
+**改动**
+
+- [finance-db.ts](../packages/integrations/src/finance-db.ts) 新增 `FinanceDataset` 接口、`toFinanceDataset` 解析与 `FinanceDbClient.catalog()`（`GET /v1/datasets`，缺密钥/状态码/超时/网络错误分别归类）；`rows()` 现在把响应里的 `fields` 一并回传，便于模型知道列名。
+- 新增 [finance-dataset-tool.ts](../apps/server/src/engine/finance-dataset-tool.ts)，导出两个工具：
+  - `list_finance_datasets`：列数据集（id/名称/分类/代码字段/日期字段/日期范围），可按 `category` 或关键词 `query` 过滤，只返回可查询的表，一次最多 60 张、描述截断 80 字；目录按 `baseUrl + key` 缓存 12 小时。
+  - `query_finance_dataset`：按 `dataset` id 取数，支持 `code` / `start` / `end` / `fields` / `limit`，返回 `fields` 列名。
+- [conversation.ts](../apps/server/src/engine/conversation.ts)（智能体单聊）与 [channel-chat.ts](../apps/server/src/engine/channel-chat.ts)（频道对话）在原 `get_market_data` 之后注册这两个工具；回退约定不变（`source: financedb` / `source: fallback` + `reason`）。
+
+**验证**
+
+- [tests/finance-db.test.ts](../tests/finance-db.test.ts) 新增 3 例：目录只含可查询表 + 分类/关键词过滤 + 命中缓存不重复打网络；按 id 取行并回传列名、`code` 透传；缺密钥两工具均回退 `no_key` 且不发网络请求。
+- [channel-chat.test.ts](../tests/channel-chat.test.ts) 频道工具清单断言补入这两个工具。全套 1348 例测试通过，`pnpm typecheck` 通过。详见 [changes-2026-12-04.md](./changes-2026-12-04.md)。
+
 ### 2026-12-03 · 组合页视觉层级重构（主板块 / 子标签 / 所属分类三级）
 
 **背景**
@@ -7590,3 +7623,21 @@ Render Blueprint 部署时若 `TOKEN_ENCRYPTION_KEY` 使用 `generateValue: true
 - 文档已明确复用边界：A3 只在 `applyDecisionPolicy` 上加策略闸，不改判定算法；A4 不新建事件管线；A5 不复用 `ActionProposal` 的 `kind` 枚举；推送通道与交易日历仍归 8P R5，审计仍归 `audit-routes.ts`。
 - 三项开放问题已由用户决策并写回文档（第 10.1 节）：A2 目标权重主口径按市值（成本仅辅助展示、不触发越界事件）；A3 免打扰账户级为主 + 设备可覆盖（设备级 > 账户级 > 是否开市）；A5 议案超期持续提醒（3 天进待办、7 天提级、不自动归档）。
 - 仍待定：A1 档案可携带性、A6 证件格式覆盖范围、A8 基金穿透数据源商用授权。
+
+### 2026-12-04 · 通知固定文案补齐中英双语（数据源刷新 / 已接受灵感）
+
+**背景**
+
+用户反馈通知卡片里的标题「Source refresh needs attention」与简介「Reconnect the source or refresh Ideas to see the error.」只显示英文。根因是 `service.ts` 在数据源刷新失败时写入的这两条固定英文文案没有登记进 `runtimeLabel()` 的映射表，客户端语言包无法覆盖，于是原样回退英文。随后按同一模式一并处理对称的「Accepted idea needs attention / Open the idea again after making room for another task.」（已接受的灵感落任务失败时写入）。
+
+**处理**
+
+- [translate.ts](../apps/mobile/src/i18n/translate.ts)：在 `RUNTIME_LABEL_KEYS` 新增四条「英文原文 -> key」映射——`agent.run.event.sourceRefreshNeedsAttention` / `agent.run.event.sourceRefreshRetry` 与 `agent.run.event.acceptedIdeaNeedsAttention` / `agent.run.event.acceptedIdeaRetry`；未登记的模型正文仍原样返回。
+- [zh-Hans/agent.ts](../apps/mobile/src/i18n/locales/zh-Hans/agent.ts) 与 [en/agent.ts](../apps/mobile/src/i18n/locales/en/agent.ts)：补全上述 key 的中英文文案。
+- [agent-ui.tsx](../apps/mobile/src/agent-ui.tsx)：通知卡片正文由 `notificationExcerpt(runtimeLabel(item.body))` 改为 `notificationExcerpt(runtimeLabelBilingual(item.body))`，与标题一致输出「中文 / English」；同步移除不再使用的 `runtimeLabel` 导入。
+
+**注意事项**
+
+- 标题本就经过 `runtimeLabelBilingual()` 渲染，登记后自动双语；正文改为 `runtimeLabelBilingual()` 后，所有已登记的固定正文（如浏览器工作进程报错）也会一并双语化，模型自由撰写的失配正文不受影响。
+- 双语正文在同一句里拼接，仍先整句匹配再截断摘录，避免截断加 `…` 后匹配失败退回英文。
+- 验证：`pnpm typecheck`（根 + mobile）通过；`pnpm test` 1345/1345 通过。

@@ -32,13 +32,7 @@ import { useChannels } from "./channels";
 import { fileTypeName } from "./file-kind";
 import { isSystemProducedTask } from "./file-library";
 import { activeLocaleTag, type TranslationFn, type TranslationKey, useTranslation } from "./i18n";
-import {
-  artifactTitle,
-  runtimeLabel,
-  runtimeLabelBilingual,
-  statusLabel,
-  tr,
-} from "./i18n/translate";
+import { artifactTitle, runtimeLabelBilingual, statusLabel, tr } from "./i18n/translate";
 import {
   Activity,
   AlertTriangle,
@@ -3536,10 +3530,10 @@ export function NotificationsSheet() {
                     {!item.read && <Chip>{t("agent.newChip")}</Chip>}
                   </View>
                   {!!item.body.trim() && (
-                    // 先对完整正文做固定文案本地化（runtimeLabel 需整句精确匹配），再截断成摘录，
-                    // 避免截断加 … 后匹配失败退回英文。
+                    // 先对完整正文做固定文案双语化（需整句精确匹配），再截断成摘录，
+                    // 避免截断加 … 后匹配失败退回英文。未登记的模型正文原样返回。
                     <Text numberOfLines={2} style={s.small}>
-                      {notificationExcerpt(runtimeLabel(item.body))}
+                      {notificationExcerpt(runtimeLabelBilingual(item.body))}
                     </Text>
                   )}
                   <View style={[s.between, { gap: 10 }]}>

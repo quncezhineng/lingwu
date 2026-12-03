@@ -46,6 +46,7 @@ import {
 } from "./bot-skills.ts";
 import { formatQuoteToolResult } from "./conversation.ts";
 import { financeDataTool } from "./finance-data-tool.ts";
+import { listFinanceDatasetsTool, queryFinanceDatasetTool } from "./finance-dataset-tool.ts";
 import { extractPdfText } from "./financials.ts";
 import {
   foldLongformReply,
@@ -581,6 +582,8 @@ export function channelMemberTools(
       },
     }),
     financeDataTool(signal),
+    listFinanceDatasetsTool(signal),
+    queryFinanceDatasetTool(signal),
     ...(deps.config.webSearchEnabled
       ? [
           defineTool({

@@ -187,6 +187,45 @@ export interface FinanceSymbol {
   kind: "index" | "etf" | "fund" | "equity";
 }
 
+/** 目录里的一张数据集：模型先读它，再用 id 精确取数。 */
+export interface FinanceDataset {
+  id: string;
+  title: string;
+  category: string;
+  description: string;
+  mode: string;
+  codeField: string | null;
+  dateField: string | null;
+  rowCount: number;
+  minDate: string | null;
+  maxDate: string | null;
+  queryable: boolean;
+}
+
+function asText(value: unknown): string | null {
+  return typeof value === "string" && value.trim().length > 0 ? value : null;
+}
+
+function toFinanceDataset(value: unknown): FinanceDataset | null {
+  if (!value || typeof value !== "object") return null;
+  const row = value as Record<string, unknown>;
+  const id = asText(row.id);
+  if (!id) return null;
+  return {
+    id,
+    title: asText(row.title) ?? id,
+    category: asText(row.category) ?? "",
+    description: asText(row.description) ?? "",
+    mode: asText(row.mode) ?? "history",
+    codeField: asText(row.code_field),
+    dateField: asText(row.date_field),
+    rowCount: asNumber(row.row_count) ?? 0,
+    minDate: asText(row.min_date),
+    maxDate: asText(row.max_date),
+    queryable: row.queryable === true,
+  };
+}
+
 export function financeSymbol(symbol: string): FinanceSymbol {
   const yahoo = normalizeYahooSymbol(symbol);
   if (yahoo.startsWith("^")) return { code: yahoo, market: "US", kind: "index" };
@@ -342,7 +381,7 @@ export class FinanceDbClient {
     dataset: string,
     query: { code?: string; start?: string; end?: string; fields?: string; limit?: number } = {},
     signal?: AbortSignal,
-  ): Promise<{ ok: true; rows: Row[] } | { ok: false; reason: FinanceDbMiss }> {
+  ): Promise<{ ok: true; rows: Row[]; fields?: string[] } | { ok: false; reason: FinanceDbMiss }> {
     if (!this.apiKey) return { ok: false, reason: "no_key" };
     const url = new URL(`${this.baseUrl}/v1/datasets/${encodeURIComponent(dataset)}/rows`);
     if (query.code) url.searchParams.set("code", query.code);
@@ -359,10 +398,43 @@ export class FinanceDbClient {
         signal: requestSignal,
       });
       if (!response.ok) return { ok: false, reason: statusReason(response.status) };
-      const body = (await response.json()) as { rows?: unknown };
+      const body = (await response.json()) as { rows?: unknown; fields?: unknown };
       if (!Array.isArray(body.rows)) return { ok: false, reason: "parse" };
       if (body.rows.length === 0) return { ok: false, reason: "empty" };
-      return { ok: true, rows: body.rows as Row[] };
+      const fields = Array.isArray(body.fields)
+        ? body.fields.filter((item): item is string => typeof item === "string")
+        : undefined;
+      return { ok: true, rows: body.rows as Row[], ...(fields ? { fields } : {}) };
+    } catch (error) {
+      if (signal?.aborted) throw error;
+      return { ok: false, reason: isTimeout(error) ? "timeout" : "network" };
+    }
+  }
+
+  /**
+   * 拉取数据集目录（/v1/datasets），让模型先知道有哪些表、代码字段、日期字段和日期范围。
+   * 目录约 90KB 且变化很慢，调用方应自行做短期缓存；这里保持实例无状态。
+   */
+  async catalog(
+    signal?: AbortSignal,
+  ): Promise<{ ok: true; datasets: FinanceDataset[] } | { ok: false; reason: FinanceDbMiss }> {
+    if (!this.apiKey) return { ok: false, reason: "no_key" };
+    const url = new URL(`${this.baseUrl}/v1/datasets`);
+    const timeout = AbortSignal.timeout(this.timeoutMs);
+    const requestSignal = signal ? AbortSignal.any([signal, timeout]) : timeout;
+    try {
+      const response = await this.fetchImpl(url, {
+        headers: { "X-API-Key": this.apiKey, Accept: "application/json" },
+        signal: requestSignal,
+      });
+      if (!response.ok) return { ok: false, reason: statusReason(response.status) };
+      const body = (await response.json()) as { datasets?: unknown };
+      if (!Array.isArray(body.datasets)) return { ok: false, reason: "parse" };
+      const datasets = body.datasets
+        .map(toFinanceDataset)
+        .filter((item): item is FinanceDataset => item !== null);
+      if (datasets.length === 0) return { ok: false, reason: "empty" };
+      return { ok: true, datasets };
     } catch (error) {
       if (signal?.aborted) throw error;
       return { ok: false, reason: isTimeout(error) ? "timeout" : "network" };

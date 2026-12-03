@@ -884,6 +884,12 @@ const agent = {
   "agent.run.event.stoppedByUser": "You stopped this task.",
   "agent.run.event.runEndedWithoutCompletion":
     "The agent reached the end of this run without confirming completion. Give it a follow-up instruction to continue.",
+  // Fixed notification copy written when a source refresh fails.
+  "agent.run.event.sourceRefreshNeedsAttention": "Source refresh needs attention",
+  "agent.run.event.sourceRefreshRetry": "Reconnect the source or refresh Ideas to see the error.",
+  // Fixed notification copy written when an accepted idea fails to start a task.
+  "agent.run.event.acceptedIdeaNeedsAttention": "Accepted idea needs attention",
+  "agent.run.event.acceptedIdeaRetry": "Open the idea again after making room for another task.",
   "agentSpace.myAgents": "My Agents",
   "agentSpace.createAgent": "Create Agent",
   "agentSpace.createEntry": "New",

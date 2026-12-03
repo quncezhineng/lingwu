@@ -239,6 +239,14 @@ const DOMAIN_LABELS: Record<string, { zh: string; en: string }> = {
   payee: { zh: "收款方", en: "Payee" },
   categories: { zh: "分类占比", en: "Categories" },
   period: { zh: "统计区间", en: "Period" },
+  // 长文折叠卡片：字段名来自 saveLongformArtifact，按当前语言出标签，
+  // 否则 humanize() 会在中文页面漏出 Outline / Long-form / Chat brief 等英文。
+  longform: { zh: "长文", en: "Long-form" },
+  outline: { zh: "章节大纲", en: "Outline" },
+  chatBrief: { zh: "对话摘要", en: "Chat brief" },
+  chat_brief: { zh: "对话摘要", en: "Chat brief" },
+  fallbackBrief: { zh: "备用摘要", en: "Fallback brief" },
+  fallback_brief: { zh: "备用摘要", en: "Fallback brief" },
   // 通用字段
   html: { zh: "HTML 页面", en: "HTML page" },
   title: { zh: "标题", en: "Title" },

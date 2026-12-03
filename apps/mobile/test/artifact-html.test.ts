@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { AgentArtifact } from "../../../packages/domain/src/agent.ts";
 import { artifactHasHtmlPreview, renderArtifactHtml } from "../src/artifact-html.ts";
-import { tr } from "../src/i18n/translate.ts";
+import { getActiveLocale, setActiveLocale, tr } from "../src/i18n/translate.ts";
 
 function artifact(data: Record<string, unknown>, summary = ""): AgentArtifact {
   return {
@@ -183,4 +183,38 @@ test("对象数组渲染为带表头、数值列右对齐的规范表格", () =>
   assert.match(html, /class="typeset-scroll"/);
   assert.match(html, /<th>Name<\/th>/);
   assert.match(html, /<th class="numeric">P\/E<\/th>/);
+});
+
+test("长文折叠卡片的章节名随当前语言切换", () => {
+  const original = getActiveLocale();
+  // 与 saveLongformArtifact 落库的字段一致：这些键曾被 humanize() 兜底成英文标题。
+  const value = artifact(
+    {
+      longform: true,
+      chars: 3000,
+      outline: ["一、光伏主链", "二、锂电材料"],
+      chatBrief: "先说结论：这个板块明显分成三类，彼此几乎完全割裂，需要分开判断。",
+      fallbackBrief: "备用摘要，模型摘要不可用时顶上，保证卡片始终有一段可读文字。",
+    },
+    "正文",
+  );
+  try {
+    setActiveLocale("en");
+    const en = renderArtifactHtml(value);
+    assert.match(en, /<span class="toc-text">Outline<\/span>/);
+    assert.match(en, /<span class="toc-text">Long-form<\/span>/);
+    assert.match(en, /<span class="toc-text">Chat brief<\/span>/);
+    assert.match(en, /<span class="toc-text">Fallback brief<\/span>/);
+
+    setActiveLocale("zh-Hans");
+    const zh = renderArtifactHtml(value);
+    assert.match(zh, /<span class="toc-text">章节大纲<\/span>/);
+    assert.match(zh, /<span class="toc-text">长文<\/span>/);
+    assert.match(zh, /<span class="toc-text">对话摘要<\/span>/);
+    assert.match(zh, /<span class="toc-text">备用摘要<\/span>/);
+    assert.doesNotMatch(zh, /<span class="toc-text">Outline<\/span>/);
+    assert.doesNotMatch(zh, /<span class="toc-text">Long-form<\/span>/);
+  } finally {
+    setActiveLocale(original);
+  }
 });

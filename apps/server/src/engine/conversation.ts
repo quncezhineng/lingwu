@@ -40,6 +40,7 @@ import {
   skillGuidanceForThread,
 } from "./bot-skills.ts";
 import { financeDataTool } from "./finance-data-tool.ts";
+import { listFinanceDatasetsTool, queryFinanceDatasetTool } from "./finance-dataset-tool.ts";
 import { readArtifact, readArtifactDescription, threadLongformContext } from "./longform.ts";
 import { filterMemoriesForScope, memoryAgentKey, memoryScopeKeys } from "./memory-scope.ts";
 import {
@@ -575,6 +576,8 @@ export class ConversationAgent extends AbstractAgent {
         },
       }),
       financeDataTool(browserAbort.signal),
+      listFinanceDatasetsTool(browserAbort.signal),
+      queryFinanceDatasetTool(browserAbort.signal),
       defineTool({
         name: "agent_status",
         description: goalsEnabled
