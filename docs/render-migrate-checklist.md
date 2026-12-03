@@ -11,7 +11,7 @@
 把下面「需要手填」表格里的每个变量点开、复制其值（或整页截图保存）。
 `lingwu-browser` 的变量全部由蓝图自动生成，无需抄。
 
-## 需要手填的变量（共 16 个，蓝图标了 `sync: false`）
+## 需要手填的变量（共 17 个，蓝图标了 `sync: false`）
 
 | 变量名 | 从哪里拿 | 说明 / 注意 |
 |---|---|---|
@@ -29,6 +29,7 @@
 | `CPK_TELEMETRY_ID` | 旧服务 / 本地 `.env` | **不要自己编**，只在原项目里有 |
 | `HINDSIGHT_BASE_URL` | 通常就是 `https://api.hindsight.vectorize.io` | 不填则记忆引擎降级为本地关键词召回 |
 | `HINDSIGHT_API_KEY` | 旧服务 / 本地 `.env` | 云端 Hindsight 必填 |
+| `FINANCEDB_API_KEY` | 旧服务 / 本地 `.env`（open.invstbot.com） | 权威金融库请求头 `X-API-Key`；留空则分析不读权威库，其余来源如旧 |
 | `E2B_API_KEY` | 旧服务 / 本地 `.env` | 云端「电脑」沙箱用 |
 | `COMPUTER_DEPLOYMENT_ID` | 旧服务 / 本地 `.env` | **务必抄旧值**：它就是沙箱归属名，改了会连不上已有沙箱 |
 
@@ -37,7 +38,7 @@
 - 固定值：`HOST`、`WORKSPACE_MODE`、`AGENT_BACKEND`、`MODEL`、`DATA_DIR`、`TASK_WORKER_ENABLED`、
   `RATE_LIMIT_MAX_REQUESTS`、`BRIEFING_SCHEDULE_*`、`EVENT_JUDGE`、`MARKET_DATA_*`、`PDF*`、
   `RISK_FREE_RATE`、`PUBLIC_WEB_URL`、`ALLOWED_ORIGINS`、`SESSION_TTL_MS`、`DEEPSEEK_BASE_URL`、
-  `WEB_SEARCH_ENABLED`、`COPILOTKIT_TELEMETRY_DISABLED`、`BROWSER_WORKER_URL`、
+  `FINANCEDB_API_BASE`、`WEB_SEARCH_ENABLED`、`COPILOTKIT_TELEMETRY_DISABLED`、`BROWSER_WORKER_URL`、
   `COMPUTER_ENABLED`、`COMPUTER_PROVIDER`
 - 自动派生：`PUBLIC_API_URL`、`EXPO_PUBLIC_API_URL`（指向新服务的网址，重建后自动更新）
 - 自动生成：`LINGWU_ACCESS_KEY`、`WORKER_TOKEN`（在校验 Supabase 三件套后，`LINGWU_ACCESS_KEY` 用不到）

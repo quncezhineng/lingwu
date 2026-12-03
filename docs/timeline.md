@@ -5,6 +5,167 @@
 
 ## 变更记录
 
+### 2026-12-03 · 部署：render.yaml 同步权威金融库环境变量
+
+**背景**
+
+- 本地 `.env` 新增了权威金融库（open.invstbot.com）的两个变量 `FINANCEDB_API_BASE` / `FINANCEDB_API_KEY`（见 [changes-2026-12-03.md](./changes-2026-12-03.md)），而 Render 部署蓝图未同步，生产环境分析无法优先读取权威库。
+
+**改动**
+
+- [render.yaml](../render.yaml) `lingwu-api` 服务，在市场数据区块后新增：
+  - `FINANCEDB_API_BASE: https://api.open.invstbot.com`（公开源站，固定值，不带 `/v1`）；
+  - `FINANCEDB_API_KEY`（`sync: false`，机密，需在 Render 控制台 Environment 手动填入；留空则不请求权威库，行为如旧）。
+- 同步 [render-migrate-checklist.md](./render-migrate-checklist.md)：手填变量由 16 增至 17（新增 `FINANCEDB_API_KEY`），「无需手填」清单补入 `FINANCEDB_API_BASE`。
+
+**验证**
+
+- `ruby -ryaml` 校验通过：3 个服务，`lingwu-api` 由 47 增至 49 个 env 项。
+
+### 2026-12-03 · 细化执行手册「本地试构建」章节（含 Docker 就绪检查）
+
+**背景**
+
+- 用户希望在迁移前于本机先把 `lingwu-api` 镜像试构建一遍，需要一步步命令，并确认本机 Docker 是否可用。
+
+**改动**
+
+- 更新 [migrate-day-runbook.md](./migrate-day-runbook.md)：新增 `0.1 本地试构建映像` 小节，拆成 4 步（打开 Docker Desktop → `docker ps` 确认守护进程 → `docker build` → 用 `docker run` 验证 akshare/pdftotext）。
+
+**说明**
+
+- 实测本机：Docker CLI 已装（29.9.3），但**守护进程未运行**（`docker ps` 报无法连接 socket），这也解释了此前 Docker 命令超时的现象——需先打开 Docker Desktop。
+
+### 2026-12-03 · 新增「迁移当天执行手册」（逐条打勾 Runbook）
+
+**背景**
+
+- 迁移清单（[zeabur-cloudbase-migrate-checklist.md](./zeabur-cloudbase-migrate-checklist.md)）偏「解释为什么」，用户还需要一份当天照着操作、按时间顺序勾选的手册。
+
+**改动**
+
+- 新增 [migrate-day-runbook.md](./migrate-day-runbook.md)：
+  - 阶段 0（前一天准备）→ 阶段 1（抄 16 个旧值 + 建平台骨架）→ 阶段 2（先起 `lingwu-browser`）→ 阶段 3（`lingwu-api`）→ 阶段 4（`lingwu-web` 静态站）→ 阶段 5（数据库迁移）→ 阶段 6（自检打勾）→ 阶段 7（切域名）→ 阶段 8（观察期与收尾）；
+  - 全程 `- [ ]` 勾选框，通用处标注【Zeabur】/【CloudBase】差异；
+  - 文末含回滚预案（不删旧服务、只改 `EXPO_PUBLIC_API_URL` 即可切回）。
+- 在 [zeabur-cloudbase-migrate-checklist.md](./zeabur-cloudbase-migrate-checklist.md) 顶部加入 Runbook 链接。
+
+**说明**
+
+- 内容来源于现有迁移清单与 [render.yaml](../render.yaml)，未改动任何代码。
+
+### 2026-12-03 · 核对迁移清单前端构建路径（lingwu-web 静态站点）
+
+**背景**
+
+- 迁移清单第 6 步（Zeabur 静态服务 / CloudBase 静态托管）需要准确的构建命令与发布目录，否则线上会连不上后端或刷新 404。
+
+**改动**
+
+- 更新 [zeabur-cloudbase-migrate-checklist.md](./zeabur-cloudbase-migrate-checklist.md) 三处：
+  - Zeabur A-2 第 6 行：构建命令明确为 `pnpm install --frozen-lockfile && pnpm --dir apps/mobile exec expo export --platform web --output-dir dist/web --clear`，发布目录改为 `apps/mobile/dist/web`；
+  - A-3 静态服务段落补充：`EXPO_PUBLIC_API_URL` 必须构建时设置、会被内联进产物、改地址需重建（故带 `--clear`），以及 SPA 路由回退 `/index.html`；
+  - CloudBase B-2 第 3 行：改为「先设 `EXPO_PUBLIC_API_URL` 再构建，上传 `apps/mobile/dist/web`」。
+
+**说明**
+
+- 已核对来源：[apps/mobile/package.json](../apps/mobile/package.json#L9) 的 `build:web`、[render.yaml](../render.yaml) 的 `staticPublishPath`、[api.ts](../apps/mobile/src/api.ts#L7-L10) 的 API 地址内联逻辑，三者一致。
+- 未改动任何代码，仅修正文档。
+
+### 2026-12-03 · 新增 lingwu-api 部署镜像（Dockerfile），支持中国区容器平台
+
+**背景**
+
+- 迁移清单需要 `lingwu-api` 的容器镜像：目标平台（Zeabur / 腾讯云 CloudBase 云托管）不理解 Render 的 `render-build-api.sh`，需把「装 Python+akshare+poppler、编译后端」固化进镜像。
+
+**改动**
+
+- 新增 [Dockerfile](../Dockerfile)（仓库根目录）：
+  - 基础镜像 `node:22-bookworm-slim`；装 `python3 + venv/pip + poppler-utils + build-essential`；
+  - 安装 `pnpm@11.19.0`（与 `packageManager` 对齐）；建 AKShare 虚拟环境 `akshare==1.18.91`；
+  - `pnpm install --frozen-lockfile` → `pnpm build:server`；启动 `node dist/apps/server/src/index.js`；
+  - 默认环境：`HOST=0.0.0.0`、`DATA_DIR=/var/data/lingwu`、`AKSHARE_PYTHON=/opt/lingwu/py/bin/python`；端口 8787。
+- 新增 [.dockerignore](../.dockerignore)：裁剪 `node_modules`、`dist`、`.git`、`assets`、`docs` 等，缩小构建上下文。
+- 更新 [zeabur-cloudbase-migrate-checklist.md](./zeabur-cloudbase-migrate-checklist.md)：`lingwu-api` 改为直接用根目录 Dockerfile，`DATA_DIR`/`AKSHARE_PYTHON` 说明改为「镜像已写死」。
+
+**说明**
+
+- 运行时资源已核对：服务端通过 `findRepoPath` 读取仓库内 `skills/`（SKILL.md）与 `apps/computer/files.py`，镜像 `COPY . .` 已覆盖，不会缺文件。
+- 本机 Docker 无法完成校验（命令超时，疑似未安装或守护进程无响应），镜像未做实际构建验证；首次部署时请按清单第 5 步看 `/api/health` 自检结果。
+
+### 2026-12-03 · 新增「迁往 Zeabur / CloudBase」对照清单（部署选型）
+
+**背景**
+
+- 用户询问除 Render 外，是否有适合中国区云服务器、且部署流程相近的平台。
+
+**改动**
+
+- 新增 [zeabur-cloudbase-migrate-checklist.md](./zeabur-cloudbase-migrate-checklist.md)：
+  - 第 0 步平台选型对比（Zeabur / CloudBase / Sealos / 自建）+ 「必须用容器、不能用云函数」铁律；
+  - 第 1 步把 Render 三服务（`lingwu-api` / `lingwu-browser` / `lingwu-web`）映射到两家平台的搬法；
+  - 第 2 步复用并汇总 16 个「务必先抄下」的手动环境变量；
+  - 第 3 步 Zeabur / CloudBase 各自的照抄填写步骤（服务、持久卷、内网地址、环境变量、域名）；
+  - 第 4 步中国区特有事项：备案、海外依赖（Supabase/E2B/Hindsight/parallel.ai）连通性、Google 仅用于集成、定时简报无需外置 cron；
+  - 第 5 步迁后自检命令、第 6 步回滚方案。
+
+**说明**
+
+- 文档为「照抄填写」式清单，来源于现有 [render.yaml](../render.yaml)、[render-migrate-checklist.md](./render-migrate-checklist.md) 与 [O2-定时任务与部署手册.md](./O2-定时任务与部署手册.md)，未改动任何代码。
+- 具体菜单名以平台控制台为准；CloudBase 的持久卷（CFS）、内网服务名、静态托管需在控制台确认后填写。
+
+### 2026-12-03 · 修复通知弹窗点击反应慢：读回执不再阻塞点击
+
+**用户反馈**
+
+- 通知弹窗里，点击通知卡片或卡片右下角「查看详情」后，界面长时间没有反应。
+
+**根因**
+
+- 点击走 `openNotification` → 先写读回执再导航，而写回执用的是通用 `mutate`：
+  它会「写一条 + 把整份工作区重新拉一遍」。`GET /api/agent` 的快照查询在异地库下
+  实测 0.65~1.6 秒（286 行），加上单条 CAS 写入，点击后要干等 1~2 秒才导航/置读。
+- 附带问题：「全部已读」走同一条链路，按钮又设了 `quietBusy`（无加载动画），
+  点击后同样像「卡住」。
+
+**改动**
+
+- [agent-workspace.tsx](../apps/mobile/src/agent-workspace.tsx)：新增 `commit`（只发写请求，
+  不等待整份工作区重拉）与 `markNotificationReadLocal`（本地乐观置读）；`mutate` 改为
+  复用 `commit` + 原有刷新。
+- [use-notification-actions.ts](../apps/mobile/src/use-notification-actions.ts)：单条置读与
+  「全部已读」改为「写成功 → 本地立即置读 → 后台刷新对齐」，导航不再等整份快照。
+
+**结果**
+
+- 点击响应从「一次写 + 一次全量快照」降到「一次写请求」（实测单次往返约 0.2~0.3 秒），
+  卡片红点/未读底色点击后立刻变化；「全部已读」同理立即清空。
+- `pnpm --dir apps/mobile typecheck` 通过；notification 相关单测 11/11 通过。
+
+### 2026-12-03 · 新增《对话历史数据存储架构》文档
+
+**背景**
+
+- 本轮系统梳理了「智能体对话（单聊）」与「频道对话（多 Agent 群聊）」历史数据的存储落点，
+  回答「历史数据到底存在哪里」这一问题。
+
+**产出**
+
+- 新增 [对话历史数据存储架构.md](对话历史数据存储架构.md)：说明物理表（`records` / `events`）、
+  两种后端（Supabase Postgres / 本地 PGlite）、两类对话的主副本与副本关系、读取与写入旁路、
+  设计取舍与排障速查表，并含 2 张 Mermaid 架构图。
+- 在 [WIKI.md](WIKI.md) §7.3「对话内容存储在哪里」顶部加入指向该文档的链接。
+
+**结论要点**
+
+- 底层只有 `records`（通用 KV，主键 `(owner, kind, id)`）与 `events`（事件日志）两张物理表，
+  所有业务实体靠 `kind` 区分；配置 `DATABASE_URL` 即 Supabase 托管 Postgres，否则为本地 PGlite。
+- 单聊：主副本在 CopilotKit Intelligence 云；灵悟自有库只留归档（`kind=conversation_messages`）
+  与流回放窗口（`kind=conversation-streams`）。
+- 频道：主副本（读取源）在自有库 `kind=channel_messages`；每轮再旁路镜像一份到 CopilotKit 云。
+- Supabase 的 `user_profiles` / `lingwu_audit_logs` / `lingwu_resources` / `lingwu_shares`
+  **不含任何对话消息**。
+
 ### 2026-12-03 · 对话历史消失排查：Supabase 里有归档，不等于左侧栏一定能恢复
 
 **用户反馈**

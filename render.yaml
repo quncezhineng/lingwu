@@ -112,6 +112,16 @@ services:
         value: "10000"
       - key: MARKET_DATA_HISTORY_CACHE_TTL_MS
         value: "1800000"
+      # 权威金融库（open.invstbot.com）：单聊/频道/研究报告分析优先读它，
+      # 失败、为空或过旧再回退到 Yahoo/AKShare/网页搜索/已连接账户（见
+      # docs/changes-2026-12-03.md）。与 .env 同步：
+      #   - FINANCEDB_API_BASE 是公开源站（只写 origin，不带 /v1），固定值即可；
+      #   - FINANCEDB_API_KEY 是机密（请求头 X-API-Key），sync: false 表示需在
+      #     Render 控制台 Environment 手动填入；留空则完全不请求权威库、行为如旧。
+      - key: FINANCEDB_API_BASE
+        value: https://api.open.invstbot.com
+      - key: FINANCEDB_API_KEY
+        sync: false
       - key: PUBLIC_API_URL
         fromService:
           name: lingwu-api

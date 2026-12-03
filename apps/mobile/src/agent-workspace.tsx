@@ -38,6 +38,15 @@ interface AgentContextValue {
   error: string;
   refresh: () => Promise<AgentWorkspace>;
   mutate: <T>(path: string, body: unknown) => Promise<T>;
+  /**
+   * 只发写请求、不等待整份工作区重新拉取。
+   *
+   * 读回执（通知已读）这类交互只需要「写成功」即可放行，若照 `mutate` 顺带把
+   * 整个工作区拉一遍，异地库下点击后要干等一两秒才看到反馈。
+   */
+  commit: <T>(path: string, body: unknown) => Promise<T>;
+  /** 本地乐观地把某条通知标为已读，点击后立刻反馈，不必等后台同步完成。 */
+  markNotificationReadLocal: (id: string) => void;
   delegate: (input: CreateTaskInput, requestId?: string) => Promise<AgentTask>;
 }
 const AgentContext = createContext<AgentContextValue | null>(null);
@@ -97,22 +106,42 @@ export function AgentWorkspaceProvider({ children }: { children: ReactNode }) {
         document.removeEventListener("visibilitychange", poll);
     };
   }, [refresh]);
+  const commit = useCallback(
+    async <T,>(path: string, body: unknown): Promise<T> =>
+      api.request<T>(`/api/agent${path}`, body),
+    [api],
+  );
   const mutate = useCallback(
     async <T,>(path: string, body: unknown): Promise<T> => {
-      const result = await api.request<T>(`/api/agent${path}`, body);
+      const result = await commit<T>(path, body);
       // The successful mutation stays successful even if the following read fails.
       await refresh().catch(() => {});
       return result;
     },
-    [api, refresh],
+    [commit, refresh],
   );
+  /** 乐观置读：只改本地内存状态，界面立即更新；服务端状态由随后的后台刷新对齐。 */
+  const markNotificationReadLocal = useCallback((id: string) => {
+    setData((current) =>
+      current
+        ? {
+            ...current,
+            notifications: current.notifications.map((item) =>
+              item.id === id && !item.read ? { ...item, read: true } : item,
+            ),
+          }
+        : current,
+    );
+  }, []);
   const delegate = useCallback(
     (input: CreateTaskInput, requestId?: string) =>
       mutate<AgentTask>("/tasks", { ...input, requestId }),
     [mutate],
   );
   return (
-    <AgentContext.Provider value={{ data, error, refresh, mutate, delegate }}>
+    <AgentContext.Provider
+      value={{ data, error, refresh, mutate, commit, markNotificationReadLocal, delegate }}
+    >
       {children}
     </AgentContext.Provider>
   );

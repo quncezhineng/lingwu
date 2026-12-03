@@ -11,11 +11,15 @@ import {
 import { useWorkspace } from "./workspace";
 
 /**
- * Shared read receipts for every notification surface. Opening a notification
- * marks it read first and only navigates when that write succeeded.
+ * Shared read receipts for every notification surface.
+ *
+ * 打开通知时先写读回执，写成功才导航（保证「点开即已读」）。但整份工作区的重新拉取
+ * 不放在这条关键路径上：异地库下单次快照要 0.7~1.6 秒，若点击后干等它返回，用户会
+ * 觉得「点了没反应」。这里改为写成功后立即本地乐观置读并后台同步，点击响应降到一次
+ * 写请求的时间。
  */
 export function useNotificationActions() {
-  const { data, mutate } = useAgentWorkspace();
+  const { data, refresh, commit, markNotificationReadLocal } = useAgentWorkspace();
   const { open } = useWorkspace();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -27,7 +31,10 @@ export function useNotificationActions() {
     async (id: string): Promise<boolean> => {
       setBusy(true);
       try {
-        await markNotificationRead(mutate, id);
+        await markNotificationRead(commit, id);
+        markNotificationReadLocal(id);
+        // 后台对齐服务端真值，不阻塞点击后的导航与视觉反馈。
+        void refresh().catch(() => {});
         setError("");
         return true;
       } catch (e) {
@@ -37,21 +44,24 @@ export function useNotificationActions() {
         setBusy(false);
       }
     },
-    [mutate],
+    [commit, markNotificationReadLocal, refresh],
   );
 
   const readAll = useCallback(async (): Promise<void> => {
     if (!unread.length || busy) return;
     setBusy(true);
     try {
-      await mutate(READ_ALL_PATH, {});
+      await commit(READ_ALL_PATH, {});
+      // 与单条置读同理：先本地全部置读让界面立刻清空红点，再后台同步。
+      for (const item of unread) markNotificationReadLocal(item.id);
+      void refresh().catch(() => {});
       setError("");
     } catch (e) {
       setError(notificationError(e));
     } finally {
       setBusy(false);
     }
-  }, [mutate, unread.length, busy]);
+  }, [commit, markNotificationReadLocal, refresh, unread, busy]);
 
   const openNotification = useCallback(
     async (item: AgentNotification): Promise<void> => {

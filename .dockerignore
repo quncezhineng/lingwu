@@ -1,0 +1,13 @@
+# 构建上下文裁剪：只上传构建/运行真正需要的文件，
+# 缩小上传体积，并避免本地 node_modules 覆盖镜像内安装结果。
+node_modules
+**/node_modules
+dist
+**/dist
+.git
+.github
+.env
+.env.*
+*.log
+assets
+docs
