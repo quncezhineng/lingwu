@@ -300,6 +300,8 @@ export async function generateResearchReport(
     currency: quote.currency ?? null,
     asOf: quote.asOf,
     source: quote.source,
+    pricing: quote.pricing ?? null,
+    upstreamSource: quote.upstreamSource ?? null,
     ...(incomeRow?.revenue != null ? { revenue: incomeRow.revenue } : {}),
     ...(incomeRow?.n_income != null ? { netIncome: incomeRow.n_income } : {}),
     ...(statements ? { statements } : {}),

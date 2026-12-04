@@ -261,7 +261,8 @@ export function QuoteCard({
             : quote.marketState === "closed"
               ? t("quotes.closed")
               : undefined;
-    const delayedChip = quote.stale ? (
+    const statusLabel = quote.pricing ? t(`quotes.pricing.${quote.pricing}`) : marketLabel;
+    const statusChip = quote.stale ? (
       <View
         style={{
           paddingHorizontal: 6,
@@ -274,7 +275,7 @@ export function QuoteCard({
           {delayLabel}
         </Text>
       </View>
-    ) : marketLabel ? (
+    ) : statusLabel ? (
       <View
         style={{
           paddingHorizontal: 6,
@@ -283,7 +284,7 @@ export function QuoteCard({
           backgroundColor: colors.surface,
         }}
       >
-        <Text style={{ fontSize: 10, fontWeight: "600", color: colors.muted }}>{marketLabel}</Text>
+        <Text style={{ fontSize: 10, fontWeight: "600", color: colors.muted }}>{statusLabel}</Text>
       </View>
     ) : null;
     const timeText = time ? t("quotes.updatedAt", { time: time.label }) : undefined;
@@ -320,7 +321,7 @@ export function QuoteCard({
           >
             {arrow} {percentText}
           </Text>
-          {delayedChip}
+          {statusChip}
           {!!timeText && compactTime && (
             <Text style={[s.small, s.metric, { fontSize: 10, color: colors.faint }]}>
               {timeText}
@@ -354,7 +355,7 @@ export function QuoteCard({
           <Text style={[s.small, s.metric, { fontSize: 11, color: colors.faint }]}>{timeText}</Text>
         )}
         <View style={{ flex: 1 }} />
-        {delayedChip}
+        {statusChip}
         {metaAction}
       </View>
     );

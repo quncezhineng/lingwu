@@ -315,6 +315,9 @@ export async function generateMarketBriefing(
       change: quote.change,
       changePercent: quote.changePercent,
       asOf: quote.asOf,
+      source: quote.source,
+      pricing: quote.pricing,
+      upstreamSource: quote.upstreamSource,
       stale: quote.stale ?? false,
     })),
   };
@@ -328,6 +331,9 @@ export async function generateMarketBriefing(
       change: quote.change,
       changePercent: quote.changePercent,
       asOf: quote.asOf,
+      source: quote.source,
+      pricing: quote.pricing,
+      upstreamSource: quote.upstreamSource,
       stale: quote.stale ?? false,
     };
 

@@ -6,6 +6,7 @@ import { SymbolCatalog } from "./symbol-catalog.ts";
 export type Market = "US" | "CN" | "HK";
 
 export type MarketState = "pre" | "regular" | "post" | "closed" | "unknown";
+export type QuotePricing = "realtime" | "daily" | "nav";
 
 export interface Quote {
   symbol: string;
@@ -16,14 +17,20 @@ export interface Quote {
   previousClose: number;
   change: number;
   changePercent: number;
+  dayOpen?: number;
   dayHigh?: number;
   dayLow?: number;
   volume?: number;
+  amount?: number;
   fiftyTwoWeekHigh?: number;
   fiftyTwoWeekLow?: number;
   /** Time the upstream quote was produced. */
   asOf: string;
   source: "yahoo" | "akshare" | "cache" | "financedb";
+  /** Pricing period when the source explicitly provides one. */
+  pricing?: QuotePricing;
+  /** Provider named by the finance database, e.g. tencent or platform. */
+  upstreamSource?: string;
   /** True when the data came from a stale cache after an upstream failure. */
   stale?: boolean;
   /** Session state from the upstream; "unknown" when it cannot be determined. */
@@ -67,10 +74,16 @@ export interface BatchQuoteItem {
   previousClose?: number;
   change?: number;
   changePercent?: number;
+  dayOpen?: number;
+  dayHigh?: number;
+  dayLow?: number;
   volume?: number;
+  amount?: number;
   asOf?: string;
   stale?: boolean;
   source?: string;
+  pricing?: QuotePricing;
+  upstreamSource?: string;
   marketState?: MarketState;
   error?: MarketDataErrorKind | "provider_error";
 }
@@ -108,6 +121,8 @@ const REQUEST_TIMEOUT_MS = 5_000;
 /** Deadline for one symbol across the whole provider chain (Yahoo + AKShare). */
 export const DEFAULT_QUOTE_TIMEOUT_MS = 5_000;
 export const DEFAULT_AKSHARE_TIMEOUT_MS = 5_000;
+/** Published by the finance API for intraday snapshots. */
+export const FINANCE_REALTIME_MAX_AGE_MS = 240_000;
 
 /**
  * Reject a promise once `ms` elapses, even when the underlying work ignores its abort signal.
@@ -199,7 +214,7 @@ const SYMBOL_PATTERN = /^[A-Za-z0-9^=.-]{1,24}$/;
 /** Map a symbol to its market based on the suffix Yahoo Finance uses. */
 export function resolveMarket(symbol: string): Market {
   const upper = symbol.toUpperCase();
-  if (upper.endsWith(".SS") || upper.endsWith(".SZ") || upper.endsWith(".SH")) return "CN";
+  if (/\.(SS|SZ|SH|BJ|SI)$/.test(upper)) return "CN";
   // `.OF` 是场外基金（open fund）的中国基金代码，走 CN 市场（AKShare 基金净值兜底）。
   if (upper.endsWith(".OF")) return "CN";
   if (upper.endsWith(".HK")) return "HK";
@@ -548,7 +563,7 @@ export class AkshareProvider implements MarketDataProvider {
   private static bareCode(symbol: string): string {
     return symbol
       .toUpperCase()
-      .replace(/\.(SS|SZ|SH|OF)$/i, "")
+      .replace(/\.(SS|SZ|SH|BJ|OF)$/i, "")
       .trim();
   }
 
@@ -643,6 +658,7 @@ export class AkshareProvider implements MarketDataProvider {
       changePercent,
       asOf,
       source: "akshare",
+      pricing: "nav",
     };
   }
 
@@ -666,6 +682,8 @@ interface CacheEntry {
 }
 
 export interface AuthoritativeSource {
+  supportsRealtimeQuote?(symbol: string): boolean;
+  latestRealtimeQuotes?(symbols: readonly string[], now?: Date): Promise<Map<string, Quote>>;
   latestQuote(
     symbol: string,
     now?: Date,
@@ -727,12 +745,10 @@ function defaultErrorLogger(context: MarketDataLogContext, error: unknown) {
 
 /**
  * Cached facade over market data providers.
- * Order: fresh cache → authoritative finance database → Yahoo → AKShare (A-shares only) → stale cache → error.
- * A fresh cache hit is returned as stored, including a quote previously saved from the finance database.
- * A fresh, non-empty finance-database read is stored in that same cache and stops the chain.
- * A miss (no key, HTTP error, timeout, empty rows, or a session date older than the expected trading day)
- * keeps Yahoo, then AKShare for A-shares, then a stale cache entry.
- * Every symbol is bounded by `quoteTimeoutMs`, so a hanging provider cannot stall a summary.
+ * For supported instruments, use the finance database's intraday snapshot first,
+ * followed by Yahoo and AKShare, then the finance database's official close.
+ * For other instruments, retain the official-close or NAV lookup before Yahoo/AKShare.
+ * Every symbol may fall back to a labeled cached quote if providers fail.
  */
 export class MarketDataService {
   private readonly yahoo: MarketDataProvider;
@@ -753,6 +769,7 @@ export class MarketDataService {
   private readonly now: () => number;
   private readonly onError: (context: MarketDataLogContext, error: unknown) => void;
   private readonly cache = new Map<string, CacheEntry>();
+  private realtimeBatch?: { symbols: Set<string>; quotes: Promise<Map<string, Quote> | undefined> };
   private readonly historyCache = new Map<
     string,
     { value: HistoryBar[]; expiresAt: number; staleUntil: number }
@@ -795,11 +812,15 @@ export class MarketDataService {
 
   private store(key: string, value: Quote) {
     const at = this.now();
+    const validUntil =
+      value.pricing === "realtime"
+        ? Date.parse(value.asOf) + FINANCE_REALTIME_MAX_AGE_MS
+        : Infinity;
     this.cache.delete(key);
     this.cache.set(key, {
       value,
-      expiresAt: at + this.cacheTtlMs,
-      staleUntil: at + this.staleTtlMs,
+      expiresAt: Math.min(at + this.cacheTtlMs, validUntil),
+      staleUntil: Math.min(at + this.staleTtlMs, validUntil),
     });
     while (this.cache.size > this.maxCacheEntries) {
       const oldest = this.cache.keys().next().value;
@@ -810,16 +831,12 @@ export class MarketDataService {
 
   private readFresh(key: string): Quote | null {
     const entry = this.cache.get(key);
-    if (!entry) return null;
-    if (entry.expiresAt <= this.now()) return null;
-    return entry.value;
+    return entry && entry.expiresAt > this.now() ? entry.value : null;
   }
 
   private readStale(key: string): Quote | null {
     const entry = this.cache.get(key);
-    if (!entry) return null;
-    if (entry.staleUntil <= this.now()) return null;
-    return entry.value;
+    return entry && entry.staleUntil > this.now() ? entry.value : null;
   }
 
   private report(context: MarketDataLogContext, error: unknown) {
@@ -870,11 +887,36 @@ export class MarketDataService {
     return this.symbolCatalogPromise;
   }
 
-  private async authoritativeQuote(symbol: string): Promise<Quote | null> {
-    const source = await this.resolveFinanceDb();
-    if (!source) return null;
+  /** Batch requests made together by quote cards, watchlists, and the market briefing. */
+  private realtimeQuote(source: AuthoritativeSource, symbol: string): Promise<Quote | undefined> {
+    if (!this.realtimeBatch) {
+      const symbols = new Set<string>();
+      const quotes = Promise.resolve()
+        .then(() => {
+          this.realtimeBatch = undefined;
+          return source.latestRealtimeQuotes?.([...symbols], new Date(this.now()));
+        })
+        .catch((error: unknown) => {
+          this.report(
+            { phase: "getRealtimeQuotes", provider: "financedb", kind: "provider_error" },
+            error,
+          );
+          return undefined;
+        });
+      this.realtimeBatch = { symbols, quotes };
+    }
+    const normalized = normalizeYahooSymbol(symbol);
+    this.realtimeBatch.symbols.add(normalized);
+    return this.realtimeBatch.quotes.then((quotes) => quotes?.get(normalized));
+  }
+
+  private async authoritativeQuote(
+    source: AuthoritativeSource,
+    symbol: string,
+    timeoutMs: number,
+  ): Promise<Quote | null> {
     try {
-      const hit = await source.latestQuote(symbol, new Date(this.now()));
+      const hit = await withTimeout(source.latestQuote(symbol, new Date(this.now())), timeoutMs);
       return hit.ok ? hit.quote : null;
     } catch (error) {
       this.report(
@@ -885,50 +927,82 @@ export class MarketDataService {
     }
   }
 
+  private async externalQuote(symbol: string): Promise<Quote> {
+    let lastError: unknown;
+    try {
+      return await this.yahoo.getQuote(symbol);
+    } catch (error) {
+      lastError = error;
+      this.report({ phase: "getQuote", provider: "yahoo", kind: "provider_error", symbol }, error);
+    }
+    const market = resolveMarket(symbol);
+    if (market === "CN" && !/\.SI$/i.test(symbol) && this.akshare?.supports(market)) {
+      try {
+        return await this.akshare.getQuote(symbol);
+      } catch (error) {
+        lastError = error;
+        this.report(
+          { phase: "getQuote", provider: "akshare", kind: "provider_error", symbol },
+          error,
+        );
+      }
+    }
+    throw lastError instanceof MarketDataError
+      ? lastError
+      : new MarketDataError("network", `Unable to load a quote for ${symbol}`);
+  }
+
+  private async loadQuote(symbol: string): Promise<Quote> {
+    const deadline = performance.now() + this.quoteTimeoutMs;
+    const remaining = () => Math.max(1, deadline - performance.now());
+    const source = await this.resolveFinanceDb();
+    const realtime = source?.latestRealtimeQuotes && source.supportsRealtimeQuote?.(symbol);
+    const dailyBudget = Math.min(2_500, this.quoteTimeoutMs / 3);
+
+    if (source && realtime) {
+      const quote = await withTimeout(
+        this.realtimeQuote(source, symbol),
+        Math.max(1, Math.min(remaining(), this.quoteTimeoutMs / 2, 2_500)),
+      ).catch(() => undefined);
+      if (quote) return quote;
+    } else if (source) {
+      const quote = await this.authoritativeQuote(
+        source,
+        symbol,
+        Math.min(remaining(), dailyBudget),
+      );
+      if (quote) return quote;
+    }
+
+    try {
+      // Leave time to obtain the official close when every intraday source fails.
+      return await withTimeout(
+        this.externalQuote(symbol),
+        Math.max(1, remaining() - (realtime ? dailyBudget : 0)),
+        `Timed out loading a quote for ${symbol}`,
+      );
+    } catch (error) {
+      if (source && realtime) {
+        const quote = await this.authoritativeQuote(
+          source,
+          symbol,
+          Math.min(remaining(), dailyBudget),
+        );
+        if (quote) return quote;
+      }
+      throw error;
+    }
+  }
+
   async getQuote(symbol: string, options: { forceRefresh?: boolean } = {}): Promise<Quote> {
     const key = this.cacheKey(symbol);
     if (!options.forceRefresh) {
       const fresh = this.readFresh(key);
       if (fresh) return fresh;
     }
-    const authoritative = await this.authoritativeQuote(symbol);
-    if (authoritative) {
-      this.store(key, authoritative);
-      return authoritative;
-    }
-
-    // Bound the whole provider chain so one hanging source cannot stall callers.
-    const work = (async () => {
-      let lastError: unknown;
-      try {
-        return await this.yahoo.getQuote(symbol);
-      } catch (error) {
-        lastError = error;
-        this.report(
-          { phase: "getQuote", provider: "yahoo", kind: "provider_error", symbol },
-          error,
-        );
-      }
-      const market = resolveMarket(symbol);
-      if (market === "CN" && this.akshare?.supports(market)) {
-        try {
-          return await this.akshare.getQuote(symbol);
-        } catch (error) {
-          lastError = error;
-          this.report(
-            { phase: "getQuote", provider: "akshare", kind: "provider_error", symbol },
-            error,
-          );
-        }
-      }
-      throw lastError instanceof MarketDataError
-        ? lastError
-        : new MarketDataError("network", `Unable to load a quote for ${symbol}`);
-    })();
-
     try {
       const quote = await withTimeout(
-        work,
+        this.loadQuote(symbol),
         this.quoteTimeoutMs,
         `Timed out loading a quote for ${symbol}`,
       );
@@ -992,10 +1066,16 @@ export class MarketDataService {
           previousClose: quote.previousClose,
           change: quote.change,
           changePercent: quote.changePercent,
+          ...(quote.dayOpen !== undefined ? { dayOpen: quote.dayOpen } : {}),
+          ...(quote.dayHigh !== undefined ? { dayHigh: quote.dayHigh } : {}),
+          ...(quote.dayLow !== undefined ? { dayLow: quote.dayLow } : {}),
           volume: quote.volume,
+          ...(quote.amount !== undefined ? { amount: quote.amount } : {}),
           asOf: quote.asOf,
           stale: quote.stale ?? false,
           source: quote.source,
+          ...(quote.pricing ? { pricing: quote.pricing } : {}),
+          ...(quote.upstreamSource ? { upstreamSource: quote.upstreamSource } : {}),
           ...(quote.marketState ? { marketState: quote.marketState } : {}),
         };
       }

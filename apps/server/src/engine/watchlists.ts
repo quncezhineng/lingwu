@@ -71,6 +71,9 @@ export interface WatchlistQuote {
   changePercent?: number;
   currency?: string;
   asOf?: string;
+  source?: Quote["source"];
+  pricing?: Quote["pricing"];
+  upstreamSource?: string;
   stale?: boolean;
   error?: string;
 }
@@ -256,6 +259,9 @@ function toWatchlistQuote(symbol: string, quote: Quote): WatchlistQuote {
     changePercent: quote.changePercent,
     currency: quote.currency,
     asOf: quote.asOf,
+    source: quote.source,
+    pricing: quote.pricing,
+    upstreamSource: quote.upstreamSource,
     ...(quote.stale ? { stale: true } : {}),
   };
 }

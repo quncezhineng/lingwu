@@ -2,12 +2,14 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   AkshareProvider,
+  type AuthoritativeSource,
   BRIEFING_INDEXES,
   MarketDataError,
   type MarketDataProvider,
   MarketDataService,
   normalizeMarketState,
   normalizeYahooSymbol,
+  type Quote,
   resolveMarket,
   YahooFinanceProvider,
 } from "../packages/integrations/src/market-data.ts";
@@ -106,6 +108,8 @@ test("yahoo normalizes Shanghai .SH suffix to .SS", async () => {
   assert.equal(normalizeYahooSymbol("00700.HK"), "0700.HK");
   assert.equal(normalizeYahooSymbol("9988.hk"), "9988.HK");
   assert.equal(resolveMarket("600519.SS"), "CN");
+  assert.equal(resolveMarket("920001.BJ"), "CN");
+  assert.equal(resolveMarket("801053.SI"), "CN");
   assert.equal(resolveMarket("0700.HK"), "HK");
   assert.equal(resolveMarket("000930.OF"), "CN");
   assert.equal(resolveMarket("AAPL"), "US");
@@ -203,6 +207,127 @@ test("forceRefresh bypasses the fresh cache", async () => {
   assert.equal(refreshed.price, 202);
   assert.equal(calls.length, 2);
   assert.equal(now, 0);
+});
+
+const financeClose = (symbol: string): Quote => ({
+  ...quoteOf(99, 100),
+  symbol,
+  market: resolveMarket(symbol),
+  pricing: "daily",
+  source: "financedb",
+});
+
+const realtimeSnapshot = (symbol: string, asOf: number): Quote => ({
+  ...financeClose(symbol),
+  price: 102,
+  change: 2,
+  changePercent: 2,
+  dayOpen: 101,
+  dayHigh: 105,
+  dayLow: 100,
+  amount: 525_000,
+  asOf: new Date(asOf).toISOString(),
+  pricing: "realtime",
+  upstreamSource: "tencent",
+});
+
+test("batch quotes share a realtime request and only fall back for missing snapshots", async () => {
+  const now = Date.parse("2026-12-04T02:00:00.000Z");
+  const batches: string[][] = [];
+  const officialCalls: string[] = [];
+  const { provider: yahoo, calls: yahooCalls } = stubProvider("yahoo", [103]);
+  const financeDb: AuthoritativeSource = {
+    supportsRealtimeQuote: (symbol) => resolveMarket(symbol) !== "US",
+    latestRealtimeQuotes: async (symbols) => {
+      batches.push([...symbols]);
+      return new Map([["600519.SS", realtimeSnapshot("600519.SS", now)]]);
+    },
+    latestQuote: async (symbol) => {
+      officialCalls.push(symbol);
+      return { ok: true, quote: financeClose(symbol) };
+    },
+    latestHistory: async () => ({ ok: false, reason: "empty" }),
+  };
+  const service = new MarketDataService({ yahoo, akshare: null, financeDb, now: () => now });
+
+  const quotes = await service.getBatchQuotes(["600519.SH", "00700.HK", "600519.SS", "AAPL"]);
+  assert.deepEqual(batches, [["600519.SS", "0700.HK"]]);
+  assert.deepEqual(yahooCalls, ["0700.HK"]);
+  assert.deepEqual(officialCalls, ["AAPL"]);
+  assert.deepEqual(
+    quotes.map(({ symbol, price }) => [symbol, price]),
+    [
+      ["600519.SS", 102],
+      ["0700.HK", 103],
+      ["AAPL", 99],
+    ],
+  );
+  assert.equal(quotes[0]?.pricing, "realtime");
+  assert.equal(quotes[0]?.upstreamSource, "tencent");
+  assert.equal(quotes[0]?.dayHigh, 105);
+  assert.equal(quotes[0]?.amount, 525_000);
+  assert.equal(quotes[2]?.pricing, "daily");
+  assert.equal((await service.getQuote("600519.SH")).price, 102);
+  assert.equal(batches.length, 1);
+});
+
+test("an expired realtime quote cannot be revived as current or stale cache", async () => {
+  let now = Date.parse("2026-12-04T02:00:00.000Z");
+  let first = true;
+  const symbol = "600519.SS";
+  const financeDb: AuthoritativeSource = {
+    supportsRealtimeQuote: () => true,
+    latestRealtimeQuotes: async () => {
+      if (!first) return new Map();
+      first = false;
+      return new Map([[symbol, realtimeSnapshot(symbol, now - 239_000)]]);
+    },
+    latestQuote: async () => ({ ok: false, reason: "empty" }),
+    latestHistory: async () => ({ ok: false, reason: "empty" }),
+  };
+  const { provider } = stubProvider("yahoo", []);
+  provider.getQuote = async () => {
+    throw new MarketDataError("not_found", "offline");
+  };
+  const service = new MarketDataService({
+    yahoo: provider,
+    akshare: null,
+    financeDb,
+    now: () => now,
+    onError: () => undefined,
+  });
+
+  assert.equal((await service.getQuote(symbol)).pricing, "realtime");
+  now += 2_000;
+  await assert.rejects(() => service.getQuote(symbol), { kind: "not_found" });
+});
+
+test("a hung finance snapshot leaves time for external prices and the official close", async () => {
+  const { provider } = stubProvider("yahoo", [105]);
+  const fetchQuote = provider.getQuote;
+  provider.getQuote = async (symbol) => {
+    if (symbol === "600000.SS") throw new MarketDataError("not_found", "offline");
+    return fetchQuote(symbol);
+  };
+  const financeDb: AuthoritativeSource = {
+    supportsRealtimeQuote: () => true,
+    latestRealtimeQuotes: () => new Promise(() => {}),
+    latestQuote: async (symbol) => ({ ok: true, quote: financeClose(symbol) }),
+    latestHistory: async () => ({ ok: false, reason: "empty" }),
+  };
+  const service = new MarketDataService({
+    yahoo: provider,
+    akshare: null,
+    financeDb,
+    quoteTimeoutMs: 120,
+    onError: () => undefined,
+  });
+
+  const quotes = await service.getBatchQuotes(["600519.SS", "600000.SS"]);
+  assert.equal(quotes[0]?.source, "yahoo");
+  assert.equal(quotes[0]?.price, 105);
+  assert.equal(quotes[1]?.source, "financedb");
+  assert.equal(quotes[1]?.pricing, "daily");
 });
 
 test("service degrades to stale cache when the upstream fails", async () => {

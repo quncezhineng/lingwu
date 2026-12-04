@@ -21,6 +21,7 @@ test("批量报价解析：逐项 ready / unavailable 与错误映射", () => {
         volume: 42_263_954,
         currency: "USD",
         asOf: "2026-10-27T13:00:00.000Z",
+        pricing: "daily",
         stale: false,
       },
       { symbol: "ZZZZ", error: "not_found" },
@@ -31,6 +32,7 @@ test("批量报价解析：逐项 ready / unavailable 与错误映射", () => {
   assert.equal(apple?.status, "ready");
   assert.equal(apple?.status === "ready" ? apple.quote.price : 0, 343.91);
   assert.equal(apple?.status === "ready" ? apple.quote.volume : 0, 42_263_954);
+  assert.equal(apple?.status === "ready" ? apple.quote.pricing : undefined, "daily");
   assert.equal(parsed.ZZZZ?.status, "unavailable");
   assert.equal(parsed.ZZZZ?.status === "unavailable" ? parsed.ZZZZ.reason : "", "not_found");
   assert.equal(parsed.HANG?.status === "unavailable" ? parsed.HANG.reason : "", "timeout");
@@ -93,6 +95,7 @@ test("对话内联行情：单标的优先 quote，多标的取 quotes 并保留
       price: 343.91,
       changePercent: 1.2,
       asOf: "2026-10-27T13:00:00.000Z",
+      pricing: "realtime",
       stale: true,
     },
     quotes: [],
@@ -103,6 +106,10 @@ test("对话内联行情：单标的优先 quote，多标的取 quotes 并保留
   assert.equal(
     single[0]?.availability.status === "ready" ? single[0].availability.quote.stale : false,
     true,
+  );
+  assert.equal(
+    single[0]?.availability.status === "ready" ? single[0].availability.quote.pricing : undefined,
+    "realtime",
   );
 
   const multi = parseToolQuotes(

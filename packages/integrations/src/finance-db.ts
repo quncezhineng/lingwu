@@ -9,11 +9,12 @@
  * Dataset map used by analysis:
  * - price / daily bars: daily (A-share), fund_daily (A-share ETF), hk_daily, us_daily, us_etf_daily, index_daily
  * - fund net value: fund_nav
- * - financials: income + balancesheet + cashflow, or hk_income / us_income
+ * - financials: statements and indicators for mainland China, Hong Kong and the US
  * - news: anns_d for a symbol, news for market headlines
  */
 
 import {
+  FINANCE_REALTIME_MAX_AGE_MS,
   type HistoryBar,
   type HistoryRange,
   type Market,
@@ -31,6 +32,9 @@ export type FinanceDbMiss =
   | "stale"
   | "unauthorized"
   | "not_found"
+  | "invalid_cursor"
+  | "invalid_query"
+  | "unavailable"
   | "rate_limited"
   | "http"
   | "timeout"
@@ -60,6 +64,16 @@ export function financeDbConfig(env: FinanceDbEnv = process.env): {
 }
 
 type Row = Record<string, unknown>;
+type FinanceResult<T> = ({ ok: true } & T) | { ok: false; reason: FinanceDbMiss };
+
+interface FinanceRowsQuery {
+  code?: string;
+  start?: string;
+  end?: string;
+  fields?: string;
+  limit?: number;
+  cursor?: string;
+}
 
 export interface FinanceRows {
   dataset: string;
@@ -79,18 +93,6 @@ export interface AnalysisMiss {
 }
 
 export type AnalysisTopic = "daily" | "financials" | "index" | "fund" | "news";
-
-const CN_INDEXES = new Set([
-  "000001.SH",
-  "000016.SH",
-  "000300.SH",
-  "000688.SH",
-  "000852.SH",
-  "000905.SH",
-  "399001.SZ",
-  "399005.SZ",
-  "399006.SZ",
-]);
 
 const WEEKDAYS: Record<string, number> = { Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6 };
 
@@ -225,13 +227,38 @@ export interface FinanceDataset {
   queryable: boolean;
 }
 
+export interface FinanceDatasetField {
+  name: string;
+  type: string | null;
+  unit: string | null;
+  description: string | null;
+}
+
+export interface FinanceRealtimeDataset {
+  id: string;
+  title: string;
+  fields: string[];
+  frequency: string | null;
+  docUrl: string | null;
+}
+
+function asRecord(value: unknown): Row | null {
+  return value !== null && typeof value === "object" && !Array.isArray(value)
+    ? (value as Row)
+    : null;
+}
+
+function asList(value: unknown): string[] | undefined {
+  return Array.isArray(value) ? value.filter((item) => typeof item === "string") : undefined;
+}
+
 function asText(value: unknown): string | null {
   return typeof value === "string" && value.trim().length > 0 ? value : null;
 }
 
 function toFinanceDataset(value: unknown): FinanceDataset | null {
-  if (!value || typeof value !== "object") return null;
-  const row = value as Record<string, unknown>;
+  const row = asRecord(value);
+  if (!row) return null;
   const id = asText(row.id);
   if (!id) return null;
   return {
@@ -245,7 +272,32 @@ function toFinanceDataset(value: unknown): FinanceDataset | null {
     rowCount: asNumber(row.row_count) ?? 0,
     minDate: asText(row.min_date),
     maxDate: asText(row.max_date),
-    queryable: row.queryable === true,
+    queryable: row.queryable !== false,
+  };
+}
+
+function toDatasetField(value: unknown): FinanceDatasetField | null {
+  const row = asRecord(value);
+  const name = asText(row?.name);
+  if (!row || !name) return null;
+  return {
+    name,
+    type: asText(row.type),
+    unit: asText(row.unit),
+    description: asText(row.description),
+  };
+}
+
+function toRealtimeDataset(value: unknown): FinanceRealtimeDataset | null {
+  const row = asRecord(value);
+  const id = asText(row?.id);
+  if (!row || !id) return null;
+  return {
+    id,
+    title: asText(row.title) ?? id,
+    fields: asList(row.fields) ?? [],
+    frequency: asText(row.frequency),
+    docUrl: asText(row.doc_url),
   };
 }
 
@@ -259,7 +311,8 @@ export function financeSymbol(symbol: string): FinanceSymbol {
     const digits = /^(\d+)\.HK$/.exec(yahoo);
     if (digits?.[1]) code = `${digits[1].padStart(5, "0")}.HK`;
   }
-  if (CN_INDEXES.has(code) || yahoo.startsWith("^")) return { code, market, kind: "index" };
+  if (/^(000\d{3}\.SH|399\d{3}\.SZ|\d{6}\.SI)$/.test(code))
+    return { code, market: "CN", kind: "index" };
   if (/\.OF$/i.test(code)) return { code, market: "CN", kind: "fund" };
   if (market === "CN" && (/^(51|56|58)\d{4}\.SH$/.test(code) || /^(15|16)\d{4}\.SZ$/.test(code)))
     return { code, market, kind: "etf" };
@@ -279,7 +332,7 @@ function quoteRoute(symbol: string): QuoteRoute {
   const mapped = financeSymbol(symbol);
   if (mapped.kind === "index")
     return {
-      dataset: "index_daily",
+      dataset: mapped.code.endsWith(".SI") ? "sw_daily" : "index_daily",
       code: mapped.code,
       market: mapped.market,
       dateField: "trade_date",
@@ -327,10 +380,78 @@ function quoteRoute(symbol: string): QuoteRoute {
   };
 }
 
+function realtimeRoute(symbol: string): Pick<QuoteRoute, "dataset" | "code" | "market"> | null {
+  const { code, market, kind } = financeSymbol(symbol);
+  if (/^\d{6}\.SI$/.test(code)) return { dataset: "rt_sw_k", code, market };
+  if (/^\d{5}\.HK$/.test(code)) return { dataset: "rt_hk_k", code, market };
+  if (!/^\d{6}\.(SH|SZ|BJ)$/.test(code)) return null;
+  if (kind === "index") return { dataset: "rt_idx_k", code, market };
+  if (/^(11\d{4}\.SH|12[378]\d{3}\.SZ)$/.test(code)) return { dataset: "rt_cb_k", code, market };
+  if (kind === "etf" && !/^16\d{4}\.SZ$/.test(code)) return { dataset: "rt_etf_k", code, market };
+  if (/^(6\d{5}\.SH|[03]\d{5}\.SZ|\d{6}\.BJ)$/.test(code))
+    return { dataset: "rt_k", code, market: "CN" };
+  return null;
+}
+
+function timestamp(value: unknown): number {
+  // The API sends UTC ISO timestamps. Reject ambiguous local dates and times.
+  return typeof value === "string" && /T.*(?:Z|[+-]\d{2}:\d{2})$/i.test(value)
+    ? Date.parse(value)
+    : Number.NaN;
+}
+
+function toRealtimeQuote(symbol: string, market: Market, row: Row, now: Date): Quote | null {
+  const observed = timestamp(row.source_time ?? row.collected_at);
+  const age = now.getTime() - observed;
+  const reportedAge = asNumber(row.age_seconds);
+  if (
+    row.stale !== false ||
+    !Number.isFinite(age) ||
+    age < 0 ||
+    age > FINANCE_REALTIME_MAX_AGE_MS ||
+    reportedAge === undefined ||
+    reportedAge < 0 ||
+    reportedAge * 1000 > FINANCE_REALTIME_MAX_AGE_MS
+  )
+    return null;
+  const price = asNumber(row.close);
+  if (price === undefined || price <= 0) return null;
+  const change = asNumber(row.change);
+  const pct = asNumber(row.pct_chg) ?? asNumber(row.pct_change);
+  const previous =
+    asNumber(row.pre_close) ??
+    (change !== undefined ? price - change : undefined) ??
+    (pct !== undefined && pct > -100 ? price / (1 + pct / 100) : undefined);
+  if (previous === undefined || previous <= 0) return null;
+  return {
+    symbol,
+    name: asText(row.name) ?? undefined,
+    market,
+    currency: market === "HK" ? "HKD" : "CNY",
+    price,
+    previousClose: previous,
+    change: change ?? price - previous,
+    changePercent: pct ?? ((price - previous) / previous) * 100,
+    dayOpen: asNumber(row.open),
+    dayHigh: asNumber(row.high),
+    dayLow: asNumber(row.low),
+    volume: asNumber(row.vol),
+    amount: asNumber(row.amount),
+    asOf: new Date(observed).toISOString(),
+    source: "financedb",
+    pricing: "realtime",
+    upstreamSource: asText(row.source) ?? undefined,
+    marketState: "unknown",
+  };
+}
+
 function statusReason(status: number): FinanceDbMiss {
   if (status === 401 || status === 403) return "unauthorized";
   if (status === 404) return "not_found";
+  if (status === 409) return "invalid_cursor";
+  if (status === 422) return "invalid_query";
   if (status === 429) return "rate_limited";
+  if (status === 503) return "unavailable";
   return "http";
 }
 
@@ -340,6 +461,8 @@ function isTimeout(error: unknown): boolean {
 
 function quoteFields(route: QuoteRoute): string {
   if (route.dataset === "fund_nav") return "ts_code,nav_date,unit_nav,ann_date";
+  if (route.dataset === "sw_daily")
+    return "ts_code,trade_date,open,high,low,close,change,pct_change,vol";
   if (route.market === "US")
     return "ts_code,trade_date,open,high,low,close,pre_close,change,pct_change,vol";
   return "ts_code,trade_date,open,high,low,close,pre_close,change,pct_chg,vol";
@@ -351,11 +474,15 @@ function toQuote(symbol: string, route: QuoteRoute, rows: Row[]): Quote | null {
   const price = asNumber(row[route.priceField]);
   const dated = dateKey(row[route.dateField]);
   if (price === undefined || !dated) return null;
+  const reportedChange = asNumber(row.change);
   const previous =
     asNumber(row.pre_close) ??
     (route.dataset === "fund_nav" ? asNumber(rows[1]?.unit_nav) : undefined) ??
+    (route.dataset === "sw_daily" && reportedChange !== undefined
+      ? price - reportedChange
+      : undefined) ??
     price;
-  const change = asNumber(row.change) ?? price - previous;
+  const change = reportedChange ?? price - previous;
   const pct = asNumber(row.pct_chg) ?? asNumber(row.pct_change);
   const changePercent = pct ?? (previous === 0 ? 0 : (change / previous) * 100);
   const [year, month, day] = [dated.slice(0, 4), dated.slice(4, 6), dated.slice(6, 8)];
@@ -367,11 +494,13 @@ function toQuote(symbol: string, route: QuoteRoute, rows: Row[]): Quote | null {
     previousClose: previous,
     change,
     changePercent,
+    dayOpen: asNumber(row.open),
     dayHigh: asNumber(row.high),
     dayLow: asNumber(row.low),
     volume: asNumber(row.vol),
     asOf: new Date(`${year}-${month}-${day}T00:00:00.000Z`).toISOString(),
     source: "financedb",
+    pricing: route.dataset === "fund_nav" ? "nav" : "daily",
     marketState: "unknown",
   };
 }
@@ -393,122 +522,231 @@ export class FinanceDbClient {
   private readonly now: () => Date;
 
   constructor(config: FinanceDbConfig = financeDbConfig()) {
-    this.baseUrl = config.baseUrl;
+    this.baseUrl = config.baseUrl.replace(/\/+$/, "").replace(/\/v1$/, "");
     this.apiKey = config.apiKey;
     this.fetchImpl = config.fetch ?? fetch;
     this.timeoutMs = config.timeoutMs ?? 2500;
     this.now = config.now ?? (() => new Date());
   }
 
-  async rows(
+  private async request(
+    path: string,
+    query: Record<string, string | number | undefined> = {},
+    signal?: AbortSignal,
+  ): Promise<FinanceResult<{ body: Row }>> {
+    if (!this.apiKey) return { ok: false, reason: "no_key" };
+    const timeout = AbortSignal.timeout(this.timeoutMs);
+    const requestSignal = signal ? AbortSignal.any([signal, timeout]) : timeout;
+    try {
+      requestSignal.throwIfAborted();
+      const url = new URL(`${this.baseUrl}${path}`);
+      for (const [key, value] of Object.entries(query)) {
+        if (value !== undefined) url.searchParams.set(key, String(value));
+      }
+      const response = await this.fetchImpl(url, {
+        headers: { "X-API-Key": this.apiKey, Accept: "application/json" },
+        redirect: "error",
+        signal: requestSignal,
+      });
+      if (!response.ok) return { ok: false, reason: statusReason(response.status) };
+      const body = asRecord(await response.json());
+      return body ? { ok: true, body } : { ok: false, reason: "parse" };
+    } catch (error) {
+      if (signal?.aborted) throw error;
+      if (timeout.aborted || isTimeout(error)) return { ok: false, reason: "timeout" };
+      return { ok: false, reason: error instanceof SyntaxError ? "parse" : "network" };
+    }
+  }
+
+  private async rowsPage(
     dataset: string,
-    query: { code?: string; start?: string; end?: string; fields?: string; limit?: number } = {},
+    query: FinanceRowsQuery,
     signal?: AbortSignal,
-  ): Promise<{ ok: true; rows: Row[]; fields?: string[] } | { ok: false; reason: FinanceDbMiss }> {
-    if (!this.apiKey) return { ok: false, reason: "no_key" };
-    const url = new URL(`${this.baseUrl}/v1/datasets/${encodeURIComponent(dataset)}/rows`);
-    if (query.code) url.searchParams.set("code", query.code);
-    if (query.start) url.searchParams.set("start", query.start);
-    if (query.end) url.searchParams.set("end", query.end);
-    if (query.fields) url.searchParams.set("fields", query.fields);
-    url.searchParams.set("limit", String(query.limit ?? 20));
-    url.searchParams.set("format", "json");
-    const timeout = AbortSignal.timeout(this.timeoutMs);
-    const requestSignal = signal ? AbortSignal.any([signal, timeout]) : timeout;
-    try {
-      const response = await this.fetchImpl(url, {
-        headers: { "X-API-Key": this.apiKey, Accept: "application/json" },
-        signal: requestSignal,
-      });
-      if (!response.ok) return { ok: false, reason: statusReason(response.status) };
-      const body = (await response.json()) as { rows?: unknown; fields?: unknown };
-      if (!Array.isArray(body.rows)) return { ok: false, reason: "parse" };
-      if (body.rows.length === 0) return { ok: false, reason: "empty" };
-      const fields = Array.isArray(body.fields)
-        ? body.fields.filter((item): item is string => typeof item === "string")
-        : undefined;
-      return { ok: true, rows: body.rows as Row[], ...(fields ? { fields } : {}) };
-    } catch (error) {
-      if (signal?.aborted) throw error;
-      return { ok: false, reason: isTimeout(error) ? "timeout" : "network" };
-    }
+  ): Promise<FinanceResult<{ rows: Row[]; fields?: string[]; nextCursor?: string }>> {
+    if (!/^[a-z0-9_]+$/i.test(dataset)) return { ok: false, reason: "invalid_query" };
+    const result = await this.request(
+      `/v1/datasets/${dataset}/rows`,
+      { ...query, limit: query.limit ?? 20, format: "json" },
+      signal,
+    );
+    if (!result.ok) return result;
+    const { body } = result;
+    if (!Array.isArray(body.rows) || !body.rows.every(asRecord))
+      return { ok: false, reason: "parse" };
+    const fields = asList(body.fields);
+    const nextCursor = asText(body.next_cursor);
+    return {
+      ok: true,
+      rows: body.rows as Row[],
+      ...(fields && { fields }),
+      ...(nextCursor && { nextCursor }),
+    };
   }
 
-  /**
-   * 拉取数据集目录（/v1/datasets），让模型先知道有哪些表、代码字段、日期字段和日期范围。
-   * 目录约 90KB 且变化很慢，调用方应自行做短期缓存；这里保持实例无状态。
-   */
-  async catalog(
-    signal?: AbortSignal,
-  ): Promise<{ ok: true; datasets: FinanceDataset[] } | { ok: false; reason: FinanceDbMiss }> {
-    if (!this.apiKey) return { ok: false, reason: "no_key" };
-    const url = new URL(`${this.baseUrl}/v1/datasets`);
-    const timeout = AbortSignal.timeout(this.timeoutMs);
-    const requestSignal = signal ? AbortSignal.any([signal, timeout]) : timeout;
-    try {
-      const response = await this.fetchImpl(url, {
-        headers: { "X-API-Key": this.apiKey, Accept: "application/json" },
-        signal: requestSignal,
-      });
-      if (!response.ok) return { ok: false, reason: statusReason(response.status) };
-      const body = (await response.json()) as { datasets?: unknown };
-      if (!Array.isArray(body.datasets)) return { ok: false, reason: "parse" };
-      const datasets = body.datasets
-        .map(toFinanceDataset)
-        .filter((item): item is FinanceDataset => item !== null);
-      if (datasets.length === 0) return { ok: false, reason: "empty" };
-      return { ok: true, datasets };
-    } catch (error) {
-      if (signal?.aborted) throw error;
-      return { ok: false, reason: isTimeout(error) ? "timeout" : "network" };
-    }
+  async rows(dataset: string, query: FinanceRowsQuery = {}, signal?: AbortSignal) {
+    const result = await this.rowsPage(dataset, query, signal);
+    if (result.ok && result.rows.length === 0 && !result.nextCursor)
+      return { ok: false, reason: "empty" } as const;
+    return result;
   }
 
-  /**
-   * 拉取整张快照数据集（snapshot 类），用响应里的 `next_cursor` 翻页直到取完。
-   *
-   * 权威库的 /rows 不支持按名称/关键词模糊搜索，只能按 code 精确查；因此「搜索全部标的」
-   * 需要先把基础信息数据集（股票/基金名录）整体拉回本地建索引。翻页要求每页的
-   * limit/fields 完全一致，否则服务端返回 `422 invalid_cursor`；单页上限 1000。
-   *
-   * 返回值里 `complete=false` 表示达到 maxPages 仍未取完（避免异常大表无限拉取）。
-   */
+  async catalog(signal?: AbortSignal): Promise<FinanceResult<{ datasets: FinanceDataset[] }>> {
+    const result = await this.request("/v1/datasets", {}, signal);
+    if (!result.ok) return result;
+    if (!Array.isArray(result.body.datasets)) return { ok: false, reason: "parse" };
+    const datasets = result.body.datasets
+      .map(toFinanceDataset)
+      .filter((item): item is FinanceDataset => item !== null);
+    return datasets.length ? { ok: true, datasets } : { ok: false, reason: "empty" };
+  }
+
+  async dataset(
+    id: string,
+    signal?: AbortSignal,
+  ): Promise<
+    FinanceResult<{ dataset: FinanceDataset; fields: FinanceDatasetField[]; key: string[] }>
+  > {
+    if (!/^[a-z0-9_]+$/i.test(id)) return { ok: false, reason: "invalid_query" };
+    const result = await this.request(`/v1/datasets/${id}`, {}, signal);
+    if (!result.ok) return result;
+    const dataset = toFinanceDataset(result.body);
+    if (!dataset || !Array.isArray(result.body.fields)) return { ok: false, reason: "parse" };
+    const fields = result.body.fields
+      .map(toDatasetField)
+      .filter((item): item is FinanceDatasetField => item !== null);
+    return { ok: true, dataset, fields, key: asList(result.body.key) ?? [] };
+  }
+
+  async realtimeCatalog(
+    signal?: AbortSignal,
+  ): Promise<FinanceResult<{ datasets: FinanceRealtimeDataset[]; refreshSeconds?: number }>> {
+    const result = await this.request("/v1/realtime", {}, signal);
+    if (!result.ok) return result;
+    if (!Array.isArray(result.body.datasets)) return { ok: false, reason: "parse" };
+    const datasets = result.body.datasets
+      .map(toRealtimeDataset)
+      .filter((item): item is FinanceRealtimeDataset => item !== null);
+    return { ok: true, datasets, refreshSeconds: asNumber(result.body.platform_refresh_seconds) };
+  }
+
+  async realtimeRows(
+    dataset: string,
+    symbols: readonly string[],
+    signal?: AbortSignal,
+  ): Promise<
+    FinanceResult<{
+      rows: Row[];
+      status: "complete" | "partial";
+      missingCodes: string[];
+      refreshSeconds?: number;
+    }>
+  > {
+    const codes = [...new Set(symbols.map((code) => code.trim().toUpperCase()))];
+    if (
+      !/^[a-z0-9_]+$/i.test(dataset) ||
+      codes.length === 0 ||
+      codes.length > 20 ||
+      codes.some((code) => !/^[A-Z0-9][A-Z0-9_-]*\.[A-Z0-9]+$/.test(code)) ||
+      codes.join(",").length > 720
+    )
+      return { ok: false, reason: "invalid_query" };
+    const result = await this.request(
+      `/v1/realtime/${dataset}`,
+      { codes: codes.join(",") },
+      signal,
+    );
+    if (!result.ok) return result;
+    const { body } = result;
+    const missingCodes = asList(body.missing_codes);
+    if (
+      body.dataset_id !== dataset ||
+      (body.status !== "complete" && body.status !== "partial") ||
+      !Array.isArray(body.rows) ||
+      !body.rows.every(asRecord) ||
+      !missingCodes
+    )
+      return { ok: false, reason: "parse" };
+    return {
+      ok: true,
+      status: body.status,
+      rows: body.rows as Row[],
+      missingCodes,
+      refreshSeconds: asNumber(body.platform_refresh_seconds),
+    };
+  }
+
+  supportsRealtimeQuote(symbol: string): boolean {
+    return Boolean(this.apiKey && realtimeRoute(symbol));
+  }
+
+  /** Group concrete symbols by endpoint, with at most 20 distinct codes per call. */
+  async latestRealtimeQuotes(symbols: readonly string[], now?: Date): Promise<Map<string, Quote>> {
+    const quotes = new Map<string, Quote>();
+    if (!this.apiKey) return quotes;
+    const started = performance.now();
+    const batches = new Map<string, Map<string, { symbol: string; market: Market }>>();
+    for (const input of symbols) {
+      const route = realtimeRoute(input);
+      if (!route) continue;
+      const group = batches.get(route.dataset) ?? new Map();
+      group.set(route.code, { symbol: normalizeYahooSymbol(input), market: route.market });
+      batches.set(route.dataset, group);
+    }
+    // Leave time for other providers, and retain hits from healthy batches
+    // when another endpoint takes longer to respond.
+    const deadline = AbortSignal.timeout(Math.min(this.timeoutMs, 2_000));
+    const requests = [...batches].flatMap(([dataset, group]) => {
+      const codes = [...group.keys()];
+      const chunks = [];
+      for (let offset = 0; offset < codes.length; offset += 20) {
+        chunks.push({ dataset, group, codes: codes.slice(offset, offset + 20) });
+      }
+      return chunks;
+    });
+    await Promise.all(
+      requests.map(async ({ dataset, group, codes }) => {
+        const result = await this.realtimeRows(dataset, codes, deadline).catch((error: unknown) => {
+          if (deadline.aborted) return null;
+          throw error;
+        });
+        if (!result?.ok) return;
+        const receivedAt = now ? new Date(now.getTime() + performance.now() - started) : this.now();
+        for (const row of result.rows) {
+          const code = asText(row.ts_code)?.toUpperCase();
+          if (!code || !codes.includes(code)) continue;
+          const entry = group.get(code);
+          if (!entry) continue;
+          const quote = toRealtimeQuote(entry.symbol, entry.market, row, receivedAt);
+          if (quote) quotes.set(entry.symbol, quote);
+        }
+      }),
+    );
+    return quotes;
+  }
+
+  /** Pull one bounded snapshot, keeping the query unchanged while following cursors. */
   async list(
     dataset: string,
     query: { fields?: string; pageSize?: number; maxPages?: number; signal?: AbortSignal } = {},
-  ): Promise<{ ok: true; rows: Row[]; complete: boolean } | { ok: false; reason: FinanceDbMiss }> {
+  ): Promise<FinanceResult<{ rows: Row[]; complete: boolean }>> {
     if (!this.apiKey) return { ok: false, reason: "no_key" };
-    const pageSize = Math.min(Math.max(Math.trunc(query.pageSize ?? 1000), 1), 1000);
+    const limit = Math.min(Math.max(Math.trunc(query.pageSize ?? 1000), 1), 1000);
     const maxPages = Math.max(Math.trunc(query.maxPages ?? 80), 1);
     const rows: Row[] = [];
+    const cursors = new Set<string>();
     let cursor: string | undefined;
     for (let page = 0; page < maxPages; page += 1) {
-      const request = new URL(`${this.baseUrl}/v1/datasets/${encodeURIComponent(dataset)}/rows`);
-      if (query.fields) request.searchParams.set("fields", query.fields);
-      request.searchParams.set("limit", String(pageSize));
-      request.searchParams.set("format", "json");
-      if (cursor) request.searchParams.set("cursor", cursor);
-      const timeout = AbortSignal.timeout(this.timeoutMs);
-      const requestSignal = query.signal ? AbortSignal.any([query.signal, timeout]) : timeout;
-      try {
-        const response = await this.fetchImpl(request, {
-          headers: { "X-API-Key": this.apiKey, Accept: "application/json" },
-          signal: requestSignal,
-        });
-        if (!response.ok) return { ok: false, reason: statusReason(response.status) };
-        const body = (await response.json()) as { rows?: unknown; next_cursor?: unknown };
-        const batch = Array.isArray(body.rows) ? (body.rows as Row[]) : [];
-        rows.push(...batch);
-        const next =
-          typeof body.next_cursor === "string" && body.next_cursor.length > 0
-            ? body.next_cursor
-            : undefined;
-        if (!next || batch.length === 0) return { ok: true, rows, complete: true };
-        cursor = next;
-      } catch (error) {
-        if (query.signal?.aborted) throw error;
-        return { ok: false, reason: isTimeout(error) ? "timeout" : "network" };
-      }
+      const result = await this.rowsPage(
+        dataset,
+        { fields: query.fields, limit, cursor },
+        query.signal,
+      );
+      if (!result.ok) return result;
+      rows.push(...result.rows);
+      cursor = result.nextCursor;
+      if (!cursor) return { ok: true, rows, complete: true };
+      if (cursors.has(cursor)) return { ok: false, reason: "invalid_cursor" };
+      cursors.add(cursor);
     }
     return { ok: true, rows, complete: false };
   }
@@ -589,7 +827,8 @@ export class FinanceDbClient {
     now: Date,
   ): { ok: true; bars: HistoryBar[] } | { ok: false; reason: FinanceDbMiss } {
     const dated = newestDate(rows, route.dateField);
-    if (!dated || dated < expectedSessionDate(route.market, now))
+    const lag = route.dataset === "fund_nav" ? FUND_NAV_MAX_LAG_BUSINESS_DAYS : 0;
+    if (!dated || dated < expectedSessionDate(route.market, now, lag))
       return { ok: false, reason: "stale" };
     const bars = rows
       .map((row) => {
@@ -608,22 +847,28 @@ export class FinanceDbClient {
     topic: AnalysisTopic,
     symbol?: string,
     now = this.now(),
+    signal?: AbortSignal,
   ): Promise<AnalysisHit | AnalysisMiss> {
-    if (topic === "news" && !symbol) return this.marketNews(now);
+    if (topic === "news" && !symbol) return this.marketNews(now, signal);
     if (!symbol) return { source: "fallback", reason: "empty" };
-    if (topic === "daily") return this.dailyTopic(symbol, now);
-    if (topic === "index") return this.indexTopic(symbol, now);
-    if (topic === "fund") return this.fundTopic(symbol, now);
-    if (topic === "news") return this.symbolNews(symbol, now);
-    return this.financialsTopic(symbol, now);
+    if (topic === "daily") return this.dailyTopic(symbol, now, signal);
+    if (topic === "index") return this.indexTopic(symbol, now, signal);
+    if (topic === "fund") return this.fundTopic(symbol, now, signal);
+    if (topic === "news") return this.symbolNews(symbol, now, signal);
+    return this.financialsTopic(symbol, now, signal);
   }
 
-  private async dailyTopic(symbol: string, now: Date): Promise<AnalysisHit | AnalysisMiss> {
+  private async dailyTopic(
+    symbol: string,
+    now: Date,
+    signal?: AbortSignal,
+  ): Promise<AnalysisHit | AnalysisMiss> {
     const route = quoteRoute(symbol);
-    const loaded = await this.routedRows(route, 20);
+    const loaded = await this.routedRows(route, 20, signal);
     if (!loaded.ok) return { source: "fallback", reason: loaded.reason };
     const dated = dateKey(loaded.rows[0]?.[loaded.route.dateField]);
-    if (!dated || dated < expectedSessionDate(loaded.route.market, now))
+    const lag = loaded.route.dataset === "fund_nav" ? FUND_NAV_MAX_LAG_BUSINESS_DAYS : 0;
+    if (!dated || dated < expectedSessionDate(loaded.route.market, now, lag))
       return { source: "fallback", reason: "stale" };
     return {
       source: "financedb",
@@ -633,37 +878,55 @@ export class FinanceDbClient {
     };
   }
 
-  private async indexTopic(symbol: string, now: Date): Promise<AnalysisHit | AnalysisMiss> {
-    const mapped = financeSymbol(symbol);
-    const loaded = await this.rows("index_daily", {
-      code: mapped.code,
-      limit: 5,
-      fields: "ts_code,trade_date,open,high,low,close,pre_close,change,pct_chg,vol",
-    });
+  private async indexTopic(
+    symbol: string,
+    now: Date,
+    signal?: AbortSignal,
+  ): Promise<AnalysisHit | AnalysisMiss> {
+    const route = quoteRoute(symbol);
+    if (route.dataset !== "index_daily" && route.dataset !== "sw_daily")
+      return { source: "fallback", reason: "empty" };
+    const loaded = await this.rows(
+      route.dataset,
+      {
+        code: route.code,
+        limit: 5,
+        fields: quoteFields(route),
+      },
+      signal,
+    );
     if (!loaded.ok) return { source: "fallback", reason: loaded.reason };
     const dated = dateKey(loaded.rows[0]?.trade_date);
-    if (!dated || dated < expectedSessionDate(mapped.market, now))
+    if (!dated || dated < expectedSessionDate(route.market, now))
       return { source: "fallback", reason: "stale" };
     return {
       source: "financedb",
       topic: "index",
-      datasets: [{ dataset: "index_daily", rows: loaded.rows }],
+      datasets: [{ dataset: route.dataset, rows: loaded.rows }],
       asOf: dated,
     };
   }
 
-  private async fundTopic(symbol: string, now: Date): Promise<AnalysisHit | AnalysisMiss> {
+  private async fundTopic(
+    symbol: string,
+    now: Date,
+    signal?: AbortSignal,
+  ): Promise<AnalysisHit | AnalysisMiss> {
     const mapped = financeSymbol(symbol);
-    const dataset = mapped.kind === "fund" ? "fund_nav" : "fund_daily";
+    if (mapped.market === "HK" || mapped.kind === "index")
+      return { source: "fallback", reason: "empty" };
+    const route = quoteRoute(symbol);
+    const dataset =
+      mapped.kind === "fund" ? "fund_nav" : mapped.market === "US" ? "us_etf_daily" : "fund_daily";
     const fields =
       dataset === "fund_nav"
         ? "ts_code,ann_date,nav_date,unit_nav,accum_nav"
-        : "ts_code,trade_date,open,high,low,close,pre_close,pct_chg,vol";
-    const dateField = dataset === "fund_nav" ? "nav_date" : "trade_date";
-    const loaded = await this.rows(dataset, { code: mapped.code, limit: 5, fields });
+        : quoteFields({ ...route, dataset });
+    const loaded = await this.rows(dataset, { code: mapped.code, limit: 5, fields }, signal);
     if (!loaded.ok) return { source: "fallback", reason: loaded.reason };
-    const dated = dateKey(loaded.rows[0]?.[dateField]);
-    if (!dated || dated < expectedSessionDate("CN", now))
+    const dated = dateKey(loaded.rows[0]?.[route.dateField]);
+    const lag = dataset === "fund_nav" ? FUND_NAV_MAX_LAG_BUSINESS_DAYS : 0;
+    if (!dated || dated < expectedSessionDate(mapped.market, now, lag))
       return { source: "fallback", reason: "stale" };
     return {
       source: "financedb",
@@ -673,13 +936,21 @@ export class FinanceDbClient {
     };
   }
 
-  private async symbolNews(symbol: string, now: Date): Promise<AnalysisHit | AnalysisMiss> {
+  private async symbolNews(
+    symbol: string,
+    now: Date,
+    signal?: AbortSignal,
+  ): Promise<AnalysisHit | AnalysisMiss> {
     const mapped = financeSymbol(symbol);
-    const loaded = await this.rows("anns_d", {
-      code: mapped.code,
-      limit: 5,
-      fields: "ann_date,ts_code,name,title,url,rec_time",
-    });
+    const loaded = await this.rows(
+      "anns_d",
+      {
+        code: mapped.code,
+        limit: 5,
+        fields: "ann_date,ts_code,name,title,url,rec_time",
+      },
+      signal,
+    );
     if (!loaded.ok) return { source: "fallback", reason: loaded.reason };
     const dated = newestDate(loaded.rows, "ann_date") ?? newestDate(loaded.rows, "rec_time");
     if (!dated || dated < expectedSessionDate(mapped.market, now))
@@ -692,11 +963,15 @@ export class FinanceDbClient {
     };
   }
 
-  private async marketNews(now: Date): Promise<AnalysisHit | AnalysisMiss> {
-    const loaded = await this.rows("news", {
-      limit: 10,
-      fields: "datetime,title,content,channels,src",
-    });
+  private async marketNews(now: Date, signal?: AbortSignal): Promise<AnalysisHit | AnalysisMiss> {
+    const loaded = await this.rows(
+      "news",
+      {
+        limit: 10,
+        fields: "datetime,title,content,channels,src",
+      },
+      signal,
+    );
     if (!loaded.ok) return { source: "fallback", reason: loaded.reason };
     const dated = newestDate(loaded.rows, "datetime");
     if (!dated || dated < expectedSessionDate("CN", now))
@@ -709,63 +984,66 @@ export class FinanceDbClient {
     };
   }
 
-  private async financialsTopic(symbol: string, now: Date): Promise<AnalysisHit | AnalysisMiss> {
-    const mapped = financeSymbol(symbol);
-    const expected = expectedReportEnd(now);
-    if (mapped.market === "HK" || mapped.market === "US") {
-      const dataset = mapped.market === "HK" ? "hk_income" : "us_income";
-      const fields =
-        mapped.market === "HK"
-          ? "ts_code,end_date,name,ind_name,ind_value"
-          : "ts_code,end_date,ind_type,name,ind_name,ind_value,report_type";
-      const loaded = await this.rows(dataset, { code: mapped.code, limit: 40, fields });
-      if (!loaded.ok) return { source: "fallback", reason: loaded.reason };
-      const dated = newestDate(loaded.rows, "end_date");
-      if (!dated || dated < expected) return { source: "fallback", reason: "stale" };
-      return {
-        source: "financedb",
-        topic: "financials",
-        datasets: [{ dataset, rows: loaded.rows }],
-        asOf: dated,
-      };
-    }
-    const specs = [
-      {
-        dataset: "income",
-        fields: "ts_code,ann_date,end_date,revenue,n_income,basic_eps",
-      },
-      {
-        dataset: "balancesheet",
-        fields: "ts_code,ann_date,end_date,total_assets,total_liab,total_hldr_eqy_exc_min_int",
-      },
-      { dataset: "cashflow", fields: "ts_code,ann_date,end_date,n_cashflow_act" },
-    ];
-    const income = await this.rows(specs[0].dataset, {
-      code: mapped.code,
-      limit: 4,
-      fields: specs[0].fields,
-    });
-    if (!income.ok) return { source: "fallback", reason: income.reason };
-    const dated = newestDate(income.rows, "end_date");
-    if (!dated || dated < expected) return { source: "fallback", reason: "stale" };
-    const rest = await Promise.all(
-      specs.slice(1).map(async (spec) => {
-        const loaded = await this.rows(spec.dataset, {
-          code: mapped.code,
-          limit: 4,
-          fields: spec.fields,
-        });
-        return loaded.ok ? { dataset: spec.dataset, rows: loaded.rows } : null;
-      }),
+  private async financialsTopic(
+    symbol: string,
+    now: Date,
+    signal?: AbortSignal,
+  ): Promise<AnalysisHit | AnalysisMiss> {
+    const { code, market } = financeSymbol(symbol);
+    // A-share filings follow a common disclosure schedule. HK issuers can report
+    // semiannually, and overseas fiscal periods do not all follow the calendar.
+    const oldest =
+      market === "CN"
+        ? expectedReportEnd(now)
+        : ymd(shiftDays(zonedNow(now, "Asia/Shanghai"), market === "HK" ? -365 : -183));
+    const coreFields = "ts_code,end_date,name,ind_name,ind_value";
+    const statementFields = market === "US" ? `${coreFields},ind_type,report_type` : coreFields;
+    const specs =
+      market === "CN"
+        ? ([
+            ["income", "ts_code,ann_date,end_date,revenue,n_income,basic_eps", 4],
+            [
+              "balancesheet",
+              "ts_code,ann_date,end_date,total_assets,total_liab,total_hldr_eqy_exc_min_int",
+              4,
+            ],
+            ["cashflow", "ts_code,ann_date,end_date,n_cashflow_act", 4],
+            [
+              "fina_indicator",
+              "ts_code,ann_date,end_date,roe,grossprofit_margin,netprofit_margin,debt_to_assets",
+              4,
+            ],
+          ] as const)
+        : ([
+            [`${market.toLowerCase()}_income`, statementFields, 40],
+            [`${market.toLowerCase()}_balancesheet`, statementFields, 40],
+            [`${market.toLowerCase()}_cashflow`, statementFields, 40],
+            [`${market.toLowerCase()}_fina_indicator`, undefined, 2],
+          ] as const);
+    const results = await Promise.all(
+      specs.map(async ([dataset, fields, limit]) => ({
+        dataset,
+        result: await this.rows(dataset, { code, fields, limit }, signal),
+      })),
     );
-    return {
-      source: "financedb",
-      topic: "financials",
-      datasets: [
-        { dataset: "income", rows: income.rows },
-        ...rest.filter((item): item is FinanceRows => item !== null),
-      ],
-      asOf: dated,
-    };
+    const datasets: FinanceRows[] = [];
+    let asOf = "";
+    let reason: FinanceDbMiss = "empty";
+    for (const { dataset, result } of results) {
+      if (!result.ok) {
+        if (reason === "empty" || reason === "not_found") reason = result.reason;
+        continue;
+      }
+      const date = newestDate(result.rows, "end_date");
+      if (date && date >= oldest) {
+        datasets.push({ dataset, rows: result.rows });
+        if (date > asOf) asOf = date;
+      } else if (reason === "empty" || reason === "not_found") {
+        reason = "stale";
+      }
+    }
+    return datasets.length
+      ? { source: "financedb", topic: "financials", datasets, asOf }
+      : { source: "fallback", reason };
   }
 }

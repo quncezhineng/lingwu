@@ -19,6 +19,11 @@ import { useSyncExternalStore } from "react";
 import type { LingWuApi } from "./api";
 
 export type MarketKind = "US" | "CN" | "HK" | "ETF" | "FUND";
+export type QuotePricing = "realtime" | "daily" | "nav";
+
+export function parseQuotePricing(value: unknown): QuotePricing | undefined {
+  return value === "realtime" || value === "daily" || value === "nav" ? value : undefined;
+}
 
 export interface SymbolMeta {
   code: string;
@@ -34,6 +39,8 @@ export interface Quote {
   /** 当日成交量 / 20 日均量，≥2 视为放量（mock 数据提供）。 */
   volumeRatio?: number;
   currency?: string;
+  asOf?: string;
+  pricing?: QuotePricing;
   stale?: boolean;
   /** 近 12 个采样点的迷你走势；缺省表示无数据，前端不合成。 */
   sparkline?: number[];
@@ -324,8 +331,8 @@ export function metaFor(code: string): SymbolMeta {
 }
 
 function guessMarket(code: string): MarketKind {
-  if (/\.SS$|\.SZ$|^6|^0|^3/.test(code)) return "CN";
   if (/\.HK$/.test(code)) return "HK";
+  if (/\.(SS|SZ|BJ|SI)$|^[603]/.test(code)) return "CN";
   return "US";
 }
 
@@ -1068,6 +1075,8 @@ export function parseSummary(payload: unknown): Summary | undefined {
                 change: num(entry.change),
                 changePercent: num(entry.changePercent),
                 currency: str(entry.currency),
+                asOf: str(entry.asOf) ?? str(entry.as_of),
+                pricing: parseQuotePricing(entry.pricing),
                 stale: entry.stale === true,
               },
         unavailable: !!str(entry.error) || price === undefined,
@@ -1112,7 +1121,7 @@ const BRIEFING_GROUPS: readonly BriefingIndexGroup[] = ["cn", "hk", "global", "r
 /** 代码 → 分组推断；后端未标注 group 时使用（例如旧数据或本地 mock）。 */
 export function inferIndexGroup(symbol: string): BriefingIndexGroup {
   const upper = symbol.toUpperCase();
-  if (upper.endsWith(".SS") || upper.endsWith(".SZ") || upper.endsWith(".SH")) return "cn";
+  if (/\.(SS|SZ|SH|BJ|SI)$/.test(upper)) return "cn";
   if (upper.endsWith(".HK")) return "hk";
   if (upper === "^VIX" || upper === "^TNX" || upper.startsWith("DX-")) return "risk";
   if (upper.endsWith("=F")) return "commodity";

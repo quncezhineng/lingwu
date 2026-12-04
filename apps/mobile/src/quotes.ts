@@ -7,7 +7,7 @@
  */
 import { useEffect, useMemo, useState } from "react";
 import type { LingWuApi } from "./api";
-import type { Quote } from "./market";
+import { parseQuotePricing, type Quote, type QuotePricing } from "./market";
 
 export type QuoteError =
   | "network"
@@ -27,6 +27,7 @@ export interface QuoteView {
   volumeRatio?: number;
   currency?: string;
   asOf?: string;
+  pricing?: QuotePricing;
   stale?: boolean;
   marketState?: "pre" | "regular" | "post" | "closed";
   /** 近 12 个采样点的迷你走势；后端未提供时为 undefined（前端不合成）。 */
@@ -113,6 +114,7 @@ export function parseBatchQuotes(payload: unknown): Record<string, QuoteAvailabi
         volume: num(item.volume),
         currency: str(item.currency),
         asOf: str(item.asOf) ?? str(item.as_of),
+        pricing: parseQuotePricing(item.pricing),
         stale: item.stale === true,
         marketState: marketStateOf(item.market_state ?? item.marketState),
         sparkline: numArray(item.sparkline ?? item.points),
@@ -218,6 +220,7 @@ export function parseToolQuotes(payload: unknown): InlineQuoteView[] {
             volume: num(item.volume),
             currency,
             asOf: str(item.asOf) ?? str(item.as_of),
+            pricing: parseQuotePricing(item.pricing),
             stale: item.stale === true,
             marketState: marketStateOf(item.market_state ?? item.marketState),
             precision: num(item.precision),
@@ -279,6 +282,8 @@ export function availabilityFromQuote(quote?: Quote, unavailable = false): Quote
       weekChangePercent: quote.weekChangePercent,
       volumeRatio: quote.volumeRatio,
       currency: quote.currency,
+      asOf: quote.asOf,
+      pricing: quote.pricing,
       stale: quote.stale,
       sparkline: quote.sparkline,
       precision: quote.precision,
