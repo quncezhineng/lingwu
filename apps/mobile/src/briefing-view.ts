@@ -1,8 +1,23 @@
 import type { AgentArtifact } from "../../../packages/domain/src/agent";
 import { markdownExcerpt } from "./file-library";
-import type { BriefingSymbolUpdate, IndexQuote } from "./market";
+import type { BriefingIndexGroup, BriefingSymbolUpdate, IndexQuote } from "./market";
+import { inferIndexGroup } from "./market";
 
 export const BRIEFING_INSIGHT_LIMIT = 3;
+
+/** 顶部关键指数条的固定优先级：A 股 → 港股 → 美股大盘。 */
+const HEADLINE_SYMBOLS = ["000001.SS", "000300.SS", "^HSI", "^GSPC", "^IXIC", "^DJI"] as const;
+/** 顶部关键指数条最多展示的个数。 */
+export const BRIEFING_HEADLINE_LIMIT = HEADLINE_SYMBOLS.length;
+
+/** 指数分组在 UI / 导出中的稳定顺序。 */
+export const BRIEFING_GROUP_ORDER: readonly BriefingIndexGroup[] = [
+  "cn",
+  "hk",
+  "global",
+  "risk",
+  "commodity",
+];
 
 function text(value: unknown): string | undefined {
   return typeof value === "string" && value.trim() ? value.trim() : undefined;
@@ -30,6 +45,51 @@ export function briefingIndices(
   return rows.slice(0, Math.max(0, limit));
 }
 
+/** 解析一条指数的分组：后端已标注则用标注，否则按代码推断，缺代码时归入全球。 */
+export function indexGroupOf(row: IndexQuote): BriefingIndexGroup {
+  if (row.group) return row.group;
+  return row.symbol ? inferIndexGroup(row.symbol) : "global";
+}
+
+export interface BriefingIndexBucket {
+  group: BriefingIndexGroup;
+  rows: IndexQuote[];
+}
+
+/** 按 A股/港股/全球/风险/大宗 分组，供展开区分类展示；空分组不返回。 */
+export function groupBriefingIndices(rows: readonly IndexQuote[]): BriefingIndexBucket[] {
+  return BRIEFING_GROUP_ORDER.map((group) => ({
+    group,
+    rows: rows.filter((row) => indexGroupOf(row) === group),
+  })).filter((bucket) => bucket.rows.length > 0);
+}
+
+/**
+ * 顶部关键指数条：先按固定优先级挑选核心指数（含 A 股），
+ * 不足时用波动最大的其余成分补足，保证顶部始终能看到 A 股。
+ */
+export function briefingHeadlineIndices(
+  rows: readonly IndexQuote[],
+  limit = BRIEFING_HEADLINE_LIMIT,
+): IndexQuote[] {
+  const picked: IndexQuote[] = [];
+  for (const symbol of HEADLINE_SYMBOLS) {
+    if (picked.length >= limit) break;
+    const match = rows.find((row) => row.symbol === symbol);
+    if (match) picked.push(match);
+  }
+  if (picked.length < limit) {
+    const rest = [...rows]
+      .filter((row) => !picked.includes(row))
+      .sort((a, b) => Math.abs(b.changePercent) - Math.abs(a.changePercent));
+    for (const row of rest) {
+      if (picked.length >= limit) break;
+      picked.push(row);
+    }
+  }
+  return picked;
+}
+
 export function briefingRelationStats(rows: readonly BriefingSymbolUpdate[]): {
   total: number;
   moved: number;
@@ -38,6 +98,138 @@ export function briefingRelationStats(rows: readonly BriefingSymbolUpdate[]): {
     total: rows.length,
     moved: rows.filter((row) => !!row.alert).length,
   };
+}
+
+export interface BriefingWatchlistStats {
+  total: number;
+  up: number;
+  down: number;
+  flat: number;
+}
+
+/** 自选标的涨跌分布，供 02 区块顶部概览使用。 */
+export function briefingWatchlistStats(
+  rows: readonly BriefingSymbolUpdate[],
+): BriefingWatchlistStats {
+  let up = 0;
+  let down = 0;
+  let flat = 0;
+  for (const row of rows) {
+    if (row.changePercent > 0.005) up += 1;
+    else if (row.changePercent < -0.005) down += 1;
+    else flat += 1;
+  }
+  return { total: rows.length, up, down, flat };
+}
+
+/** 自选标的按波动幅度降序，波动大（含异动）的排前面。 */
+export function briefingWatchlistRows(
+  rows: readonly BriefingSymbolUpdate[],
+): BriefingSymbolUpdate[] {
+  return [...rows].sort((a, b) => Math.abs(b.changePercent) - Math.abs(a.changePercent));
+}
+
+export interface BriefingRelationDetail {
+  total: number;
+  moved: number;
+  up: number;
+  down: number;
+  /** 自选平均涨跌幅（%）。 */
+  averageChange: number;
+  /** 大盘平均涨跌幅（%，仅统计 A股/港股/全球指数）。 */
+  marketAverage: number;
+  /** 自选与大盘是否同向；大盘近乎持平或缺失时为 undefined。 */
+  aligned?: boolean;
+}
+
+/** 把自选异动与大盘涨跌放在一起，判断「与你的自选有什么关系」。 */
+export function briefingRelationDetail(
+  rows: readonly BriefingSymbolUpdate[],
+  indices: readonly IndexQuote[],
+): BriefingRelationDetail {
+  const stats = briefingWatchlistStats(rows);
+  const averageChange = rows.length
+    ? rows.reduce((sum, row) => sum + row.changePercent, 0) / rows.length
+    : 0;
+  const marketRows = indices.filter((row) => {
+    const group = indexGroupOf(row);
+    return group === "cn" || group === "hk" || group === "global";
+  });
+  const marketAverage = marketRows.length
+    ? marketRows.reduce((sum, row) => sum + row.changePercent, 0) / marketRows.length
+    : 0;
+  const aligned =
+    !rows.length || !marketRows.length || Math.abs(marketAverage) < 0.05
+      ? undefined
+      : averageChange >= 0 === marketAverage >= 0;
+  return {
+    total: stats.total,
+    moved: rows.filter((row) => !!row.alert).length,
+    up: stats.up,
+    down: stats.down,
+    averageChange,
+    marketAverage,
+    aligned,
+  };
+}
+
+export type BriefingSuggestionKind = "watchlist" | "index" | "risk" | "commodity";
+
+export interface BriefingSuggestion {
+  kind: BriefingSuggestionKind;
+  name: string;
+  code?: string;
+  changePercent: number;
+}
+
+/**
+ * 数据驱动的「下一步关注什么」：
+ * 依次挑出波动最大的自选标的、主要指数、风险指标与大宗商品，最多返回 limit 条。
+ */
+export function briefingSuggestions(
+  rows: readonly BriefingSymbolUpdate[],
+  indices: readonly IndexQuote[],
+  limit = 3,
+): BriefingSuggestion[] {
+  const suggestions: BriefingSuggestion[] = [];
+  const topMover = briefingWatchlistRows(rows).find(
+    (row) => !!row.alert || Math.abs(row.changePercent) >= 2,
+  );
+  if (topMover)
+    suggestions.push({
+      kind: "watchlist",
+      name: topMover.name || topMover.code,
+      code: topMover.code,
+      changePercent: topMover.changePercent,
+    });
+
+  const biggest = (group: BriefingIndexGroup) =>
+    indices
+      .filter((row) => indexGroupOf(row) === group)
+      .sort((a, b) => Math.abs(b.changePercent) - Math.abs(a.changePercent))[0];
+
+  const market = biggest("cn") ?? biggest("global");
+  if (market && Math.abs(market.changePercent) >= 1)
+    suggestions.push({
+      kind: "index",
+      name: market.name,
+      changePercent: market.changePercent,
+    });
+
+  const risk = indices
+    .filter((row) => {
+      const group = indexGroupOf(row);
+      return group === "risk" || group === "commodity";
+    })
+    .sort((a, b) => Math.abs(b.changePercent) - Math.abs(a.changePercent))[0];
+  if (risk)
+    suggestions.push({
+      kind: indexGroupOf(risk) === "commodity" ? "commodity" : "risk",
+      name: risk.name,
+      changePercent: risk.changePercent,
+    });
+
+  return suggestions.slice(0, Math.max(0, limit));
 }
 
 export interface BriefingInsightView {

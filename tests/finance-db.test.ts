@@ -43,8 +43,13 @@ function yahooQuote(symbol: string): Quote {
 
 test("session and filing dates follow the exchange close and the filing calendar", () => {
   assert.equal(expectedSessionDate("CN", NOW), "20261202");
-  assert.equal(expectedSessionDate("CN", new Date("2026-12-03T08:00:00.000Z")), "20261203");
+  // 收盘后结算宽限期（A 股 15:00 + 3h）结束前，期望日仍是上一交易日。
+  assert.equal(expectedSessionDate("CN", new Date("2026-12-03T08:00:00.000Z")), "20261202");
+  // 宽限期结束后（19:00 CST）才切到当日。
+  assert.equal(expectedSessionDate("CN", new Date("2026-12-03T11:00:00.000Z")), "20261203");
   assert.equal(expectedSessionDate("CN", new Date("2026-12-05T02:00:00.000Z")), "20261204");
+  // 场外基金净值允许再落后若干交易日（T+1/T+2）。
+  assert.equal(expectedSessionDate("CN", new Date("2026-12-03T11:00:00.000Z"), 2), "20261201");
   assert.equal(expectedReportEnd(NOW), "20260930");
 });
 
@@ -174,6 +179,8 @@ test("a fresh finance-database quote or history does not call Yahoo", async () =
     yahoo,
     akshare: null,
     onError: () => undefined,
+    // 权威库的新鲜度以服务端时钟为准，测试须注入固定时钟，否则会随真实日期漂移。
+    now: () => NOW.getTime(),
     financeDb: new FinanceDbClient({
       baseUrl: "http://finance.example/v1",
       apiKey: "test-key",

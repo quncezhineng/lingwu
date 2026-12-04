@@ -5,19 +5,55 @@
 
 ## 变更记录
 
-### 2026-12-04 · 报告目录标题本地化（长文折叠卡片字段）
+### 2026-12-04 · 市场简报卡片丰富化：补齐 A 股 / 风险 / 大宗数据与「下一步关注什么」
 
 **背景**
 
-- 研究报告弹层里，长文折叠卡片（`kind: report`，`data.longform === true`）的「本页目录」出现了英文标题 `Outline` / `Longform` / `Chat Brief` / `Fallback Brief`。根因是这些章节标题由产物字段名（`outline`、`longform`、`chatBrief`、`fallbackBrief`）经 [artifact-html.ts](../apps/mobile/src/artifact-html.ts) 的 `humanize()` 兜底生成，而 `DOMAIN_LABELS` 未登记这四个键，中文页面于是漏出英文。
+用户选中首页「市场简报」卡片，反馈顶部只展示标普 500 / 纳斯达克 / 道琼斯，看不到 A 股；且「股票与基金关注」「与自选的关系」「下一步关注什么」三块内容偏单薄，希望补充更多值得关注的行情数据。
 
-**改动**
+**处理**
 
-- [artifact-html.ts](../apps/mobile/src/artifact-html.ts) 的 `DOMAIN_LABELS` 新增长文卡片字段的中英映射：`longform`、`outline`、`chatBrief`/`chat_brief`、`fallbackBrief`/`fallback_brief`。`labelText()` 既有的「按 `getActiveLocale()` 取 `zh`/`en`」逻辑不变，因此中文页面显示中文、英文页面显示英文。
+- 行情数据：`BRIEFING_INDEXES`（packages/integrations/src/market-data.ts）由 3 条扩为 16 条，每条带 `group`（A股 / 港股 / 全球 / 风险 / 大宗）；服务端 `market_data.indexes` 写入 `group`；前端按代码前缀兜底推断分组。
+- 视图派生（apps/mobile/src/briefing-view.ts）：新增 `indexGroupOf` / `groupBriefingIndices` / `briefingHeadlineIndices` / `briefingWatchlistStats` / `briefingWatchlistRows` / `briefingRelationDetail` / `briefingSuggestions`。
+- 卡片（apps/mobile/src/briefing-card.tsx）：顶部关键指数条改用 `briefingHeadlineIndices`（固定优先 A股+港股+美股大盘，窄屏两列/宽屏一行），修复 A 股被截断问题；01 区块指数按分组渲染；02 区块加涨跌概览并按波动排序；03 区块升级为关系明细（分布 / 均值 / 方向一致或相反）；04 区块改为数据驱动的关注建议，事件降级为子标题；Markdown 导出同步。
+- i18n：中英文 markets 命名空间新增分组标签、概览、关系明细、下一步建议等键。
+- 测试：`briefing-view.test.ts` 补 8 条新函数用例，`market.test.ts` 更新指数解析断言，`market-briefing.test.ts` mock 为全部配置指数供价。
+
+**注意事项**
+
+- `summary` 仍保持 3-5 条契约；大盘均值仅统计 A股/港股/全球指数，大盘近乎持平时不输出方向结论。
+- 验证：`pnpm typecheck`（根 + mobile）与 `biome check` 通过；新增/相关单测全部通过（`pnpm test` 1354/1356，剩余 2 个失败为历史遗留：`finance-db` 联网用例与 `computer-e2b-desktop` 依赖 `/usr/bin/timeout`，与本次改动无关）。
+- 设计细节见 [UI-SPEC-D1-D2-观察列表与市场简报.md](UI-SPEC-D1-D2-观察列表与市场简报.md) §3.6。
+
+### 2026-12-04 · 远端记录库启动建连加有界重试：一次网络抖动不再让服务起不来
+
+**现象**
+
+本地启动报：
+
+```
+[LingWu] 数据库初始化失败 · DATA_DIR=/Users/luffy/Code/QunCeZhiNeng/lingwu/.lingwu · DATABASE_URL · node=v22.22.3 · Error: Connection terminated unexpectedly
+```
+
+**根因（实测）**
+
+- 连接串本身没问题：`.env` 用的是 **6543 Transaction pooler**（不是文档里那个同样报此错的 5432 直连）。
+- `dns.lookup` 解析到 `198.18.3.20` → 本机 Clash/Stash **TUN 模式** fake-IP 段（CGNAT），流量经本机代理转发；TCP 能连上（TUN 代答），真实链路可能在中途被掐断。
+- 交替实测：`select 1` OK、连续 5 次 `createStore` 均 OK（约 1–1.4s）。说明这是一次**瞬时连接被断开**（对端发 FIN，客户端尚未发完即断），非持久性故障。
+- 放大问题的代码：[index.ts](../apps/server/src/index.ts#L21-L36) 建库失败即 `process.exit(1)`，**无重试**；本地 PGlite 分支有自愈归档，远端 Postgres 分支此前没有任何补偿。
+
+**改动**（[db.ts](../apps/server/src/db.ts)）
+
+- 远端分支从 `createStore` 内联抽出为 `openRemote()`：建池 → 建表，失败按 `REMOTE_CONNECT_ATTEMPTS = 3` 次、1s/2s 退避重试；每次失败先 `pool.end()`，避免坏连接留在池里。
+- 新增 `isTransientConnectionError()` + `TRANSIENT_PG_CODES`：仅对网络层瞬时错误（`ECONNRESET`/`ETIMEDOUT`/`ECONNREFUSED`/`EPIPE`/`ENOTFOUND`/`EAI_AGAIN` 与 `08*`/`57P0*` 类，或 `Connection terminated`/`timeout expired` 文案）重试；鉴权失败（28P01）、库不存在（3D000）等**立即抛出**，配错连接串不会白等。
+- `createStore` 的分支收敛为「有 `databaseUrl` 走 `openRemote`，否则走嵌入式」，对 `index.ts` / `worker-entry.ts` / 迁移脚本透明，无需改调用方。
 
 **验证**
 
-- [apps/mobile/test/artifact-html.test.ts](../apps/mobile/test/artifact-html.test.ts) 新增 1 例：英文下目录为 `Outline / Long-form / Chat brief / Fallback brief`，中文下为 `章节大纲 / 长文 / 对话摘要 / 备用摘要`。该文件 15 例通过，`pnpm typecheck`、`biome check` 通过。
+- `pnpm typecheck` 通过；`biome check apps/server/src/db.ts` 仅剩一条与本改动无关的既有告警（`rebuildTask` 未用参数）。
+- 模拟「接受 TCP 后立即断开」的对端：重试 3 次、1s+2s 退避后抛出 `read ECONNRESET`，日志逐次打印重试计数（总耗时 ~3s）。
+- 真实连接串：正常路径 `createStore` OK（~1s）；改错口令 → 单次尝试 1.4s 内以 `28P01` 立即失败，未做无谓重试。
+- `tests/persistence.test.ts` 5 例全通过。
 
 ### 2026-12-04 · 权威金融库扩展：通用数据集目录 + 按 id 取数（单聊 / 频道共用）
 
@@ -7641,3 +7677,22 @@ Render Blueprint 部署时若 `TOKEN_ENCRYPTION_KEY` 使用 `generateValue: true
 - 标题本就经过 `runtimeLabelBilingual()` 渲染，登记后自动双语；正文改为 `runtimeLabelBilingual()` 后，所有已登记的固定正文（如浏览器工作进程报错）也会一并双语化，模型自由撰写的失配正文不受影响。
 - 双语正文在同一句里拼接，仍先整句匹配再截断摘录，避免截断加 `…` 后匹配失败退回英文。
 - 验证：`pnpm typecheck`（根 + mobile）通过；`pnpm test` 1345/1345 通过。
+
+### 2026-12-04 · 市场简报「部分数据不可用」误报治理（A+B+C+D）
+
+**背景**
+
+用户反馈「今日市场简报」卡片经常出现「部分数据不可用 · 000930.OF」。直连权威库核实后确认三层原因：① 场外基金（`.OF`）净值日频且常 T+1 滞后，却被按股票收盘时段判定新鲜度，永远判过期；② 收盘后到当日行情入库前有一段「空窗期」，刚收盘就要求当日数据会大面积判失败；③ `data_status` 采一票否决（`unavailable` 非空即 partial），任一自选标的缺失就把整份简报标红、放大观感。
+
+**处理**
+
+- [finance-db.ts](../packages/integrations/src/finance-db.ts)：`expectedSessionDate` 引入「结算宽限期」`SETTLEMENT_GRACE_MINUTES=180`（收盘后 3 小时内仍以上一交易日为期望日，缓解空窗期），并新增 `lagBusinessDays` 参数与 `shiftPreviousWeekdays` 辅助函数；`latestQuote` 对 `fund_nav` 路由传入 `FUND_NAV_MAX_LAG_BUSINESS_DAYS=2`，容忍基金净值天然滞后。
+- [market-data.ts](../packages/integrations/src/market-data.ts)：`resolveMarket` 识别 `.OF` 为 CN 市场（原先误判为 US，导致 AKShare 兜底永不触发）；`AkshareProvider` 新增基金净值路径——`bareCode` 兼容去 `.OF`，`getFundQuote` 走 `ak.fund_open_fund_info_em(indicator="单位净值走势")`，用单位净值与日增长率还原报价。
+- [market-briefing.ts](../apps/server/src/engine/market-briefing.ts)：`data_status` 由「`unavailable` 非空即 partial」收窄为「仅当核心指数缺失才 partial」；`unavailable` 仍保留全量缺失（含自选标的），供温和提示使用。
+- [briefing-card.tsx](../apps/mobile/src/briefing-card.tsx) 与中英文 [markets.ts](../apps/mobile/src/i18n/locales/zh-Hans/markets.ts)：指数齐全但个别自选标的缺行情时，改为浅色「自选行情暂缺」提示（新增 `markets.briefingWatchlistStale` / `briefingWatchlistStaleHint`），只有核心指数缺失才继续显示醒目告警横幅与「重新生成」按钮。
+
+**注意事项**
+
+- 停更基金（如 `000930.OF`）不再让整份简报变 partial；用户后续自行从自选移除。若 AKShare 亦取不到净值，该标的仅落入 `unavailable` 温和提示，不影响指数完整度。
+- 测试：更新 [finance-db.test.ts](../tests/finance-db.test.ts) 会话日期断言（宽限期后取今日、基金滞后 2 日）、补 `.OF`→CN 与基金净值路由用例、新增「指数缺失才 partial」用例；顺带修复 `finance-db.test.ts` 因未注入服务端时钟而随真实日期漂移的历史脆弱用例。
+- 验证：`pnpm typecheck`、`pnpm lint`（仅历史告警）、`pnpm test` 1358/1358 通过。

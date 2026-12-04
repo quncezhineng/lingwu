@@ -199,7 +199,9 @@ test("简报解析：B3 契约（market_data.indexes + symbol_updates 记录）"
     events: [],
     generated_at: "2026-10-27T00:00:00.000Z",
   });
-  assert.deepEqual(parsed?.marketData, [{ name: "S&P 500", value: 5842.15, changePercent: 0.78 }]);
+  assert.deepEqual(parsed?.marketData, [
+    { name: "S&P 500", value: 5842.15, changePercent: 0.78, symbol: "^GSPC", group: "global" },
+  ]);
   assert.deepEqual(
     parsed?.symbolUpdates.map((item) => item.code),
     ["AAPL", "600519.SS", "TSLA"],

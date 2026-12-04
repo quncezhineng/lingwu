@@ -34,7 +34,10 @@ const indexPrices: Record<string, number> = {
 const watchlistQuotes: Record<string, number> = { AAPL: 190 };
 
 function quoteFor(symbol: string): Quote {
-  const price = watchlistQuotes[symbol] ?? indexPrices[symbol];
+  const isIndex = BRIEFING_INDEXES.some((index) => index.symbol === symbol);
+  // 简报指数由 BRIEFING_INDEXES 驱动，这里为未显式定价的指数补一个稳定价格，
+  // 保证「所有配置指数都被写入简报」的断言不随指数清单增长而失效。
+  const price = watchlistQuotes[symbol] ?? indexPrices[symbol] ?? (isIndex ? 1000 : undefined);
   if (price === undefined) throw new MarketDataError("not_found", `no quote ${symbol}`);
   const previousClose = symbol === "AAPL" ? 180 : price / 1.01;
   const change = price - previousClose;
@@ -238,7 +241,7 @@ test("market_briefing task kind runs through the worker and stores an artifact",
   assert.match(detail.task.result ?? "", /不构成投资建议/);
 });
 
-test("briefing generation returns partial data within its budget when a quote hangs", async () => {
+test("briefing generation stays within budget when a watchlist quote hangs", async () => {
   await call(
     "/watchlists",
     {
@@ -255,8 +258,40 @@ test("briefing generation returns partial data within its budget when a quote ha
   );
   const elapsed = Date.now() - started;
   assert.ok(elapsed < 1500, `elapsed ${elapsed}ms`);
-  assert.equal(briefing.data_status, "partial");
+  // 指数齐全时，仅个别自选标的缺失不再把整份简报标为不完整。
+  assert.equal(briefing.data_status, "complete");
   assert.ok(briefing.unavailable.includes("HANG"));
   assert.equal((briefing.symbol_updates.AAPL as { price: number } | undefined)?.price, 190);
   assert.match(briefing.content, /数据不完整/);
+});
+
+test("a missing core index marks the briefing partial", async () => {
+  const missingIndex = BRIEFING_INDEXES[0]?.symbol ?? "";
+  const partialProvider: MarketDataProvider = {
+    id: "yahoo",
+    supports: () => true,
+    getQuote: async (symbol) => {
+      if (symbol === missingIndex) throw new MarketDataError("network", "index offline");
+      if (symbol === "HANG") return new Promise(() => {});
+      return quoteFor(symbol);
+    },
+    searchSymbols: async () => [],
+    getIndexData: async () => [],
+  };
+  const briefing = await generateMarketBriefing(
+    "local-user",
+    {
+      db,
+      market: new MarketDataService({
+        yahoo: partialProvider,
+        akshare: null,
+        onError: () => undefined,
+      }),
+      briefingTimeoutMs: 2000,
+      marketPhaseTimeoutMs: 1000,
+    },
+    { date: "2026-02-02" },
+  );
+  assert.equal(briefing.data_status, "partial");
+  assert.ok(briefing.unavailable.includes(missingIndex));
 });

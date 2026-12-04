@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  AkshareProvider,
   BRIEFING_INDEXES,
   MarketDataError,
   type MarketDataProvider,
@@ -106,6 +107,7 @@ test("yahoo normalizes Shanghai .SH suffix to .SS", async () => {
   assert.equal(normalizeYahooSymbol("9988.hk"), "9988.HK");
   assert.equal(resolveMarket("600519.SS"), "CN");
   assert.equal(resolveMarket("0700.HK"), "HK");
+  assert.equal(resolveMarket("000930.OF"), "CN");
   assert.equal(resolveMarket("AAPL"), "US");
 });
 
@@ -283,6 +285,28 @@ test("A-share quotes fall back to AKShare when Yahoo fails", async () => {
   const quote = await service.getQuote("600519.SS");
   assert.equal(quote.source, "akshare");
   assert.equal(quote.market, "CN");
+});
+
+test("open-fund (.OF) quotes use the AKShare nav endpoint", async () => {
+  const scripts: string[] = [];
+  const provider = new AkshareProvider({
+    pythonRunner: async (script) => {
+      scripts.push(script);
+      return JSON.stringify({
+        净值日期: "2026-12-03",
+        单位净值: "7.4353",
+        日增长率: "0.62",
+      });
+    },
+  });
+  const quote = await provider.getQuote("000930.OF");
+  assert.equal(quote.source, "akshare");
+  assert.equal(quote.market, "CN");
+  assert.equal(quote.currency, "CNY");
+  assert.ok(Math.abs(quote.price - 7.4353) < 1e-9);
+  assert.ok(Math.abs(quote.changePercent - 0.62) < 1e-9);
+  assert.equal(quote.asOf, "2026-12-03T00:00:00.000Z");
+  assert.match(scripts[0] ?? "", /fund_open_fund_info_em\(symbol="000930"/);
 });
 
 test("index data keeps the indexes that succeed", async () => {

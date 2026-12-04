@@ -145,17 +145,40 @@ function zonedNow(now: Date, timeZone: string): Civil & { weekday: number; minut
   };
 }
 
+/** A 股与美股各自的当地收盘时间（分钟）。 */
+const CN_CLOSE_MINUTES = 15 * 60;
+const US_CLOSE_MINUTES = 16 * 60;
 /**
- * Latest session that should already have a daily bar.
- * Before the local close, that is the previous weekday; after the close, today.
+ * 收盘后行情源（尤其权威库）不会立刻写入当天数据，通常要等到傍晚。
+ * 这段「结算宽限期」内仍以「上一交易日」为期望日，避免刚收盘就把全部标的误判为过期。
  */
-export function expectedSessionDate(market: Market, now: Date): string {
+const SETTLEMENT_GRACE_MINUTES = 180;
+/**
+ * 场外基金净值按日频发布且常滞后（多为 T+1，部分 QDII 更久）。
+ * 判定基金净值新鲜度时允许最多再滞后这么多个交易日。
+ */
+const FUND_NAV_MAX_LAG_BUSINESS_DAYS = 2;
+
+/** 从 parts 往前推 count 个交易日（自动跳过周末）。 */
+function shiftPreviousWeekdays(parts: Civil, count: number): Civil {
+  let cursor = parts;
+  for (let i = 0; i < count; i += 1) cursor = previousWeekday(cursor);
+  return cursor;
+}
+
+/**
+ * Latest session whose daily bar should already be available.
+ * 收盘前（含结算宽限期）是上一交易日；宽限期之后是今日。
+ * `lagBusinessDays` 再往前放宽若干个交易日，供场外基金净值等天然滞后的数据使用。
+ */
+export function expectedSessionDate(market: Market, now: Date, lagBusinessDays = 0): string {
   const zone = market === "US" ? "America/New_York" : "Asia/Shanghai";
-  const close = market === "CN" ? 15 * 60 : 16 * 60;
+  const close = market === "CN" ? CN_CLOSE_MINUTES : US_CLOSE_MINUTES;
   const zoned = zonedNow(now, zone);
   let session: Civil = zoned;
   if (zoned.weekday === 0 || zoned.weekday === 6) session = previousWeekday(zoned);
-  else if (zoned.minutes < close) session = previousWeekday(zoned);
+  else if (zoned.minutes < close + SETTLEMENT_GRACE_MINUTES) session = previousWeekday(zoned);
+  if (lagBusinessDays > 0) session = shiftPreviousWeekdays(session, lagBusinessDays);
   return ymd(session);
 }
 
@@ -521,8 +544,10 @@ export class FinanceDbClient {
     const route = quoteRoute(symbol);
     const loaded = await this.routedRows(route, route.dataset === "fund_nav" ? 2 : 1);
     if (!loaded.ok) return loaded;
+    // 场外基金净值天然滞后（多为 T+1），判定新鲜度时允许再落后若干个交易日。
+    const lag = loaded.route.dataset === "fund_nav" ? FUND_NAV_MAX_LAG_BUSINESS_DAYS : 0;
     const dated = dateKey(loaded.rows[0]?.[loaded.route.dateField]);
-    if (!dated || dated < expectedSessionDate(loaded.route.market, now))
+    if (!dated || dated < expectedSessionDate(loaded.route.market, now, lag))
       return { ok: false, reason: "stale" };
     const quote = toQuote(symbol, loaded.route, loaded.rows);
     if (!quote) return { ok: false, reason: "parse" };

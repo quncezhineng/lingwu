@@ -156,13 +156,41 @@ export function mergeSymbolMatches(
   return merged;
 }
 
+/**
+ * Index buckets used by the daily briefing so the client can group quotes
+ * (A 股 / 港股 / 全球 / 风险指标 / 大宗商品) instead of rendering one flat list.
+ */
+export type BriefingIndexGroup = "cn" | "hk" | "global" | "risk" | "commodity";
+
 /** Indexes shown in the daily market briefing. */
-export const BRIEFING_INDEXES: { symbol: string; name: string; market: Market }[] = [
-  { symbol: "^GSPC", name: "标普 500", market: "US" },
-  { symbol: "^IXIC", name: "纳斯达克综合", market: "US" },
-  { symbol: "^DJI", name: "道琼斯工业", market: "US" },
-  { symbol: "000001.SS", name: "上证指数", market: "CN" },
-  { symbol: "399001.SZ", name: "深证成指", market: "CN" },
+export const BRIEFING_INDEXES: {
+  symbol: string;
+  name: string;
+  market: Market;
+  group: BriefingIndexGroup;
+}[] = [
+  // A 股
+  { symbol: "000001.SS", name: "上证指数", market: "CN", group: "cn" },
+  { symbol: "399001.SZ", name: "深证成指", market: "CN", group: "cn" },
+  { symbol: "399006.SZ", name: "创业板指", market: "CN", group: "cn" },
+  { symbol: "000300.SS", name: "沪深300", market: "CN", group: "cn" },
+  // 港股
+  { symbol: "^HSI", name: "恒生指数", market: "HK", group: "hk" },
+  { symbol: "^HSCE", name: "恒生国企指数", market: "HK", group: "hk" },
+  // 美股
+  { symbol: "^GSPC", name: "标普 500", market: "US", group: "global" },
+  { symbol: "^IXIC", name: "纳斯达克综合", market: "US", group: "global" },
+  { symbol: "^DJI", name: "道琼斯工业", market: "US", group: "global" },
+  // 全球其他市场
+  { symbol: "^N225", name: "日经225", market: "US", group: "global" },
+  { symbol: "^GDAXI", name: "德国DAX", market: "US", group: "global" },
+  // 风险指标
+  { symbol: "^VIX", name: "VIX 波动率", market: "US", group: "risk" },
+  { symbol: "^TNX", name: "10年期美债收益率", market: "US", group: "risk" },
+  { symbol: "DX-Y.NYB", name: "美元指数", market: "US", group: "risk" },
+  // 大宗商品
+  { symbol: "CL=F", name: "WTI 原油", market: "US", group: "commodity" },
+  { symbol: "GC=F", name: "COMEX 黄金", market: "US", group: "commodity" },
 ];
 
 const CODE_PATTERN = /^[A-Za-z0-9^=.-]{1,24}$/;
@@ -172,6 +200,8 @@ const SYMBOL_PATTERN = /^[A-Za-z0-9^=.-]{1,24}$/;
 export function resolveMarket(symbol: string): Market {
   const upper = symbol.toUpperCase();
   if (upper.endsWith(".SS") || upper.endsWith(".SZ") || upper.endsWith(".SH")) return "CN";
+  // `.OF` 是场外基金（open fund）的中国基金代码，走 CN 市场（AKShare 基金净值兜底）。
+  if (upper.endsWith(".OF")) return "CN";
   if (upper.endsWith(".HK")) return "HK";
   return "US";
 }
@@ -455,6 +485,21 @@ data = {str(row["item"]): row["value"] for _, row in df.iterrows()}
 print(json.dumps(data, ensure_ascii=False))
 `;
 
+/**
+ * 场外基金净值脚本：取最新一日的单位净值与日增长率。
+ * 列名来自 AKShare `fund_open_fund_info_em`（净值日期 / 单位净值 / 日增长率）。
+ */
+const AKSHARE_FUND_SCRIPT = (code: string) => `
+import json
+import akshare as ak
+df = ak.fund_open_fund_info_em(symbol="${code}", indicator="单位净值走势")
+if df is None or len(df) == 0:
+    print("{}")
+else:
+    row = df.iloc[-1]
+    print(json.dumps({"净值日期": str(row["净值日期"]), "单位净值": row["单位净值"], "日增长率": row["日增长率"]}, ensure_ascii=False, default=str))
+`;
+
 const defaultPythonRunner: PythonRunner = (script, timeoutMs) =>
   new Promise((resolve, reject) => {
     execFile(
@@ -503,11 +548,23 @@ export class AkshareProvider implements MarketDataProvider {
   private static bareCode(symbol: string): string {
     return symbol
       .toUpperCase()
-      .replace(/\.(SS|SZ|SH)$/i, "")
+      .replace(/\.(SS|SZ|SH|OF)$/i, "")
       .trim();
   }
 
+  /** 场外基金代码以 `.OF` 结尾（如 000930.OF），走基金净值接口而非股票行情。 */
+  private static isOpenFund(symbol: string): boolean {
+    return /\.OF$/i.test(symbol.trim());
+  }
+
   async getQuote(symbol: string): Promise<Quote> {
+    return AkshareProvider.isOpenFund(symbol)
+      ? this.getFundQuote(symbol)
+      : this.getStockQuote(symbol);
+  }
+
+  /** 股票行情：AKShare 实时买卖盘（现价 / 昨收 / 涨跌）。 */
+  private async getStockQuote(symbol: string): Promise<Quote> {
     const code = AkshareProvider.bareCode(symbol);
     if (!CODE_PATTERN.test(code))
       throw new MarketDataError("unsupported", `Invalid A-share code: ${symbol}`);
@@ -542,6 +599,49 @@ export class AkshareProvider implements MarketDataProvider {
       dayLow: Number.isFinite(Number(parsed.最低)) ? Number(parsed.最低) : undefined,
       volume: Number.isFinite(Number(parsed.总手)) ? Number(parsed.总手) : undefined,
       asOf: new Date().toISOString(),
+      source: "akshare",
+    };
+  }
+
+  /** 场外基金净值：AKShare 单位净值走势，取最新一日。 */
+  private async getFundQuote(symbol: string): Promise<Quote> {
+    const code = AkshareProvider.bareCode(symbol);
+    if (!CODE_PATTERN.test(code))
+      throw new MarketDataError("unsupported", `Invalid fund code: ${symbol}`);
+    let stdout: string;
+    try {
+      stdout = await this.pythonRunner(AKSHARE_FUND_SCRIPT(code), this.timeoutMs);
+    } catch (error) {
+      if (error instanceof MarketDataError) throw error;
+      throw new MarketDataError("network", "AKShare helper failed");
+    }
+    let parsed: Record<string, unknown>;
+    try {
+      parsed = JSON.parse(stdout) as Record<string, unknown>;
+    } catch {
+      throw new MarketDataError("parse", "AKShare helper returned malformed JSON");
+    }
+    const price = Number(parsed.单位净值);
+    if (!Number.isFinite(price))
+      throw new MarketDataError("parse", `AKShare has no fund nav for ${symbol}`);
+    // 日增长率已是百分数；据此反推上一交易日净值，便于与股票口径统一。
+    const growth = Number(parsed.日增长率);
+    const changePercent = Number.isFinite(growth) ? growth : 0;
+    const previousClose = changePercent === -100 ? price : price / (1 + changePercent / 100);
+    const change = price - previousClose;
+    const navDate = typeof parsed.净值日期 === "string" ? parsed.净值日期 : "";
+    const asOf = /^\d{4}-\d{2}-\d{2}/.test(navDate)
+      ? `${navDate.slice(0, 10)}T00:00:00.000Z`
+      : new Date().toISOString();
+    return {
+      symbol: symbol.toUpperCase(),
+      market: "CN",
+      currency: "CNY",
+      price,
+      previousClose,
+      change,
+      changePercent,
+      asOf,
       source: "akshare",
     };
   }

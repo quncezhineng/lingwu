@@ -17,10 +17,14 @@ import type { AgentArtifact } from "../../../packages/domain/src/agent";
 import { useAgentWorkspace } from "./agent-workspace";
 import { Text } from "./app-text";
 import {
-  briefingIndices,
+  briefingHeadlineIndices,
   briefingInsightView,
   briefingLead,
-  briefingRelationStats,
+  briefingRelationDetail,
+  briefingSuggestions,
+  briefingWatchlistRows,
+  briefingWatchlistStats,
+  groupBriefingIndices,
   latestBriefingInsights,
 } from "./briefing-view";
 import { saveTextFile } from "./csv-file";
@@ -43,6 +47,7 @@ import { InsightCard } from "./insight-card";
 import {
   type AlertKind,
   type BriefingEvent,
+  type BriefingIndexGroup,
   type BriefingSymbolUpdate,
   generateBriefing,
   type IndexQuote,
@@ -86,6 +91,23 @@ function alertNoteKey(alert: AlertKind) {
   }
 }
 
+/** 指数分组标签键（A 股 / 港股 / 全球 / 风险 / 大宗）。 */
+const GROUP_LABEL_KEY = {
+  cn: "markets.briefingGroupCN",
+  hk: "markets.briefingGroupHK",
+  global: "markets.briefingGroupGlobal",
+  risk: "markets.briefingGroupRisk",
+  commodity: "markets.briefingGroupCommodity",
+} as const satisfies Record<BriefingIndexGroup, string>;
+
+/** 「下一步关注什么」按建议类型的文案键。 */
+const SUGGESTION_KEY = {
+  watchlist: "markets.briefingNextWatchlist",
+  index: "markets.briefingNextIndex",
+  risk: "markets.briefingNextRisk",
+  commodity: "markets.briefingNextCommodity",
+} as const;
+
 function Panel({ children }: { children: ReactNode }) {
   return (
     <View
@@ -115,47 +137,65 @@ function BriefingSectionTitle({ number, title }: { number: string; title: string
 }
 
 function MarketDataSection({ rows }: { rows: IndexQuote[] }) {
+  const { t } = useTranslation();
+  const buckets = groupBriefingIndices(rows);
   return (
-    <Panel>
-      {rows.map((row, index) => (
-        <View
-          key={row.name}
-          style={[
-            s.row,
-            {
-              minHeight: 36,
-              gap: 10,
-              borderTopWidth: index ? 1 : 0,
-              borderTopColor: colors.line,
-            },
-          ]}
-        >
-          <Text style={[s.text, { flex: 1, fontSize: 13 }]} numberOfLines={1}>
-            {row.name}
-          </Text>
-          <Text style={[s.metric, { fontSize: 13, color: colors.text }]}>
-            {new Intl.NumberFormat(activeLocaleTag(), {
-              minimumFractionDigits: 2,
-              maximumFractionDigits: 2,
-            }).format(row.value)}
-          </Text>
+    <View style={{ gap: 14 }}>
+      {buckets.map((bucket) => (
+        <View key={bucket.group} style={{ gap: 6 }}>
           <Text
-            style={[
-              s.metric,
-              {
-                fontSize: 12,
-                width: 66,
-                textAlign: "right",
-                color: changeColor(row.changePercent),
-              },
-            ]}
+            style={{
+              fontSize: 10,
+              fontWeight: "600",
+              letterSpacing: 0.6,
+              color: colors.faint,
+            }}
           >
-            {row.changePercent > 0 ? "▲ " : row.changePercent < 0 ? "▼ " : ""}
-            {formatPercent(row.changePercent)}
+            {t(GROUP_LABEL_KEY[bucket.group])}
           </Text>
+          <Panel>
+            {bucket.rows.map((row, index) => (
+              <View
+                key={row.symbol ?? row.name}
+                style={[
+                  s.row,
+                  {
+                    minHeight: 36,
+                    gap: 10,
+                    borderTopWidth: index ? 1 : 0,
+                    borderTopColor: colors.line,
+                  },
+                ]}
+              >
+                <Text style={[s.text, { flex: 1, fontSize: 13 }]} numberOfLines={1}>
+                  {row.name}
+                </Text>
+                <Text style={[s.metric, { fontSize: 13, color: colors.text }]}>
+                  {new Intl.NumberFormat(activeLocaleTag(), {
+                    minimumFractionDigits: 2,
+                    maximumFractionDigits: 2,
+                  }).format(row.value)}
+                </Text>
+                <Text
+                  style={[
+                    s.metric,
+                    {
+                      fontSize: 12,
+                      width: 66,
+                      textAlign: "right",
+                      color: changeColor(row.changePercent),
+                    },
+                  ]}
+                >
+                  {row.changePercent > 0 ? "▲ " : row.changePercent < 0 ? "▼ " : ""}
+                  {formatPercent(row.changePercent)}
+                </Text>
+              </View>
+            ))}
+          </Panel>
         </View>
       ))}
-    </Panel>
+    </View>
   );
 }
 
@@ -299,20 +339,67 @@ function briefingMarkdown(
   t: ReturnType<typeof useTranslation>["t"],
   lead: string,
 ) {
-  const relation = briefingRelationStats(briefing.symbolUpdates);
-  const marketRows = briefing.marketData.length
-    ? briefing.marketData
-        .map((row) => `- **${row.name}**：${formatPercent(row.changePercent)}（${row.value}）`)
-        .join("\n")
-    : `- ${t("markets.briefingNoMarketData")}`;
-  const updates = briefing.symbolUpdates.length
-    ? briefing.symbolUpdates
-        .map(
-          (row) =>
-            `- **${row.name || row.code}（${row.code}）**：${formatPercent(row.changePercent)}，${row.price}`,
+  const buckets = groupBriefingIndices(briefing.marketData);
+  const marketRows = buckets.length
+    ? buckets
+        .map((bucket) =>
+          [
+            `- ${t(GROUP_LABEL_KEY[bucket.group])}`,
+            ...bucket.rows.map(
+              (row) => `  - **${row.name}**：${formatPercent(row.changePercent)}（${row.value}）`,
+            ),
+          ].join("\n"),
         )
         .join("\n")
+    : `- ${t("markets.briefingNoMarketData")}`;
+  const watchlistStats = briefingWatchlistStats(briefing.symbolUpdates);
+  const updates = briefing.symbolUpdates.length
+    ? [
+        `_${t("markets.briefingWatchlistStats", {
+          total: watchlistStats.total,
+          up: watchlistStats.up,
+          down: watchlistStats.down,
+          flat: watchlistStats.flat,
+        })}_`,
+        ...briefingWatchlistRows(briefing.symbolUpdates).map(
+          (row) =>
+            `- **${row.name || row.code}（${row.code}）**：${formatPercent(row.changePercent)}，${row.price}`,
+        ),
+      ].join("\n")
     : `- ${t("markets.briefingNoUpdates")}`;
+  const detail = briefingRelationDetail(briefing.symbolUpdates, briefing.marketData);
+  const relationLines = detail.total
+    ? [
+        t("markets.briefingRelationSummary", { count: detail.total, moved: detail.moved }),
+        t("markets.briefingRelationDistribution", { up: detail.up, down: detail.down }),
+        t("markets.briefingRelationAverage", {
+          self: formatPercent(detail.averageChange),
+          market: formatPercent(detail.marketAverage),
+        }),
+        ...(detail.aligned === undefined
+          ? []
+          : [
+              t(
+                detail.aligned
+                  ? "markets.briefingRelationAligned"
+                  : "markets.briefingRelationDiverged",
+              ),
+            ]),
+      ].join("\n")
+    : t("markets.briefingRelationEmpty");
+  const suggestions = briefingSuggestions(briefing.symbolUpdates, briefing.marketData);
+  const nextLines = suggestions.length
+    ? suggestions
+        .map(
+          (item) =>
+            `- ${t(SUGGESTION_KEY[item.kind], {
+              name: item.name,
+              code: item.code ?? item.name,
+              change: formatPercent(item.changePercent),
+            })}`,
+        )
+        .join("\n")
+    : `- ${t("markets.briefingNextEmpty")}`;
   const events = briefing.events.length
     ? briefing.events.map((row) => `- ${row.time} · ${row.title}`).join("\n")
     : briefing.eventsStatus === "not_implemented"
@@ -335,14 +422,12 @@ function briefingMarkdown(
     updates,
     "",
     `## ${t("markets.briefingRelation")}`,
-    relation.total
-      ? t("markets.briefingRelationSummary", {
-          count: relation.total,
-          moved: relation.moved,
-        })
-      : t("markets.briefingRelationEmpty"),
+    relationLines,
     "",
     `## ${t("markets.briefingNext")}`,
+    nextLines,
+    "",
+    `### ${t("markets.briefingEvents")}`,
     events,
     briefing.eventsNote && briefing.eventsStatus !== "not_implemented"
       ? `\n${briefing.eventsNote}`
@@ -381,10 +466,26 @@ export function MarketBriefingCard({
   const title = t(stale ? "markets.briefingYesterdayTitle" : "markets.briefingTitle");
   const lead = briefing ? briefingLead(briefing.summary) : "";
   const insights = useMemo(() => latestBriefingInsights(data?.artifacts ?? []), [data?.artifacts]);
-  const indices = useMemo(() => (briefing ? briefingIndices(briefing.marketData) : []), [briefing]);
-  const relation = useMemo(
-    () => briefingRelationStats(briefing?.symbolUpdates ?? []),
+  // 顶部关键指数条固定展示 A 股 + 港股 + 美股大盘（含补足），不再截断为 3 条。
+  const headline = useMemo(
+    () => (briefing ? briefingHeadlineIndices(briefing.marketData) : []),
+    [briefing],
+  );
+  const watchlistRows = useMemo(
+    () => briefingWatchlistRows(briefing?.symbolUpdates ?? []),
     [briefing?.symbolUpdates],
+  );
+  const watchlistStats = useMemo(
+    () => briefingWatchlistStats(briefing?.symbolUpdates ?? []),
+    [briefing?.symbolUpdates],
+  );
+  const relation = useMemo(
+    () => briefingRelationDetail(briefing?.symbolUpdates ?? [], briefing?.marketData ?? []),
+    [briefing?.marketData, briefing?.symbolUpdates],
+  );
+  const suggestions = useMemo(
+    () => briefingSuggestions(briefing?.symbolUpdates ?? [], briefing?.marketData ?? []),
+    [briefing?.marketData, briefing?.symbolUpdates],
   );
 
   const toggleExpanded = () => {
@@ -541,6 +642,35 @@ export function MarketBriefingCard({
           </Text>
         )}
 
+        {briefing.dataStatus !== "partial" && !!briefing.unavailable?.length && (
+          <View
+            style={[
+              s.row,
+              {
+                flexWrap: "wrap",
+                gap: 8,
+                padding: 12,
+                borderRadius: 8,
+                backgroundColor: colors.surfaceSoft,
+                marginTop: 12,
+              },
+            ]}
+          >
+            <AlertTriangle size={15} color={colors.faint} />
+            <View style={{ flex: 1, minWidth: 160, gap: 2 }}>
+              <Text style={{ fontSize: 12, fontWeight: "600", color: colors.text }}>
+                {t("markets.briefingWatchlistStale")}
+              </Text>
+              <Text style={{ fontSize: 11, lineHeight: 16, color: colors.faint }}>
+                {t("markets.briefingWatchlistStaleHint")}
+                {briefing.unavailable.length
+                  ? ` · ${briefing.unavailable.slice(0, 5).join(", ")}`
+                  : ""}
+              </Text>
+            </View>
+          </View>
+        )}
+
         {briefing.dataStatus === "partial" && (
           <View
             style={[
@@ -591,37 +721,42 @@ export function MarketBriefingCard({
 
         <View
           style={{
-            flexDirection: compact ? "column" : "row",
+            flexDirection: "row",
+            flexWrap: "wrap",
+            marginTop: 17,
             borderTopWidth: 1,
             borderBottomWidth: 1,
             borderColor: colors.line,
-            marginTop: 17,
           }}
         >
-          {indices.length ? (
-            indices.map((row, index) => (
+          {headline.length ? (
+            headline.map((row, index) => (
               <View
-                key={row.name}
+                key={row.symbol ?? row.name}
                 style={{
-                  flex: 1,
+                  // 窄屏两列铺开、宽屏一行均分，保证 A 股与海外大盘都能一眼看到。
+                  flexGrow: compact ? 0 : 1,
+                  flexBasis: compact ? "50%" : 0,
                   minWidth: 0,
-                  gap: 6,
+                  gap: 5,
                   paddingVertical: 13,
-                  paddingHorizontal: compact ? 0 : 16,
+                  paddingHorizontal: compact ? 12 : 14,
                   borderLeftWidth: !compact && index ? 1 : 0,
-                  borderTopWidth: compact && index ? 1 : 0,
                   borderColor: colors.line,
                 }}
               >
-                <Text style={{ fontSize: 11, lineHeight: 17, color: colors.faint }}>
+                <Text
+                  style={{ fontSize: 11, lineHeight: 16, color: colors.faint }}
+                  numberOfLines={1}
+                >
                   {row.name}
                 </Text>
                 <Text
                   style={[
                     s.metric,
                     {
-                      fontSize: 20,
-                      lineHeight: 26,
+                      fontSize: 18,
+                      lineHeight: 24,
                       color: changeColor(row.changePercent),
                     },
                   ]}
@@ -633,7 +768,7 @@ export function MarketBriefingCard({
               </View>
             ))
           ) : (
-            <Text style={[s.muted, { paddingVertical: 16 }]}>
+            <Text style={[s.muted, { paddingVertical: 16, paddingHorizontal: 12 }]}>
               {t("markets.briefingNoMarketData")}
             </Text>
           )}
@@ -745,22 +880,102 @@ export function MarketBriefingCard({
 
             <BriefingSectionTitle number="02" title={t("markets.briefingFocus")} />
             {briefing.symbolUpdates.length ? (
-              <WatchlistSection rows={briefing.symbolUpdates} />
+              <>
+                <Text style={[s.small, { marginBottom: 8 }]}>
+                  {t("markets.briefingWatchlistStats", {
+                    total: watchlistStats.total,
+                    up: watchlistStats.up,
+                    down: watchlistStats.down,
+                    flat: watchlistStats.flat,
+                  })}
+                </Text>
+                <WatchlistSection rows={watchlistRows} />
+              </>
             ) : (
               <Text style={s.muted}>{t("markets.briefingNoUpdates")}</Text>
             )}
 
             <BriefingSectionTitle number="03" title={t("markets.briefingRelation")} />
-            <Text style={[s.muted, { fontSize: 13, lineHeight: 22 }]}>
-              {relation.total
-                ? t("markets.briefingRelationSummary", {
+            {relation.total ? (
+              <View style={{ gap: 6 }}>
+                <Text style={[s.text, { fontSize: 13, lineHeight: 22 }]}>
+                  {t("markets.briefingRelationSummary", {
                     count: relation.total,
                     moved: relation.moved,
-                  })
-                : t("markets.briefingRelationEmpty")}
-            </Text>
+                  })}
+                </Text>
+                <Text style={[s.text, { fontSize: 13, lineHeight: 22 }]}>
+                  {t("markets.briefingRelationDistribution", {
+                    up: relation.up,
+                    down: relation.down,
+                  })}
+                </Text>
+                <Text style={[s.muted, { fontSize: 13, lineHeight: 22 }]}>
+                  {t("markets.briefingRelationAverage", {
+                    self: formatPercent(relation.averageChange),
+                    market: formatPercent(relation.marketAverage),
+                  })}
+                </Text>
+                {relation.aligned !== undefined && (
+                  <Text
+                    style={[
+                      s.text,
+                      {
+                        fontSize: 13,
+                        lineHeight: 22,
+                        color: relation.aligned ? colors.marketUpText : colors.marketDownText,
+                      },
+                    ]}
+                  >
+                    {t(
+                      relation.aligned
+                        ? "markets.briefingRelationAligned"
+                        : "markets.briefingRelationDiverged",
+                    )}
+                  </Text>
+                )}
+              </View>
+            ) : (
+              <Text style={s.muted}>{t("markets.briefingRelationEmpty")}</Text>
+            )}
 
             <BriefingSectionTitle number="04" title={t("markets.briefingNext")} />
+            {suggestions.length ? (
+              <View style={{ gap: 7 }}>
+                {suggestions.map((item) => (
+                  <View
+                    key={`${item.kind}:${item.code ?? item.name}`}
+                    style={[s.row, { alignItems: "flex-start", gap: 8 }]}
+                  >
+                    <View
+                      style={{
+                        width: 4,
+                        height: 4,
+                        marginTop: 8,
+                        borderRadius: 999,
+                        backgroundColor: colors.lineStrong,
+                      }}
+                    />
+                    <Text style={[s.text, { flex: 1, fontSize: 13, lineHeight: 21 }]}>
+                      {t(SUGGESTION_KEY[item.kind], {
+                        name: item.name,
+                        code: item.code ?? item.name,
+                        change: formatPercent(item.changePercent),
+                      })}
+                    </Text>
+                  </View>
+                ))}
+              </View>
+            ) : (
+              <Text style={s.muted}>{t("markets.briefingNextEmpty")}</Text>
+            )}
+
+            <View style={[s.row, { gap: 6, marginTop: 18, marginBottom: 8 }]}>
+              <CalendarDays size={13} color={colors.faint} />
+              <Text style={{ fontSize: 12, fontWeight: "600", color: colors.muted }}>
+                {t("markets.briefingEvents")}
+              </Text>
+            </View>
             {briefing.events.length ? (
               <EventsSection rows={briefing.events} />
             ) : (

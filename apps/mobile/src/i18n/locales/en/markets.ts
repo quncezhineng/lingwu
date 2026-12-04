@@ -138,13 +138,28 @@ const markets = {
   "markets.briefingExpandFull": "Expand full briefing",
   "markets.briefingCollapseFull": "Collapse full briefing",
   "markets.briefingMarketOverview": "Market overview",
+  "markets.briefingGroupCN": "China A-shares",
+  "markets.briefingGroupHK": "Hong Kong",
+  "markets.briefingGroupGlobal": "Global markets",
+  "markets.briefingGroupRisk": "Risk gauges",
+  "markets.briefingGroupCommodity": "Commodities",
   "markets.briefingFocus": "Stocks and funds to watch",
+  "markets.briefingWatchlistStats": "{total} symbols · {up} up · {down} down · {flat} flat",
   "markets.briefingRelation": "What this means for your watchlist",
   "markets.briefingRelationSummary":
     "This briefing covers {count} watchlist symbols; {moved} showed a notable move.",
+  "markets.briefingRelationDistribution": "{up} rose and {down} fell.",
+  "markets.briefingRelationAverage": "Watchlist average {self}, market average {market}.",
+  "markets.briefingRelationAligned": "Your watchlist is moving with the broader market.",
+  "markets.briefingRelationDiverged": "Your watchlist is moving against the broader market.",
   "markets.briefingRelationEmpty":
     "No watchlist symbols were updated, so there is not enough information to connect this briefing to your watchlist.",
   "markets.briefingNext": "What to watch next",
+  "markets.briefingNextWatchlist": "Watch {name} ({code}), the biggest watchlist move at {change}.",
+  "markets.briefingNextIndex": "Keep an eye on {name} at {change} for market direction.",
+  "markets.briefingNextRisk": "Risk gauge {name} moved {change} — check for a shift in sentiment.",
+  "markets.briefingNextCommodity": "Commodity {name} moved {change} — watch related cost pressure.",
+  "markets.briefingNextEmpty": "No standout moves today — nothing needs extra attention right now.",
   "markets.briefingDownload": "Download briefing",
   "markets.briefingDownloadName": "Market briefing",
   "markets.briefingDownloaded": "Briefing downloaded.",
@@ -174,6 +189,9 @@ const markets = {
   "markets.briefingPartial": "Some data is unavailable",
   "markets.briefingPartialHint":
     "Some quotes could not be loaded, so this briefing may be incomplete.",
+  "markets.briefingWatchlistStale": "Some watchlist quotes pending",
+  "markets.briefingWatchlistStaleHint":
+    "These watchlist symbols have no fresh quote yet; the rest of the briefing is up to date.",
   "markets.briefingRegenerate": "Regenerate",
   "markets.briefingEventsPending":
     "Event tracking isn’t connected yet — an empty list doesn’t mean there are no events today.",

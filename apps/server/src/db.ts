@@ -559,6 +559,75 @@ export function createPool(connectionString: string) {
   return pool;
 }
 
+/**
+ * 远端记录库（Supabase/Render Postgres）启动建连的重试上限与退避基数。
+ *
+ * 为什么要重试：记录库在异地，且本机常经代理（Clash/Stash 的 TUN 模式）转发。代理切换、
+ * NAT 超时、Supabase pooler 在握手瞬间断开 TCP，都会让 `pool.query` 抛
+ * `Error: Connection terminated unexpectedly`（对端发 FIN，客户端还没发完就断了）。
+ * 这类抖动重试一次通常就过；而 `index.ts` 拿到异常会直接 `process.exit(1)`，
+ * 于是「一次网络抖动 = 服务起不来」——本地 PGlite 分支有自愈，远端分支此前没有。
+ */
+const REMOTE_CONNECT_ATTEMPTS = 3;
+const REMOTE_CONNECT_BACKOFF_MS = 1_000;
+
+/**
+ * 判断错误是否属于「重试有意义」的网络层瞬时故障。
+ *
+ * 只认网络类错误码与固定文案：鉴权失败（28P01）、库不存在（3D000）、连接数超限等
+ * 重试无用甚至有害（配错的连接串会让启动白白多等好几秒），一律原样抛出、立即失败。
+ */
+const TRANSIENT_PG_CODES = new Set([
+  "ECONNRESET",
+  "ETIMEDOUT",
+  "ECONNREFUSED",
+  "EPIPE",
+  "ENOTFOUND",
+  "EAI_AGAIN",
+  "08000",
+  "08003",
+  "08006",
+  "08P01",
+  "57P01",
+  "57P02",
+  "57P03",
+]);
+function isTransientConnectionError(error: unknown): boolean {
+  const code = (error as { code?: unknown } | null)?.code;
+  if (typeof code === "string" && TRANSIENT_PG_CODES.has(code)) return true;
+  const message = error instanceof Error ? error.message : "";
+  return /Connection terminated|connection timeout|timeout expired|socket hang up/i.test(message);
+}
+
+/**
+ * 打开远端 Postgres 记录库：建池 → 建表，遇到瞬时网络故障按次数退避重试。
+ *
+ * 每次失败都先把当次的连接池 `end()` 掉再重试，避免坏连接留在池里；成功即返回。
+ */
+async function openRemote(databaseUrl: string): Promise<Store> {
+  let lastError: unknown;
+  for (let attempt = 1; attempt <= REMOTE_CONNECT_ATTEMPTS; attempt++) {
+    const pool = createPool(databaseUrl);
+    const database: Database = {
+      query: async (sql, params) => pool.query(sql, params),
+      close: () => pool.end(),
+    };
+    try {
+      for (const statement of SCHEMA_STATEMENTS) await database.query(statement);
+      return new Store(database);
+    } catch (error) {
+      lastError = error;
+      await database.close().catch(() => undefined);
+      if (attempt === REMOTE_CONNECT_ATTEMPTS || !isTransientConnectionError(error)) throw error;
+      console.error(
+        `[LingWu] 远端记录库建连失败（第 ${attempt}/${REMOTE_CONNECT_ATTEMPTS} 次），${REMOTE_CONNECT_BACKOFF_MS * attempt}ms 后重试 · ${describeError(error).slice(0, 200)}`,
+      );
+      await new Promise((resolve) => setTimeout(resolve, REMOTE_CONNECT_BACKOFF_MS * attempt));
+    }
+  }
+  throw lastError;
+}
+
 /** 归档目录命名：`<postgres 目录名>.corrupt-<时间戳>`，与历史人工归档（`postgres.corrupt-20261028`）保持一致。 */
 const CORRUPT_SUFFIX = ".corrupt-";
 /** 重建所需的余量下限：低于它 PGlite 初始化写不进去，只能继续腾空间。 */
@@ -676,17 +745,12 @@ export const SCHEMA_STATEMENTS = [
 export async function createStore(
   options: { dataDir?: string; databaseUrl?: string } = {},
 ): Promise<Store> {
-  let database: Database;
-  if (options.databaseUrl) {
-    const pool = createPool(options.databaseUrl);
-    database = { query: async (sql, params) => pool.query(sql, params), close: () => pool.end() };
-  } else {
-    const embedded = await openEmbedded(options.dataDir);
-    database = {
-      query: (sql, params) => embedded.query<Row>(sql, params),
-      close: () => embedded.close(),
-    };
-  }
+  if (options.databaseUrl) return openRemote(options.databaseUrl);
+  const embedded = await openEmbedded(options.dataDir);
+  const database: Database = {
+    query: (sql, params) => embedded.query<Row>(sql, params),
+    close: () => embedded.close(),
+  };
   for (const statement of SCHEMA_STATEMENTS) await database.query(statement);
   return new Store(database);
 }

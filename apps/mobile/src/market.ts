@@ -70,10 +70,17 @@ export interface Watchlist {
   updatedAt: string;
 }
 
+/** 简报指数分组：A 股 / 港股 / 全球 / 风险指标 / 大宗商品。 */
+export type BriefingIndexGroup = "cn" | "hk" | "global" | "risk" | "commodity";
+
 export interface IndexQuote {
   name: string;
   value: number;
   changePercent: number;
+  /** Yahoo 代码（mock 与真实接口均提供），用于识别关键指数与分组。 */
+  symbol?: string;
+  /** 后端标注的分组；缺省时前端按代码推断。 */
+  group?: BriefingIndexGroup;
 }
 
 export interface BriefingSymbolUpdate {
@@ -370,22 +377,125 @@ function mockBriefing(locale: string): MarketBriefing {
     isToday: true,
     summary: zh
       ? [
-          "美股三大指数集体收涨，纳指涨 1.20% 创历史新高，科技股领涨。",
-          "美联储官员暗示 12 月可能降息，10 年期美债收益率回落至 4.12%。",
-          "你的观察列表 AAPL 突破 52 周新高，TSLA 放量上涨 4.56%。",
-          "宁德时代发布新一代神行电池，A 股新能源板块尾盘走强。",
+          "A 股主要指数整体走强：创业板指 +1.86%（2,108.40），深证成指 +1.12%（10,432.15）。",
+          "海外市场整体走强：恒生指数 +1.20%（18,956.32），纳斯达克综合 +1.20%（18,956.32）。",
+          "自选标的异动：TSLA +4.56%（245.80），AAPL +2.34%（198.50）。",
+          "风险与大宗商品：VIX 波动率 +4.20%（14.80），WTI 原油 +1.85%（78.40）。",
+          "以上内容由行情数据自动汇总，不构成投资建议。",
         ]
       : [
-          "US indices closed higher; the Nasdaq rose 1.20% to a record close on tech strength.",
-          "Fed officials hinted at a December cut; the 10-year Treasury yield eased to 4.12%.",
-          "AAPL in your watchlist hit a 52-week high while TSLA rose 4.56% on heavy volume.",
-          "CATL unveiled its next-gen Shenxing battery, lifting A-share battery names late in the session.",
+          "A-shares advanced: ChiNext +1.86% (2,108.40), Shenzhen Component +1.12% (10,432.15).",
+          "Overseas markets advanced: Hang Seng +1.20% (18,956.32), Nasdaq Composite +1.20% (18,956.32).",
+          "Watchlist movers: TSLA +4.56% (245.80), AAPL +2.34% (198.50).",
+          "Risk and commodities: VIX +4.20% (14.80), WTI crude +1.85% (78.40).",
+          "This summary is generated from market data and is not investment advice.",
         ],
     marketData: [
-      { name: zh ? "上证指数" : "Shanghai Composite", value: 3256.78, changePercent: 0.85 },
-      { name: zh ? "深证成指" : "Shenzhen Component", value: 10432.15, changePercent: 1.12 },
-      { name: zh ? "纳斯达克" : "Nasdaq", value: 18956.32, changePercent: 1.2 },
-      { name: zh ? "标普 500" : "S&P 500", value: 5842.15, changePercent: 0.78 },
+      {
+        symbol: "000001.SS",
+        name: zh ? "上证指数" : "Shanghai Composite",
+        value: 3256.78,
+        changePercent: 0.85,
+        group: "cn",
+      },
+      {
+        symbol: "399001.SZ",
+        name: zh ? "深证成指" : "Shenzhen Component",
+        value: 10432.15,
+        changePercent: 1.12,
+        group: "cn",
+      },
+      {
+        symbol: "399006.SZ",
+        name: zh ? "创业板指" : "ChiNext",
+        value: 2108.4,
+        changePercent: 1.86,
+        group: "cn",
+      },
+      {
+        symbol: "000300.SS",
+        name: zh ? "沪深300" : "CSI 300",
+        value: 3821.5,
+        changePercent: 0.94,
+        group: "cn",
+      },
+      {
+        symbol: "^HSI",
+        name: zh ? "恒生指数" : "Hang Seng",
+        value: 18956.32,
+        changePercent: 1.2,
+        group: "hk",
+      },
+      {
+        symbol: "^GSPC",
+        name: zh ? "标普 500" : "S&P 500",
+        value: 5842.15,
+        changePercent: 0.78,
+        group: "global",
+      },
+      {
+        symbol: "^IXIC",
+        name: zh ? "纳斯达克综合" : "Nasdaq Composite",
+        value: 17956.32,
+        changePercent: 1.2,
+        group: "global",
+      },
+      {
+        symbol: "^DJI",
+        name: zh ? "道琼斯工业" : "Dow Jones",
+        value: 42150.6,
+        changePercent: 0.42,
+        group: "global",
+      },
+      {
+        symbol: "^N225",
+        name: zh ? "日经225" : "Nikkei 225",
+        value: 39210.4,
+        changePercent: -0.36,
+        group: "global",
+      },
+      {
+        symbol: "^GDAXI",
+        name: zh ? "德国DAX" : "DAX",
+        value: 18425.7,
+        changePercent: 0.55,
+        group: "global",
+      },
+      {
+        symbol: "^VIX",
+        name: zh ? "VIX 波动率" : "VIX",
+        value: 14.8,
+        changePercent: 4.2,
+        group: "risk",
+      },
+      {
+        symbol: "^TNX",
+        name: zh ? "10年期美债收益率" : "US 10Y Yield",
+        value: 4.12,
+        changePercent: -1.1,
+        group: "risk",
+      },
+      {
+        symbol: "DX-Y.NYB",
+        name: zh ? "美元指数" : "US Dollar Index",
+        value: 104.3,
+        changePercent: 0.25,
+        group: "risk",
+      },
+      {
+        symbol: "CL=F",
+        name: zh ? "WTI 原油" : "WTI Crude",
+        value: 78.4,
+        changePercent: 1.85,
+        group: "commodity",
+      },
+      {
+        symbol: "GC=F",
+        name: zh ? "COMEX 黄金" : "Gold",
+        value: 2458.6,
+        changePercent: -0.42,
+        group: "commodity",
+      },
     ],
     symbolUpdates: [
       { code: "AAPL", name: "Apple Inc.", price: 198.5, changePercent: 2.34, alert: "price_break" },
@@ -997,14 +1107,42 @@ export function mergeSummary(list: Watchlist, summary: Summary): Watchlist {
   };
 }
 
+const BRIEFING_GROUPS: readonly BriefingIndexGroup[] = ["cn", "hk", "global", "risk", "commodity"];
+
+/** 代码 → 分组推断；后端未标注 group 时使用（例如旧数据或本地 mock）。 */
+export function inferIndexGroup(symbol: string): BriefingIndexGroup {
+  const upper = symbol.toUpperCase();
+  if (upper.endsWith(".SS") || upper.endsWith(".SZ") || upper.endsWith(".SH")) return "cn";
+  if (upper.endsWith(".HK")) return "hk";
+  if (upper === "^VIX" || upper === "^TNX" || upper.startsWith("DX-")) return "risk";
+  if (upper.endsWith("=F")) return "commodity";
+  return "global";
+}
+
 function parseIndexRows(value: unknown): IndexQuote[] {
   if (!Array.isArray(value)) return [];
   return value.flatMap((entry) => {
     if (!isRecord(entry)) return [];
-    const value = num(entry.value) ?? num(entry.price);
-    const name = str(entry.name) ?? str(entry.symbol);
-    if (value === undefined || !name) return [];
-    return [{ name, value, changePercent: num(entry.changePercent) ?? 0 }];
+    const price = num(entry.value) ?? num(entry.price);
+    const symbol = str(entry.symbol);
+    const name = str(entry.name) ?? symbol;
+    if (price === undefined || !name) return [];
+    const rawGroup = str(entry.group);
+    const group =
+      rawGroup && (BRIEFING_GROUPS as readonly string[]).includes(rawGroup)
+        ? (rawGroup as BriefingIndexGroup)
+        : symbol
+          ? inferIndexGroup(symbol)
+          : undefined;
+    return [
+      {
+        name,
+        value: price,
+        changePercent: num(entry.changePercent) ?? 0,
+        ...(symbol ? { symbol } : {}),
+        ...(group ? { group } : {}),
+      },
+    ];
   });
 }
 

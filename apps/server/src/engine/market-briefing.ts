@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { MarketBriefing } from "../../../../packages/domain/src/agent.ts";
 import {
   BRIEFING_INDEXES,
+  type BriefingIndexGroup,
   type MarketDataService,
   type Quote,
   resolveMarket,
@@ -66,61 +67,107 @@ async function collectWatchlistSymbols(db: Store, owner: string): Promise<string
   return [...symbols];
 }
 
-/** Build 3-5 Chinese bullet points from index moves, watchlist moves and data gaps. */
+/** Maps each briefing index symbol to its display bucket. */
+const INDEX_GROUP_BY_SYMBOL = new Map<string, BriefingIndexGroup>(
+  BRIEFING_INDEXES.map((index) => [index.symbol, index.group]),
+);
+
+/** Resolve a quote's bucket, falling back to its market when the symbol is unknown. */
+function groupOf(quote: Quote): BriefingIndexGroup {
+  const known = INDEX_GROUP_BY_SYMBOL.get(quote.symbol);
+  if (known) return known;
+  if (quote.market === "CN") return "cn";
+  if (quote.market === "HK") return "hk";
+  return "global";
+}
+
+/** The average of a set of quotes decides the "走强 / 走弱 / 涨跌互现" tone. */
+function toneOf(quotes: Quote[]): string {
+  if (!quotes.length) return "涨跌互现";
+  const average = quotes.reduce((sum, quote) => sum + quote.changePercent, 0) / quotes.length;
+  return average >= 0.5 ? "整体走强" : average <= -0.5 ? "整体走弱" : "涨跌互现";
+}
+
+/** Sort by absolute move and describe the strongest few indexes on one line. */
+function indexLine(quotes: Quote[], max = 3): string {
+  return [...quotes]
+    .sort((a, b) => Math.abs(b.changePercent) - Math.abs(a.changePercent))
+    .slice(0, max)
+    .map(indexSentence)
+    .join("，");
+}
+
+/**
+ * Build 3-5 Chinese bullet points from index moves, watchlist moves and data gaps.
+ * Indexes are bucketed (A 股 / 海外 / 风险与大宗) so the summary reads market by market
+ * while still respecting the 3-5 bullet contract of the persisted schema.
+ */
 export function buildBriefingSummary(input: {
   indexes: Quote[];
   movers: { symbol: string; quote: Quote }[];
   watchlistCount: number;
   unavailable: string[];
 }): string[] {
-  const bullets: string[] = [];
   const { indexes, movers, watchlistCount, unavailable } = input;
 
-  const sortedIndexes = [...indexes].sort(
-    (a, b) => Math.abs(b.changePercent) - Math.abs(a.changePercent),
-  );
-  if (sortedIndexes.length > 0) {
-    const top = sortedIndexes.slice(0, 2);
-    const average = indexes.reduce((sum, quote) => sum + quote.changePercent, 0) / indexes.length;
-    const tone = average >= 0.5 ? "整体走强" : average <= -0.5 ? "整体走弱" : "涨跌互现";
-    bullets.push(
-      `隔夜全球主要指数${tone}：${top.map(indexSentence).join("，")}${sortedIndexes.length > 2 ? ` 等 ${indexes.length} 个指数` : ""}。`,
-    );
-  } else {
-    bullets.push("隔夜指数数据暂不可用，本简报仅包含观察列表信息。");
-  }
+  const cnIndexes = indexes.filter((quote) => groupOf(quote) === "cn");
+  const abroadIndexes = indexes.filter((quote) => {
+    const group = groupOf(quote);
+    return group === "hk" || group === "global";
+  });
+  const riskQuotes = indexes.filter((quote) => {
+    const group = groupOf(quote);
+    return group === "risk" || group === "commodity";
+  });
+
+  // body 只保留最多 4 条，最后固定追加免责声明，始终落在 3-5 条契约内。
+  const body: string[] = [];
+  if (cnIndexes.length) body.push(`A 股主要指数${toneOf(cnIndexes)}：${indexLine(cnIndexes)}。`);
+  if (abroadIndexes.length)
+    body.push(`海外市场${toneOf(abroadIndexes)}：${indexLine(abroadIndexes)}。`);
+  if (!body.length) body.push("隔夜指数数据暂不可用，本简报仅包含观察列表信息。");
 
   if (movers.length > 0) {
     const top = movers.slice(0, 3);
-    bullets.push(
+    body.push(
       `自选标的异动：${top.map(({ symbol, quote }) => moverSentence(symbol, quote)).join("，")}。`,
     );
   } else if (watchlistCount > 0) {
-    bullets.push(`观察列表共 ${watchlistCount} 个标的，暂无明显异动（单日幅度均小于 2%）。`);
+    body.push(`观察列表共 ${watchlistCount} 个标的，暂无明显异动（单日幅度均小于 2%）。`);
   } else {
-    bullets.push("你还没有观察列表，添加标的后简报会包含自选股异动。");
+    body.push("你还没有观察列表，添加标的后简报会包含自选股异动。");
   }
 
-  if (unavailable.length > 0) {
-    bullets.push(
+  for (const extra of buildExtras(riskQuotes, unavailable)) {
+    if (body.length >= 4) break;
+    body.push(extra);
+  }
+
+  const bullets = body.slice(0, 4);
+  bullets.push("以上内容由行情数据自动汇总，不构成投资建议。");
+  return bullets;
+}
+
+/** Secondary bullets (risk/commodity highlights, data gaps), lowest priority first-out. */
+function buildExtras(riskQuotes: Quote[], unavailable: string[]): string[] {
+  const extras: string[] = [];
+  if (riskQuotes.length) extras.push(`风险与大宗商品：${indexLine(riskQuotes, 3)}。`);
+  if (unavailable.length)
+    extras.push(
       `有 ${unavailable.length} 项行情数据暂不可用（${unavailable.slice(0, 3).join("、")}），已跳过相关分析。`,
     );
-  } else if (indexes.length > 0) {
-    const best = sortedIndexes[0];
-    if (best)
-      bullets.push(
-        `关注今日开盘后 ${best.name ?? best.symbol} 的延续性，以及自选标的的成交量变化。`,
-      );
-  }
-
-  bullets.push(
-    unavailable.length === 0 && indexes.length === 0
-      ? "数据源恢复后将自动补齐指数与观察列表分析。"
-      : "以上内容由行情数据自动汇总，不构成投资建议。",
-  );
-
-  return bullets.slice(0, 5);
+  return extras;
 }
+
+/** Group label used in the exported Markdown, mirroring the client buckets. */
+const CONTENT_GROUP_LABELS: Record<BriefingIndexGroup, string> = {
+  cn: "A 股",
+  hk: "港股",
+  global: "全球市场",
+  risk: "风险指标",
+  commodity: "大宗商品",
+};
+const CONTENT_GROUP_ORDER: BriefingIndexGroup[] = ["cn", "hk", "global", "risk", "commodity"];
 
 function renderContent(
   summary: string[],
@@ -130,14 +177,31 @@ function renderContent(
   const lines = ["# 每日市场简报", ""];
   for (let i = 0; i < summary.length; i++) lines.push(`${i + 1}. ${summary[i]}`);
   const indexes = marketData.indexes as
-    | { name?: string; symbol: string; price: number; changePercent: number }[]
+    | {
+        name?: string;
+        symbol: string;
+        group?: BriefingIndexGroup;
+        price: number;
+        changePercent: number;
+      }[]
     | undefined;
   if (indexes && indexes.length > 0) {
-    lines.push("", "## 指数行情", "", "| 指数 | 点位 | 涨跌幅 |", "| --- | --- | --- |");
-    for (const index of indexes)
+    lines.push("", "## 指数行情");
+    for (const group of CONTENT_GROUP_ORDER) {
+      const rows = indexes.filter((index) => (index.group ?? "global") === group);
+      if (!rows.length) continue;
       lines.push(
-        `| ${index.name ?? index.symbol} | ${index.price.toLocaleString("en-US")} | ${percent(index.changePercent)} |`,
+        "",
+        `### ${CONTENT_GROUP_LABELS[group]}`,
+        "",
+        "| 名称 | 点位 | 涨跌幅 |",
+        "| --- | --- | --- |",
       );
+      for (const index of rows)
+        lines.push(
+          `| ${index.name ?? index.symbol} | ${index.price.toLocaleString("en-US")} | ${percent(index.changePercent)} |`,
+        );
+    }
   }
   if (unavailable.length > 0)
     lines.push("", `> 数据不完整：${unavailable.join("、")} 暂不可用，可在稍后重新生成。`);
@@ -224,6 +288,11 @@ export async function generateMarketBriefing(
   ).map((index) => index.symbol);
   const unavailable = [...unavailableIndexes, ...unavailableSymbols];
 
+  // 只有核心指数缺失才判定「部分数据不可用」；自选标的（尤其滞后的场外基金净值）
+  // 缺失降级为温和提示，避免因个别标的停更甚至停牌就把整份简报标成不完整。
+  const dataStatus: MarketBriefing["data_status"] =
+    unavailableIndexes.length === 0 ? "complete" : "partial";
+
   const movers = quotes
     .filter(({ quote }) => Math.abs(quote.changePercent) >= 2)
     .sort((a, b) => Math.abs(b.quote.changePercent) - Math.abs(a.quote.changePercent));
@@ -240,6 +309,7 @@ export async function generateMarketBriefing(
       symbol: quote.symbol,
       name: quote.name,
       market: quote.market,
+      group: groupOf(quote),
       price: quote.price,
       previousClose: quote.previousClose,
       change: quote.change,
@@ -272,7 +342,7 @@ export async function generateMarketBriefing(
     events: [],
     events_status: "not_implemented",
     events_note: "今日事件依赖日历/公告数据源，P0 暂未接入；events 为空不代表今日无事件。",
-    data_status: unavailable.length === 0 ? "complete" : "partial",
+    data_status: dataStatus,
     unavailable,
     generated_at: now.toISOString(),
   };
