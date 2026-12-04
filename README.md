@@ -2,14 +2,12 @@
 
 # LingWu
 
-**你的个人投研智能体 — 带着浏览器、终端与文件，持续工作。兼容任何智能体框架。**
-
-Your personal investment agent — with a browser, terminal, files, and work that keeps going. Compatible with any agent harness.
+**Your personal investment research agent — working continuously with a browser, terminal, and files. Compatible with any agent harness.**
 
 Ask for an outcome. Follow the plan, review actions, and come back to the result.
 Built with CopilotKit React Native for iOS, Android, and web.
 
-[Quick start](#quick-start) · [个人投研智能体](#个人投研智能体) · [Demo](#demo) · [Features](#features) · [Architecture](#architecture) · [Wiki](docs/WIKI.md) · [Docs](docs/README.md) · [Contributing](CONTRIBUTING.md)
+[Quick start](#quick-start) · [What it is](#what-it-is) · [Demo](#demo) · [Features](#features) · [Architecture](#architecture) · [Wiki](docs/WIKI.md) · [Docs](docs/README.md) · [中文文档](README-zh.md) · [Contributing](CONTRIBUTING.md)
 
 [![CI](https://github.com/quncezhineng/lingwu/actions/workflows/ci.yml/badge.svg)](https://github.com/quncezhineng/lingwu/actions/workflows/ci.yml)
 [![MIT license](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
@@ -18,70 +16,50 @@ Built with CopilotKit React Native for iOS, Android, and web.
 
 [![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/quncezhineng/lingwu)
 
-Clone this template and customize it however you want.
-
 </div>
 
 > **Alpha, for self-hosting and building on.** Open-ended reasoning, live Google accounts, and CopilotKit Rich Threads require their own configuration. See [what is verified](docs/VERIFICATION.md) and the [roadmap](ROADMAP.md).
 
-## 个人投研智能体
-
-**灵悟把“研究一只股票”从一次问答，变成一条可以被查看、继续和复用的工作流。**
-
-它不是只负责聊天的股票机器人，而是一名带着行情、浏览器、文件、任务队列和长期记忆工作的投研助理。你可以让它每天生成市场简报、研究一个标的、导入并分析持仓、在价格或公开页面发生变化时提醒你，也可以让多个专业 Agent 围绕一个复杂问题分工、互相等待依赖，最后汇总成一份完整报告。
-
-### 投研闭环
-
-| 环节 | 用户看到什么 | 系统在后台做什么 |
-| --- | --- | --- |
-| **观察** | 自选行情、涨跌幅、持仓市值 | 拉取 Yahoo/AKShare 行情，合并缓存，标记过期数据 |
-| **记忆** | 偏好、论点、分析、决策 | 按账户、Agent、频道隔离保存，并双写 Hindsight |
-| **分析** | 每日简报、单标的研究、组合风险 | 执行简报生成、研究任务和组合指标计算 |
-| **交付** | 对话卡片、研报、文件、分享链接 | 保存结构化产物，支持导出和网页打印 PDF |
-| **跟踪** | 价格提醒、网页监控、论点周检 | SQL 租约调度后台任务，去重通知并处理失败退避 |
-
-### 已经落地的投研能力
-
-| 能力 | 当前体验 |
-| --- | --- |
-| **每日市场简报** | 汇总标普 500、纳斯达克、道指、上证、深证与自选标的异动；支持定时、手动生成、补跑和失败重试 |
-| **观察列表** | 多列表管理；添加 A 股、港股、美股标的；批量行情摘要；日涨跌幅超过 2% 标记为异动 |
-| **深度研究** | 对单个标的生成行情、新闻、同业和启发式估值报告；产物可查看、分享、导出 |
-| **投资组合** | CSV 导入或手工录入；按币种计算成本、市值、浮动盈亏、配置和风险指标 |
-| **投资笔记与论点** | 记录买入/卖出理由、研究笔记和论点；每周生成幂等回检记录与提醒 |
-| **价格与网页监控** | 价格高于/低于、涨跌幅阈值；公开页面内容变化、文本出现、价格阈值 |
-| **多 Agent 协作** | 8 种专家模板；频道内 2–10 名 Agent；DAG 编排、依赖解锁、失败传播和汇总 |
-| **长期记忆** | 账户共享、Agent 私有、频道共享三档作用域；支持金融术语和投融资阶段字段 |
-| **可信交付** | 邮件/日历外部写入必须人工审核；分享链接；报告与文件可追溯 |
-
-### 重要的能力边界
-
-- 研究是**投研底稿**，不是完整卖方研报：当前不包含完整三大报表、一致预期和 DCF。
-- 论点周检会提示“待人工确认”，不会用模型伪造成立或不成立。
-- 组合按人民币、美元、港币分别汇总，不做未经确认的汇率折算。
-- 市场简报的“今日事件”尚未接入，空事件不代表今天没有事件。
-- 当前是应用内通知，设备推送、公告事件流和交易日历仍在规划中。
-- 产品不提供买卖建议、收益承诺或交易执行。
-
-完整的产品定义、工作流、数据模型、API 与实现边界见 **[个人投研智能体：产品与架构全景](docs/个人投研智能体.md)**，工程与部署问题见 **[项目 Wiki](docs/WIKI.md)**。
-
-## Demo
-
-On iPhone, ask LingWu to find interesting stories on Hacker News and summarize CopilotKit. On desktop, ask it to check the school-trip email, open the message, and research exhibits at Monterey Bay Aquarium. The agent shows email and browser results inline. **Take control** opens that same browser session when you need it.
-
-The 38-second iPhone and 42-second desktop web demos show the current interface, framed in 16:9. The send arrow becomes a stop square inside the input pill while the agent replies, then switches back. Stopping keeps your draft intact. See the [recording notes](docs/DEMO.md) for the model setup and reproduction steps.
-
-[Mobile MP4](https://github.com/user-attachments/assets/8014d185-346c-4954-8ff0-26c582c5093a) · [Web MP4](https://github.com/user-attachments/assets/0cc87de0-c3c1-4f24-b7df-e7d04bb946fd) · [Recording details and reproduction](docs/DEMO.md)
-
-The [Jev aquarium-trip demo](docs/demos/jev-generative-ui.md) walks through a fictional school email, clarification choices, sourced exhibit cards, hands-on preference refinement, and a confirmed selection. [Watch the 83-second live Jev recording](assets/demos/2026-09-23/jev-live-web.mp4), where TypeSafe Jev makes the decisions and a scripted agent keeps the trip scenario repeatable. A [scripted-decision sample recording](assets/demos/2026-09-23/jev-web.mp4) is also available.
-
 ## What it is
 
-LingWu is a **personal investment research agent** built on a general-purpose agent runtime. It combines market data, portfolio tracking, research reports, long-term memory, durable jobs, persistent Chromium, and an optional Linux workspace in one application. It runs its own server, task worker, and browser worker; the source is inspectable and modifiable under the MIT license.
+LingWu is a **personal investment research agent** built on a general-purpose agent runtime. It turns "research a stock" from a one-shot question into a reusable workflow: observe, remember, analyze, deliver, and track. It combines market data, portfolio tracking, research reports, long-term memory, durable jobs, persistent Chromium, and an optional Linux workspace in one application. It runs its own server, task worker, and browser worker; the source is inspectable and modifiable under the MIT license.
 
-The investment layer covers US, Hong Kong, and mainland China symbols, daily briefings, watchlists, CSV portfolios, risk metrics, price alerts, public-page watches, investment notes, and multi-agent research. The underlying agent runtime keeps the work visible: plans, missing-input requests, approvals, failures, receipts, and saved artifacts remain available after the app closes.
+LingWu turns "research a stock" from a one-shot question into a workflow you can review, continue, and reuse. It is not a chat-only stock bot, but a research assistant that carries market data, a browser, files, a task queue, and long-term memory. Ask it to generate a daily market briefing, research a symbol, import and analyze a portfolio, alert you when a price or public page changes, or have several specialist agents divide a complex question, wait on each other's dependencies, and consolidate a full report.
 
-The computer combines **persistent Chromium and an optional Linux workspace**. The agent can browse public pages, run commands in its own container, work with files, and move PDFs between the computer and the app. You can open its browser or terminal and continue the work. Graphical desktops and autonomous checkout remain future work.
+### Investment research loop
+
+| Stage        | What you see                                           | What the system does                                                                                               |
+| ------------ | ------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------ |
+| **Observe**  | Watchlist quotes, changes, portfolio value             | Pulls quotes through the authoritative financial database → Yahoo → AKShare chain, merges caches, flags stale data |
+| **Remember** | Preferences, theses, analyses, decisions               | Stores by account, agent, and channel scope, double-written to Hindsight                                           |
+| **Analyze**  | Daily briefing, single-symbol research, portfolio risk | Runs briefing generation, research tasks, and portfolio metrics                                                    |
+| **Deliver**  | Chat cards, reports, files, share links                | Saves structured artifacts, supports export and web-print PDF                                                      |
+| **Track**    | Price alerts, page monitoring, thesis weekly-checks    | Schedules background tasks on SQL leases, dedupes notifications, backs off on failure                              |
+
+### Investment capabilities in place
+
+| Capability                    | Current experience                                                                                                                  |
+| ----------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| **Daily market briefing**     | 16 indexes across A-shares, HK, US, risk indicators, and commodities, plus watchlist movers; scheduled, manual, backfill, and retry |
+| **Watchlist**                 | Multiple lists; full-market symbol search (A-shares, HK, US, ETFs, off-exchange funds); batch quote summaries; moves ≥ 2% flagged   |
+| **Deep research**             | Generates quotes, news, peer, and heuristic-valuation reports per symbol; artifacts are viewable, shareable, exportable             |
+| **Portfolio**                 | CSV import or manual entry; cost, market value, unrealized P\&L, allocation, and risk metrics per currency                          |
+| **Notes & theses**            | Records buy/sell reasons, research notes, and theses; weekly idempotent check records and reminders                                 |
+| **Price & page monitoring**   | Price above/below and change thresholds; public-page content changes, text appearance, and price thresholds                         |
+| **Multi-agent collaboration** | 8 specialist templates; 2–10 agents per channel; DAG orchestration, dependency unlocking, failure propagation, and consolidation    |
+| **Long-term memory**          | Account-shared, agent-private, and channel-shared scopes; finance-term and funding-stage fields                                     |
+| **Trusted delivery**          | Email/calendar writes require human review; share links; traceable reports and files                                                |
+
+### Important boundaries
+
+- Research is an **investment-research draft**, not a full sell-side report: it does not yet include complete financial statements, consensus estimates, or DCF.
+- Thesis weekly-checks flag "pending human confirmation"; the model never fabricates validation.
+- Portfolios summarize separately by CNY, USD, and HKD; no unconfirmed FX conversion.
+- The briefing's "today's events" is not yet wired; an empty list does not mean no events today.
+- Notifications are in-app today; device push, announcement event streams, and trading calendars are still planned.
+- The product offers no buy/sell advice, return promises, or trade execution.
+
+For the full product definition, workflows, data model, API, and implementation boundaries, see **[Personal Investment Agent: Product & Architecture](docs/个人投研智能体.md)**; for engineering and deployment, see the **[project Wiki](docs/WIKI.md)**.
 
 ## Features
 
@@ -91,7 +69,7 @@ The computer combines **persistent Chromium and an optional Linux workspace**. T
 | **Agent computer**   | Persistent browser profiles and takeover console; optional isolated Linux terminal, saved command receipts, editable workspace files, and PDF transfer.                                                                             |
 | **Activity**         | Durable task plans, progress, input requests, pause/resume/cancel/retry, approvals, and saved receipts. SQL leases recover interrupted work.                                                                                        |
 | **Ideas**            | Suggestions with source evidence; edit, accept, or dismiss. Sent replies and completed matching work are excluded.                                                                                                                  |
-| **Goals & Tracking** | Goals and milestones; recurring public-page checks for changes, text availability, or CNY/HKD/USD price thresholds, with deduplicated alerts and failure backoff.                                                                  |
+| **Goals & Tracking** | Goals and milestones; recurring public-page checks for changes, text availability, or CNY/HKD/USD price thresholds, with deduplicated alerts and failure backoff.                                                                   |
 | **Documents**        | Email attachment → PDF → requested form values → filled copy → reviewed reply → receipt. Native/web PDF viewing, paging, zoom, supported fields, and sharing.                                                                       |
 | **Finance**          | Import transaction CSV to create a spending summary with categories, transactions, and a savings-goal action.                                                                                                                       |
 | **Gmail & Calendar** | Google OAuth adapters, complete mail threads, drafts/attachments, calendar discovery, and reviewed event creation/update/deletion. Live credentials required.                                                                       |
@@ -102,7 +80,7 @@ The investment capabilities above are the primary product surface. The [feature 
 
 ## Quick start
 
-**Requirements:** Node 24 LTS, pnpm 11.19.0, and a CopilotKit Intelligence project key. The local sample app needs no model, Google account, or Docker.
+**Requirements:** Node 22+, pnpm 11.19.0, and a CopilotKit Intelligence project key. The local sample app needs no model, Google account, or Docker.
 
 ```sh
 git clone https://github.com/quncezhineng/lingwu.git lingwu
@@ -129,7 +107,7 @@ Open [localhost:8081](http://localhost:8081). The API runs at [localhost:8787/ap
 1. Open **Watchlist** and add `AAPL`, `600519`, or `0700.HK`. Load the quote summary and open the symbol page.
 2. Generate today's **market briefing** and inspect the index table, watchlist movers, and partial-data notice.
 3. Ask **“Research AAPL”** and open the saved research-report artifact.
-4. Create a **portfolio**, import a small holdings CSV, and compare allocation, P&L, and risk across currency buckets.
+4. Create a **portfolio**, import a small holdings CSV, and compare allocation, P\&L, and risk across currency buckets.
 5. Create a **price alert** and use **Check now** to verify trigger and notification deduplication.
 6. Ask **“Complete the permission slip”** to inspect a durable document task, supply fictional form values, and review the prepared reply.
 7. Start the [browser worker](#browser-worker) and configure a model, then ask **“Check out Hacker News for cool stuff”** or **“Summarize copilotkit.ai”**. Follow the browser inline and use **Take control** to open its session.
@@ -168,10 +146,10 @@ Health check: `https://<lingwu-api>/api/health`.
 
 Set `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY`, and `SUPABASE_SECRET_KEY` to turn the deployment into a multi-user workspace:
 
-1. Create a Supabase project (or reuse one) and copy **Project URL**, **anon public**, and **service_role** from **Project Settings → API**.
+1. Create a Supabase project (or reuse one) and copy **Project URL**, **anon public**, and **service\_role** from **Project Settings → API**.
 2. Set the three variables on `lingwu-api` and restart it. `/api/health` then reports `"authMode": "supabase"`, and the app shows an email sign-in screen instead of the access-key field.
-3. Run [supabase/migrations/0001_accounts.sql](supabase/migrations/0001_accounts.sql) in the Supabase SQL Editor (or `supabase db push`). It creates the profile, audit-log, and resource-index tables, the private avatar bucket, and a trigger that seeds a profile row for every new sign-up.
-4. Each visitor registers with an email and password. The account lives in Supabase Auth (`auth.users`), with a matching row in `public.user_profiles`.
+3. Run [supabase/migrations/0001\_accounts.sql](supabase/migrations/0001_accounts.sql) in the Supabase SQL Editor (or `supabase db push`). It creates the profile, audit-log, and resource-index tables, the private avatar bucket, and a trigger that seeds a profile row for every new sign-up.
+4. Each visitor registers with an email and password, or a verification code (Supabase email OTP). The account lives in Supabase Auth (`auth.users`), with a matching row in `public.user_profiles`.
 5. Every workspace record is stored under that account's id, so conversations, files, drafts, and Google connections are private to whoever signed in.
 6. Keep `SUPABASE_SECRET_KEY` on the server only. It is never sent to the app.
 
@@ -187,7 +165,7 @@ Leaving the three variables unset keeps the original single-owner behaviour, so 
 
 **Standard** is the smallest plan that stays up. At 512 MB the process runs out of memory before it binds a port, because PGlite loads an embedded Postgres build.
 
-**The disk** holds the database, PDFs, and the signing key. A redeploy without it wipes that data. Chat threads are stored by CopilotKit Intelligence, so a thread can still load after you sign back in even when the disk was never attached.
+**Storage.** By default, records live in the embedded PGlite database, PDFs and the signing key live on the disk, and files land in Supabase Storage. Setting `DATABASE_URL` moves the record store to an external Postgres (recommended for production), and the Supabase trio moves files to a private Supabase Storage bucket. A redeploy without the disk wipes any disk-local data. Chat threads are stored by CopilotKit Intelligence, so a thread can still load after you sign back in even when the disk was never attached.
 
 **Live mode** is required. Render binds `0.0.0.0`, and sample mode rejects any host that is not loopback. The Blueprint sets `WORKSPACE_MODE=live`.
 
@@ -237,6 +215,8 @@ COMPUTER_ENABLED=true pnpm dev
 
 The API needs access to the Docker CLI and engine. Commands run in a nonroot container with no host-directory mounts or credentials. A named `/workspace` volume retains files when stopped. Terminal networking is disabled; public web access uses the browser worker. Commands have a 30-second limit and saved output/exit receipts. **Files** supports folders, text editing, and PDF transfer to/from Documents. This is a Linux container, not a full operating-system VM. [Setup, Colima option, and boundaries](docs/COMPUTER.md).
 
+For hosted deployments where Docker is unavailable (such as Render), set `COMPUTER_PROVIDER=e2b-desktop` with `E2B_API_KEY` and `COMPUTER_DEPLOYMENT_ID` to run each owner's computer as an isolated E2B Desktop VM instead. See [the E2B desktop section](docs/COMPUTER.md#run-the-computer-on-an-e2b-desktop-optional).
+
 ### Application storage
 
 By default, embedded PGlite, documents and the signing key live in `.lingwu/`; browser profiles live in `.lingwu/browser-profiles/`. Keep that directory private and back it up. The API hosts the task worker. The host must remain running for background work.
@@ -282,7 +262,7 @@ flowchart TD
 | `apps/worker`           | Token-protected Playwright browser service with persistent profiles.                      |
 | `apps/computer`         | Nonroot Linux image, bounded filesystem helper, and real container verification.          |
 | `packages/domain`       | Shared types and request validation.                                                      |
-| `packages/integrations` | Google and browser protocol adapters.                                                     |
+| `packages/integrations` | Market data, Google, PDF, and browser protocol adapters.                                  |
 | `packages/backends`     | Optional OpenBot HTTP adapter and its identity boundary.                                  |
 | `tests`                 | Workflow, runtime, persistence, provider-contract, and authorization tests.               |
 

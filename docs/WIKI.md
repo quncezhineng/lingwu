@@ -4,7 +4,7 @@
 >
 > 项目主页：[README.md](../README.md) · 产品与架构全景：[个人投研智能体.md](个人投研智能体.md) · 文档索引：[README.md](README.md)
 
-**当前版本**：`0.1.0-alpha` ｜ **更新时间**：2026-11-16 ｜ **许可证**：MIT
+**当前版本**：`0.1.0-alpha` ｜ **更新时间**：2026-12-04 ｜ **许可证**：MIT
 
 ---
 
@@ -14,7 +14,7 @@
 | --- | --- |
 | **产品定位** | 面向个人投资者的 AI 投研助理，不是荐股机器人或交易终端 |
 | **核心闭环** | 观察 → 记忆 → 分析 → 交付 → 跟踪 |
-| **覆盖市场** | 美股、A 股、港股；A 股实时性依赖 AKShare |
+| **覆盖市场** | 美股、A 股、港股、基金；权威金融库 + Yahoo + AKShare 多级行情 |
 | **主要入口** | 对话、标的页、自选与组合、每日简报、任务中心、资料库、频道 |
 | **客户端** | Expo / React Native：iOS、Android、Web |
 | **服务端** | Hono、CopilotKit Runtime、AG-UI、耐久任务引擎 |
@@ -112,9 +112,9 @@ flowchart LR
 | --- | --- | --- |
 | 对话与流式回复 | 已实现 | CopilotKit headless、AG-UI 事件、停止与草稿保留 |
 | 耐久任务 | 已实现 | SQL 租约、心跳、检查点、等待输入、审批、暂停、重试 |
-| 每日市场简报 | 已实现 | 5 个主要指数 + 自选标的；按日幂等、补跑、最多 3 次尝试 |
+| 每日市场简报 | 已实现 | 16 个指数（A 股/港股/美股/风险/大宗商品 5 组）+ 自选标的；按日幂等、补跑、最多 3 次尝试 |
 | 观察列表 | 已实现 | 多列表、每列表最多 200 个标的、批量摘要、异动标记 |
-| 行情数据 | 已实现 | Yahoo 为主，A 股回落 AKShare，新鲜/过期缓存降级 |
+| 行情数据 | 已实现 | 权威金融库 → Yahoo → AKShare 多级回落，新鲜/过期缓存降级 |
 | 单标的研究 | 部分实现 | 行情、新闻、同业、区间启发式估值；不含完整财报/DCF |
 | 投资组合 | 已实现 | CSV/手工导入、配置、盈亏、按币种风险指标 |
 | 投资笔记 | 已实现 | 买入理由、卖出理由、研究、论点四类 |
@@ -124,7 +124,7 @@ flowchart LR
 | 长期记忆 | 部分实现 | 作用域隔离、双写 Hindsight；对话召回以本地关键词为主 |
 | 多 Agent 空间 | 已实现 | 空间最多 20 个 Agent（含 1 个系统 Agent），支持独立模型 |
 | 频道协作 | 已实现 | 2–10 名成员，DAG 编排与汇总 |
-| 技能库 | 已实现 | 184 条内置只读技能元数据 + 账户级自建 Markdown 技能 |
+| 技能库 | 已实现 | 185 条内置只读技能元数据 + 账户级自建 Markdown 技能 |
 | 应用连接器 | 部分实现 | MCP、邮件、文件、台账等；部分 OAuth 仍需平台配置 |
 | 浏览器 | 已实现（需配置） | 持久化 profile、页面读取、接管、PDF 下载 |
 | 智能体计算机 | 已实现（可选） | Docker Linux 或 E2B Desktop，受限命令和持久工作区 |
@@ -293,10 +293,10 @@ flowchart TB
 | `apps/worker` | Playwright 浏览器服务，持久化 profile |
 | `apps/computer` | Linux 计算机镜像和工作区助手 |
 | `packages/domain` | Agent、任务、投研、频道、编排等领域类型与校验 |
-| `packages/integrations` | 行情、Google、PDF、凭据加密 |
+| `packages/integrations` | 行情、权威金融库、标的名录、Google、PDF、凭据加密 |
 | `packages/backends` | OpenBot 适配器 |
-| `skills` | 184 个技能包，运行时只读取 Markdown 方法，不执行脚本 |
-| `tests` | 1,100+ 单元、工作流、持久化、授权和 provider 契约测试 |
+| `skills` | 185 个技能包，运行时只读取 Markdown 方法，不执行脚本 |
+| `tests` | 1,348+ 单元、工作流、持久化、授权和 provider 契约测试 |
 | `supabase` | 账户、分享、资源索引与审计迁移 |
 | `infra` | Compose 与 Hindsight 编排 |
 
@@ -317,7 +317,15 @@ flowchart TB
 | `engine/orchestrator.ts` | DAG 调度、依赖解锁、失败传播 |
 | `engine/memory-scope.ts` | 账户/Agent/频道记忆作用域 |
 | `engine/hindsight.ts` | Hindsight 写入、召回、删除客户端 |
+| `engine/event-triage.ts` | 事件候选两级判级（push/feed/silent），降噪偏好与去重 |
+| `engine/finance-data-tool.ts` | 权威金融库常用主题取数工具（`get_market_data`） |
+| `engine/finance-dataset-tool.ts` | 权威金融库通用数据集取数工具（列表/查询） |
+| `engine/investor-routes.ts` | 投研闭环 HTTP 入口（事件流、跟踪计划、论点证据） |
+| `engine/tracking-plan.ts` | 研报 → 跟踪计划的派生 |
+| `engine/thesis-evidence.ts` | 论点绑定证据的判定与周检 |
 | `packages/integrations/market-data.ts` | 行情 provider、缓存、降级与历史数据 |
+| `packages/integrations/finance-db.ts` | 权威金融库客户端（常用主题 + 通用数据集 + 目录） |
+| `packages/integrations/symbol-catalog.ts` | 全市场标的名录（A 股/港股/美股/ETF/场外基金）索引 |
 
 ### 7.3 对话内容存储在哪里
 
@@ -446,6 +454,8 @@ flowchart TB
 | `MARKET_DATA_BRIEFING_TIMEOUT_MS` | `20000` | 简报总预算 |
 | `MARKET_DATA_AKSHARE_ENABLED` | `true` | 是否启用 A 股 AKShare 回落 |
 | `AKSHARE_PYTHON` | `python3` | AKShare Python 解释器 |
+| `FINANCEDB_API_BASE` | `https://api.open.invstbot.com` | 权威金融库源站（不带 `/v1`） |
+| `FINANCEDB_API_KEY` | 空 | 权威金融库密钥（请求头 `X-API-Key`）；留空则不请求权威库 |
 | `RISK_FREE_RATE` | `0.02` | 组合 Sharpe 无风险利率 |
 | `BRIEFING_SCHEDULE_ENABLED` | `false` | 每日简报自动调度 |
 | `BRIEFING_SCHEDULE_UTC_HOUR` | `0` | 简报触发 UTC 小时 |
@@ -464,6 +474,7 @@ flowchart TB
 | `SESSION_SIGNING_KEY` | 会话签名密钥（≥32 字符）；配置后登录态不再依赖持久盘，留空则用 `DATA_DIR/session-signing-key`。迁移/轮换见 [O2 部署手册 §2.8](./O2-定时任务与部署手册.md#28-会话签名密钥session_signing_key迁移与轮换) |
 | `BROWSER_WORKER_URL` / `WORKER_TOKEN` | 浏览器 Worker |
 | `COMPUTER_ENABLED` | 启用智能体计算机 |
+| `COMPUTER_PROVIDER` | `docker` 或 `e2b-desktop`；E2B 桌面需 `E2B_API_KEY` 与 `COMPUTER_DEPLOYMENT_ID` |
 | `TASK_WORKER_ENABLED` | API 进程是否内嵌任务 Worker |
 | `DATABASE_URL` / `DATA_DIR` | 拆分部署时的共享数据库和数据目录 |
 | `WEB_SEARCH_ENABLED` | 公共网页搜索，默认开启 |
