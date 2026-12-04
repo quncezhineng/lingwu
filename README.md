@@ -7,7 +7,7 @@
 Ask for an outcome. Follow the plan, review actions, and come back to the result.
 Built with CopilotKit React Native for iOS, Android, and web.
 
-[Quick start](#quick-start) · [What it is](#what-it-is) · [Demo](#demo) · [Features](#features) · [Architecture](#architecture) · [Wiki](docs/WIKI.md) · [Docs](docs/README.md) · [中文文档](README-zh.md) · [Contributing](CONTRIBUTING.md)
+[Quick start](#quick-start) · [What it is](#what-it-is) ·  [Features](#features) · [Architecture](#architecture) · [Wiki](docs/WIKI.md) · [Docs](docs/README.md) · [中文文档](README-zh.md) · [Contributing](CONTRIBUTING.md)
 
 [![CI](https://github.com/quncezhineng/lingwu/actions/workflows/ci.yml/badge.svg)](https://github.com/quncezhineng/lingwu/actions/workflows/ci.yml)
 [![MIT license](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)

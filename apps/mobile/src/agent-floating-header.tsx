@@ -4,11 +4,13 @@ import { agentLayout } from "./agent-layout";
 import { AgentOrb } from "./agent-orb";
 import type { AgentAvatarId } from "./agent-space-model";
 import { Text } from "./app-text";
+import { computerStatus } from "./computer-status";
 import { useTranslation } from "./i18n";
-import { ChevronLeft, ChevronRight, Menu, Users } from "./icons";
+import { ChevronLeft, ChevronRight, Menu, Monitor, Users } from "./icons";
 import { MOBILE_CONTROL, mobileGlassStyle } from "./mobile-chrome";
 import { colors, elevation, radius, semantic, sizing, space } from "./theme";
 import { HoverPressable } from "./ui";
+import { useWorkspace } from "./workspace";
 
 /** 悬浮头与内容列的间距、尺寸统一走 TDesign 4px 栅格与控件尺寸刻度。 */
 const top = space.sm;
@@ -50,10 +52,17 @@ export function AgentFloatingHeader({
   onIdentity: () => void;
 }) {
   const { t } = useTranslation();
+  const { workspace, open } = useWorkspace();
   const isChannel = channelName != null;
   const displayName = isChannel ? channelName : name;
   const label = isChannel ? displayName : role ? `${name} · ${role}` : name;
   const [hovered, setHovered] = useState(false);
+  // 智能体电脑入口：与「电脑」胶囊共用同一套状态口径（浏览器连接 + 活跃会话）。
+  const available = workspace.connections.some(
+    (connection) => connection.id === "browser" && connection.status === "connected",
+  );
+  const activeBrowsers = workspace.browsers.filter((browser) => browser.status === "active").length;
+  const computerState = computerStatus(available, activeBrowsers);
   return (
     <View
       testID="agent-floating-header"
@@ -114,8 +123,18 @@ export function AgentFloatingHeader({
             </Pressable>
           )}
         </View>
-        <View pointerEvents="box-none" style={{ flex: 1, minWidth: 0, alignItems: "center" }}>
-          <View collapsable={false}>
+        <View
+          pointerEvents="box-none"
+          style={{
+            flex: 1,
+            minWidth: 0,
+            flexDirection: "row",
+            alignItems: "center",
+            justifyContent: "center",
+            gap: space.xs,
+          }}
+        >
+          <View collapsable={false} style={{ flexShrink: 1, minWidth: 0 }}>
             <HoverPressable
               testID="agent-management-capsule"
               accessibilityRole="button"
@@ -172,7 +191,54 @@ export function AgentFloatingHeader({
               {hovered && <ChevronRight size={16} color={colors.muted} />}
             </HoverPressable>
           </View>
+          <Pressable
+            testID="agent-floating-computer"
+            accessibilityRole="button"
+            accessibilityLabel={t("computer.entryAccessibilityLabel", { status: computerState })}
+            onPress={() => open({ type: "computer" })}
+            style={({ pressed }) =>
+              onBack
+                ? [
+                    mobileGlassStyle(pressed),
+                    {
+                      width: MOBILE_CONTROL,
+                      height: MOBILE_CONTROL,
+                      borderRadius: radius.full,
+                      alignItems: "center",
+                      justifyContent: "center",
+                    },
+                  ]
+                : {
+                    width: control,
+                    height: control,
+                    borderRadius: radius.full,
+                    alignItems: "center",
+                    justifyContent: "center",
+                    backgroundColor: pressed ? colors.surface : colors.paper,
+                    borderWidth: 1,
+                    borderColor: semantic.controlBorder,
+                  }
+            }
+          >
+            <Monitor size={onBack ? 22 : 18} color={colors.muted} />
+            {/* 连接状态小点：已连接为绿色，未连接为灰色。外圈加一圈纸色描边，
+                让圆点从按钮的灰色描边上「浮」出来，两种状态都能一眼看清。 */}
+            <View
+              style={{
+                position: "absolute",
+                right: onBack ? 9 : 5,
+                top: onBack ? 9 : 5,
+                width: 8,
+                height: 8,
+                borderRadius: radius.full,
+                borderWidth: 1,
+                borderColor: colors.paper,
+                backgroundColor: available ? colors.success : colors.disabled,
+              }}
+            />
+          </Pressable>
         </View>
+        {/* 右侧留出与左侧控件等宽的空位，让「胶囊 + 电脑入口」这一组保持水平居中。 */}
         <View pointerEvents="box-none" style={{ width: onBack ? MOBILE_CONTROL : control }} />
       </View>
     </View>

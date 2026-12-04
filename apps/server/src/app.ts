@@ -37,11 +37,13 @@ import { ComputerService, type DockerRunner } from "./computer.ts";
 import { computerRoutes } from "./computer-routes.ts";
 import { assertApiDeploymentConfig, type Config } from "./config.ts";
 import { appConnectorRoutes } from "./connectors/routes.ts";
-import { ConversationArchive } from "./conversation-archive.ts";
+import { type ArchivedMessage, ConversationArchive } from "./conversation-archive.ts";
 import {
   ConversationHistory,
   conversationHistoryPage,
   historyQuery,
+  mergeRecoveredMessages,
+  type RecoveredMessage,
   withMessageTimes,
 } from "./conversation-history.ts";
 import type { Store } from "./db.ts";
@@ -63,6 +65,7 @@ import { symbolRoutes, watchlistRoutes } from "./engine/watchlist-routes.ts";
 import { AppError } from "./errors.ts";
 import { Files } from "./files.ts";
 import { GoogleAuth } from "./google-auth.ts";
+import { backgroundFailure } from "./log.ts";
 import { getMarketDataHealth } from "./market-data-health.ts";
 import { applyModel, isOfferedModel } from "./models.ts";
 import { resolveTaskNotifications } from "./notifications.ts";
@@ -161,6 +164,30 @@ function withDeadline<T>(work: Promise<T>, label: string): Promise<T> {
       },
     );
   });
+}
+
+/**
+ * 把本地留存的两份副本合成一份「云端缺哪些就补哪些」的补充列表。
+ *
+ * 两份来源各有短板，合起来才稳：
+ * - 实时归档：一轮结束时写下的完整正文，最可靠；但本次修复前助手回复从没被归档过。
+ * - 回放窗口重建：把窗口里还留着的增量事件拼回正文，能救回「归档当时还没修好」的那条；
+ *   但它只保留最近的 2000 条事件，长回复的头部可能已被裁掉，是不完整的副本。
+ *
+ * 同一 messageId 以归档为准，窗口重建只补归档没有的 id。同一 id 覆盖写不会产生副本。
+ */
+function recoverThreadMessages(
+  archived: readonly ArchivedMessage[],
+  rebuilt: readonly { id: string; role: "assistant"; text: string; at?: string }[],
+): RecoveredMessage[] {
+  const byId = new Map<string, RecoveredMessage>();
+  for (const item of rebuilt)
+    if (item.text)
+      byId.set(item.id, { id: item.id, role: item.role, text: item.text, at: item.at });
+  for (const item of archived)
+    if (item.text)
+      byId.set(item.id, { id: item.id, role: item.role, text: item.text, at: item.at });
+  return [...byId.values()];
 }
 
 /**
@@ -345,13 +372,33 @@ export async function createApp(
   // 单聊消息的永久归档：CopilotKit 只管运行与回放窗口，正文副本落在自有库（自动进 Supabase）。
   const conversationArchive = new ConversationArchive(db);
   const conversationHistory = new ConversationHistory(
-    async (owner, threadId) =>
-      (
-        await withDeadline(
+    async (owner, threadId) => {
+      // 三处读取互不依赖，并发发出：云端正文是主副本，本地归档与回放窗口只用来补
+      // 云端缺失的那一段（见 `mergeRecoveredMessages` / `recoverThreadMessages`）。
+      const [cloud, archived, rebuilt] = await Promise.all([
+        withDeadline(
           intelligence.getThreadMessages({ userId: owner, threadId }),
           "Loading conversation",
         )
-      ).messages,
+          .then((result) => result.messages)
+          // 线程在云端不存在（孤儿数据）或 id 非法（客户端占位 id，如 `local`）时按空
+          // 历史处理，交给下面的本地副本兜底；否则打开会话会整体 502。
+          .catch((error) => {
+            if (isMissingCloudThread(error)) return [];
+            throw error;
+          }),
+        // 本地副本自身失败不该连累正文：降级成「没有可补的」，别让打开会话整体失败。
+        conversationArchive.forThread(owner, threadId).catch((error) => {
+          backgroundFailure("conversation.history.archive", error);
+          return [];
+        }),
+        conversationStream.rebuiltMessages(owner, threadId).catch((error) => {
+          backgroundFailure("conversation.history.stream", error);
+          return [];
+        }),
+      ]);
+      return mergeRecoveredMessages(cloud, recoverThreadMessages(archived, rebuilt));
+    },
     async (owner, threadId) => (await conversationStream.status(owner, threadId)).lastEventId,
   );
   const runtime = makeRuntime(
@@ -387,24 +434,18 @@ export async function createApp(
   /**
    * 读取线程正文，并补上会话流记录的发送时间。
    *
-   * 正文由 Rich Threads 持久化、本身不带时间戳，所以每条回复下面的时间来自
-   * 本服务转发流事件时记下的第一次出现时间（见 `ConversationStream.messageTimes`）。
+   * 正文主副本由 Rich Threads 持久化、本身不带时间戳；当云端在被暂停/中断的 run 上
+   * 没落最终正文时，`conversationHistory` 会用本地留存副本补齐（见其 `read` 回调）。
+   * 每条回复下面的时间来自本服务转发流事件时记下的第一次出现时间
+   * （见 `ConversationStream.messageTimes`）。
    */
   const threadMessages = async (owner: string, threadId: string) => {
-    // 时间表（读本地会话流）与正文（读云端 Rich Threads）互不依赖，并发发出即可：
+    // 时间表（读本地会话流）与正文（读云端 + 本地副本）互不依赖，并发发出即可：
     // 串行会把一次跨区往返白加在「打开会话」的关键路径上（异地库实测 0.15~1.2 秒）。
     const times = conversationStream.messageTimes(owner, threadId);
     // 时间表只用于给回复补时间，失败不该连累正文；这里先挂一个兜底，避免未处理的 rejection。
     void times.catch(() => {});
-    let messages: Awaited<ReturnType<typeof conversationHistory.messages>>;
-    try {
-      messages = await conversationHistory.messages(owner, threadId);
-    } catch (error) {
-      // 线程在云端不存在（孤儿数据）或 id 非法（客户端占位 id，如 `local`）时按空历史处理，
-      // 否则打开会话/读上下文会整体 502，前端每次轮询都刷一条 PlatformRequestError。
-      if (isMissingCloudThread(error)) return [];
-      throw error;
-    }
+    const messages = await conversationHistory.messages(owner, threadId);
     return withMessageTimes(messages, await times);
   };
   // 启动时恢复上一次在 App 里选中的模型，让选择跨重启保留。

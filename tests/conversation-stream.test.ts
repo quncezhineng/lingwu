@@ -808,3 +808,35 @@ test("a complete HTTP AG-UI run is mirrored into the replayable SSE ledger", asy
     await rm(directory, { recursive: true, force: true });
   }
 });
+
+test("rebuiltMessages() reassembles chunked assistant text from the replay window", async () => {
+  // 真实模型只发 TEXT_MESSAGE_CHUNK，没有 START/END 也没有完整正文事件。云端在被暂停/
+  // 中断的 run 上不落最终正文时，历史接口靠这里从回放窗口把还留着的那段正文拼回来。
+  const stream = new ConversationStream(store(), { flushMs: 0 });
+  await stream.publish("owner-1", "thread-1", "run-1", runStarted());
+  await stream.publish("owner-1", "thread-1", "run-1", {
+    type: EventType.TEXT_MESSAGE_CHUNK,
+    messageId: "chunk-1",
+    delta: "逐字",
+  } as BaseEvent);
+  await stream.publish("owner-1", "thread-1", "run-1", {
+    type: EventType.TEXT_MESSAGE_CHUNK,
+    messageId: "chunk-1",
+    delta: "拼回",
+  } as BaseEvent);
+  // 工具调用等非文本事件不参与重建。
+  await stream.publish("owner-1", "thread-1", "run-1", {
+    type: EventType.TOOL_CALL_START,
+    toolCallId: "call-1",
+    toolCallName: "browse_web",
+  } as BaseEvent);
+  await stream.publish("owner-1", "thread-1", "run-1", runFinished());
+
+  const rebuilt = await stream.rebuiltMessages("owner-1", "thread-1");
+  assert.deepEqual(
+    rebuilt.map((message) => ({ id: message.id, role: message.role, text: message.text })),
+    [{ id: "chunk-1", role: "assistant", text: "逐字拼回" }],
+  );
+  // 时间取这条消息第一次出现在流里的时间，供回复下面显示。
+  assert.ok(rebuilt[0]?.at, "重建的回复要带上首字出现的时间");
+});

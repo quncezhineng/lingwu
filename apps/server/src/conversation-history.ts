@@ -74,6 +74,57 @@ export class ConversationHistory<T extends { id: string; role: string }> {
   }
 }
 
+/**
+ * 本地留存的一条单聊副本（实时归档或回放窗口重建）。
+ *
+ * 与云端消息的区别：云端是主副本，这里是「本地也留了一份」的补充——当云端在
+ * 「被暂停/中断」的 run 上没落最终正文时，用它把缺的回复补回来。
+ */
+export interface RecoveredMessage {
+  id: string;
+  role: "user" | "assistant";
+  text: string;
+  at?: string;
+}
+
+/** 从副本自带的 `at` 里取时间；拿不到返回 0（排到最前）。 */
+function recoveredTime(message: RecoveredMessage): number {
+  const at = message.at;
+  return typeof at === "string" && Number.isFinite(Date.parse(at)) ? Date.parse(at) : 0;
+}
+
+/**
+ * 把云端正文与本地留存副本合并。
+ *
+ * 背景：单聊正文由 CopilotKit Rich Threads 托管，但它在「被暂停/中断」的 run 上
+ * 不会持久化最终正文，历史接口于是缺一段回复。这里把本地留存的副本（实时归档 +
+ * 回放窗口重建）按 messageId 补进云端列表：
+ * - 只补云端没有的 id，绝不覆盖云端内容（云端始终是主副本）；
+ * - 补进来的按时间排在末尾，避免打乱云端已有顺序；
+ * - 同一 id 的多份副本由调用方先去重（见 app.ts 的 recoverThreadMessages）。
+ */
+export function mergeRecoveredMessages<T extends { id: string; role: string }>(
+  cloud: readonly T[],
+  recovered: readonly RecoveredMessage[],
+): T[] {
+  if (recovered.length === 0) return [...cloud];
+  const known = new Set(cloud.map((message) => message.id));
+  const extras = recovered
+    .filter((item) => item.text && !known.has(item.id))
+    .sort((a, b) => recoveredTime(a) - recoveredTime(b))
+    .map(
+      (item) =>
+        ({
+          id: item.id,
+          role: item.role,
+          content: item.text,
+          ...(item.at ? { metadata: { at: item.at } } : {}),
+        }) as unknown as T,
+    );
+  if (extras.length === 0) return [...cloud];
+  return [...cloud, ...extras];
+}
+
 export const historyQuery = z.object({
   limit: z.coerce.number().int().min(1).max(100).default(30),
   before: z.string().min(1).max(500).optional(),

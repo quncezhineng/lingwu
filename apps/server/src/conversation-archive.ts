@@ -1,5 +1,5 @@
 import { type BaseEvent, EventType } from "@ag-ui/core";
-import { type Observable, tap } from "rxjs";
+import { finalize, type Observable, tap } from "rxjs";
 import type { Store } from "./db.ts";
 import { backgroundFailure } from "./log.ts";
 
@@ -53,19 +53,37 @@ export function messageText(content: unknown): string {
 }
 
 /**
+ * 正在累积的一条助手回复。
+ *
+ * 真实模型（TanStack 转换器）只发 `TEXT_MESSAGE_CHUNK`，正文分散在成百上千个增量
+ * 事件里，既没有 START 也没有 END，所以必须自己攒起来、由「一轮结束」触发落库。
+ */
+interface Draft {
+  messageId: string;
+  text: string;
+  /** 这条回复第一次出现在流里的时间，用来当归档时间（不是「落库那一刻」）。 */
+  at: string;
+}
+
+/**
  * 单聊对话的归档旁路。
  *
  * 只读不改：不动事件、顺序或错误语义，也不参与模型上下文装配。任何一次落库失败
  * 都只记日志——归档是补充副本，不能因为它让正在进行的对话失败。
  */
 export class ConversationArchive {
-  /** 正在累积的助手消息：messageId → 已拼起来的正文。 */
-  private readonly drafting = new Map<string, string>();
+  /** 正在累积的助手消息：`owner\0threadId\0messageId` → 草稿。 */
+  private readonly drafting = new Map<string, Draft>();
 
   constructor(
     private readonly db: Store,
     private readonly now = () => new Date().toISOString(),
   ) {}
+
+  /** 草稿按 owner+threadId 隔离：不同线程并发跑 run 时不会互相把内容提前落库。 */
+  private key(owner: string, threadId: string, messageId: string) {
+    return `${owner}\u0000${threadId}\u0000${messageId}`;
+  }
 
   /**
    * 归档一条用户提问。
@@ -85,38 +103,84 @@ export class ConversationArchive {
   }
 
   /**
-   * 包一层 AG-UI 事件流：边转发边把助手正文拼起来，消息结束时落库。
+   * 包一层 AG-UI 事件流：边转发边把助手正文拼起来，一轮结束时落库。
    *
    * 用 `tap` 而不是再次订阅：底层 observable 只被订阅一次（订阅两次会重跑模型），
-   * 归档只是搭在既有管道上的旁路。
+   * 归档只是搭在既有管道上的旁路。再用 `finalize` 兜底：无论正常结束、出错还是被
+   * 取消（用户点了暂停/后台断开），都把这一轮还没落库的正文写进归档——被中断的 run
+   * 的正文正是最容易在别处丢失的一段。
    */
   observe(owner: string, threadId: string, source: Observable<BaseEvent>): Observable<BaseEvent> {
-    return source.pipe(tap((event) => this.consume(owner, threadId, event)));
+    return source.pipe(
+      tap((event) => this.consume(owner, threadId, event)),
+      finalize(() => void this.flush(owner, threadId)),
+    );
   }
 
   private consume(owner: string, threadId: string, event: BaseEvent) {
+    const type = event.type;
+    // RUN_FINISHED / RUN_ERROR 不带 messageId，但它们标志着一轮结束：先把这一轮
+    // 已累积的正文落库，避免「回复只活在内存里」。被暂停的 run 也会发 RUN_FINISHED。
+    if (type === EventType.RUN_FINISHED || type === EventType.RUN_ERROR) {
+      void this.flush(owner, threadId);
+      return;
+    }
     // `EventType` 是枚举，`event.type` 比较不会窄化联合类型；AG-UI 事件字段按项目
     // 惯例用可选断言取用（见 `ConversationStream.rememberTime`）。
     const messageId = (event as { messageId?: unknown }).messageId;
     if (typeof messageId !== "string" || !messageId) return;
-    if (event.type === EventType.TEXT_MESSAGE_START) {
-      this.drafting.set(messageId, "");
+    const key = this.key(owner, threadId, messageId);
+    if (type === EventType.TEXT_MESSAGE_START) {
+      this.drafting.set(key, { messageId, text: "", at: this.now() });
       return;
     }
-    if (event.type === EventType.TEXT_MESSAGE_CONTENT) {
+    if (type === EventType.TEXT_MESSAGE_CONTENT || type === EventType.TEXT_MESSAGE_CHUNK) {
       const delta = (event as { delta?: unknown }).delta;
-      // 个别提供方会先发 CONTENT 再发 START，缺 START 时按空串起头，避免丢正文。
-      this.drafting.set(
-        messageId,
-        (this.drafting.get(messageId) ?? "") + (typeof delta === "string" ? delta : ""),
-      );
+      // 真实模型只发 CHUNK，没有 START/END；个别提供方会先发 CONTENT 再发 START，
+      // 所以缺 START 时按空串起头，避免丢正文。两种增量事件一视同仁地累积。
+      const draft = this.drafting.get(key) ?? { messageId, text: "", at: this.now() };
+      draft.text += typeof delta === "string" ? delta : "";
+      this.drafting.set(key, draft);
       return;
     }
-    if (event.type === EventType.TEXT_MESSAGE_END) {
-      const text = this.drafting.get(messageId);
-      this.drafting.delete(messageId);
-      if (text) void this.persist(owner, threadId, messageId, "assistant", text);
+    if (type === EventType.TEXT_MESSAGE_END) {
+      const draft = this.drafting.get(key);
+      this.drafting.delete(key);
+      if (draft?.text)
+        void this.persist(owner, threadId, messageId, "assistant", draft.text, { at: draft.at });
     }
+  }
+
+  /**
+   * 把某个线程还没落库的助手正文写入归档。
+   *
+   * 在一轮结束时调用（RUN_FINISHED / RUN_ERROR，以及流关闭的兜底）。按线程过滤，
+   * 避免一条线程收尾时把另一条线程正在写的草稿提前落库。同一 messageId 覆盖写，
+   * 重复调用不会产生副本。
+   */
+  private async flush(owner: string, threadId: string): Promise<void> {
+    const prefix = `${owner}\u0000${threadId}\u0000`;
+    const jobs: Promise<boolean>[] = [];
+    for (const [key, draft] of [...this.drafting]) {
+      if (!key.startsWith(prefix)) continue;
+      this.drafting.delete(key);
+      if (draft.text)
+        jobs.push(
+          this.persist(owner, threadId, draft.messageId, "assistant", draft.text, { at: draft.at }),
+        );
+    }
+    await Promise.all(jobs);
+  }
+
+  /**
+   * 读某线程已归档的消息（按写入时间倒序）。
+   *
+   * 历史接口在云端 Rich Threads 缺正文时用它补齐——归档是本地永久副本，
+   * 比云端更早、更完整地留下过不少被中断 run 的正文。
+   */
+  async forThread(owner: string, threadId: string): Promise<ArchivedMessage[]> {
+    if (!owner || !threadId) return [];
+    return this.db.listByField<ArchivedMessage>(owner, ARCHIVE_KIND, "threadId", threadId);
   }
 
   /**
@@ -145,13 +209,14 @@ export class ConversationArchive {
     id: string,
     role: ArchivedMessage["role"],
     text: string,
-    extra?: Pick<ArchivedMessage, "backfilled">,
+    extra?: { backfilled?: true; at?: string },
   ): Promise<boolean> {
     try {
       // 回填的历史消息没有可靠时间，就不写 at（见 ArchivedMessage.at 的说明）。
+      // 实时归档优先用「正文第一次出现在流里的时间」，拿不到才退回当前时间。
       const record: ArchivedMessage = extra?.backfilled
         ? { id, threadId, role, text, backfilled: true }
-        : { id, threadId, role, text, at: this.now() };
+        : { id, threadId, role, text, at: extra?.at ?? this.now() };
       await this.db.put<ArchivedMessage>(owner, ARCHIVE_KIND, record);
       return true;
     } catch (error) {

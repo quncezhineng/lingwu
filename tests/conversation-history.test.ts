@@ -5,9 +5,11 @@ import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { CopilotKitIntelligence } from "@copilotkit/runtime/v2";
 import { createApp } from "../apps/server/src/app.ts";
+import { ARCHIVE_KIND } from "../apps/server/src/conversation-archive.ts";
 import {
   ConversationHistory,
   conversationHistoryPage,
+  mergeRecoveredMessages,
   withMessageTimes,
 } from "../apps/server/src/conversation-history.ts";
 import { createStore, type Store } from "../apps/server/src/db.ts";
@@ -86,6 +88,60 @@ test("reply times ride along on message metadata without disturbing stored messa
   // 上游已经带了时间就不要覆盖。
   const existing = [{ id: "assistant-2", role: "assistant", metadata: { at: "earlier" } }];
   assert.equal(withMessageTimes(existing, { "assistant-2": "later" })[0], existing[0]);
+});
+
+test("recovered copies fill only the cloud's missing ids, appended in time order", () => {
+  const cloud = [
+    { id: "user-1", role: "user", content: "盯住宏观数据" },
+    { id: "assistant-1", role: "assistant", content: "云端已有的回复" },
+  ];
+  const merged = mergeRecoveredMessages(cloud, [
+    // 云端已有此 id：本地副本绝不能覆盖云端内容。
+    {
+      id: "assistant-1",
+      role: "assistant",
+      text: "本地副本不得覆盖云端",
+      at: "2026-03-05T09:00:00.000Z",
+    },
+    // 云端缺失的两条：按时间排序追加到末尾；空正文不入列。
+    {
+      id: "assistant-3",
+      role: "assistant",
+      text: "较晚的最终正文",
+      at: "2026-03-05T10:00:00.000Z",
+    },
+    {
+      id: "assistant-2",
+      role: "assistant",
+      text: "较早的最终正文",
+      at: "2026-03-05T08:00:00.000Z",
+    },
+    { id: "assistant-empty", role: "assistant", text: "", at: "2026-03-05T11:00:00.000Z" },
+  ]);
+  assert.deepEqual(merged, [
+    cloud[0],
+    cloud[1],
+    {
+      id: "assistant-2",
+      role: "assistant",
+      content: "较早的最终正文",
+      metadata: { at: "2026-03-05T08:00:00.000Z" },
+    },
+    {
+      id: "assistant-3",
+      role: "assistant",
+      content: "较晚的最终正文",
+      metadata: { at: "2026-03-05T10:00:00.000Z" },
+    },
+  ]);
+  // 没有可补的（id 已被云端覆盖、正文为空）时原样返回，不打乱顺序。
+  assert.deepEqual(
+    mergeRecoveredMessages(cloud, [
+      { id: "assistant-1", role: "assistant", text: "x" },
+      { id: "assistant-empty", role: "assistant", text: "" },
+    ]),
+    cloud,
+  );
 });
 
 test("pages share one cloud snapshot, scoped by owner and invalidated by new events or expiry", async () => {
@@ -236,4 +292,39 @@ test("legacy pagination preserves the full transcript for subsequent saves", asy
     (await db.get<{ messages: unknown[] }>("local-user", "conversations", "default"))?.messages,
     messages,
   );
+});
+
+test("a reply the cloud dropped is recovered from the local archive", async (t) => {
+  const threadId = "recovered-thread";
+  const cloud = [
+    { id: "u-cloud", role: "user", content: "盯住未来一段时间的宏观数据" },
+    { id: "a-cloud", role: "assistant", content: "好的，我先查清公布日历和最新预期" },
+    { id: "tool-cloud", role: "tool", toolCallId: "call-cloud", content: "搜索结果" },
+  ];
+  t.mock.method(CopilotKitIntelligence.prototype, "getThreadMessages", async () => ({
+    messages: cloud,
+  }));
+  // 云端在被暂停/中断的 run 上不会落最终正文；本地归档留了一份（这正是修复的落点）。
+  await db.put("local-user", ARCHIVE_KIND, {
+    id: "a-dropped",
+    threadId,
+    role: "assistant",
+    text: "CPI 与 PPI 公布日历已整理，预期差可能推高利率与汇率波动。",
+    at: "2026-03-05T08:00:00.000Z",
+  });
+
+  const response = await server.app.request(`/api/conversation/threads/${threadId}/messages`, {
+    headers: headers(),
+  });
+  assert.equal(response.status, 200);
+  const body = (await response.json()) as {
+    messages: Array<{ id: string; role: string; content?: unknown; metadata?: { at?: string } }>;
+  };
+  // 云端已有的消息原样保留、顺序不变；补进来的正文追加到末尾，并带上归档时间。
+  assert.deepEqual(body.messages.slice(0, 3), cloud);
+  const recovered = body.messages.at(-1);
+  assert.equal(recovered?.id, "a-dropped");
+  assert.equal(recovered?.role, "assistant");
+  assert.equal(recovered?.content, "CPI 与 PPI 公布日历已整理，预期差可能推高利率与汇率波动。");
+  assert.equal(recovered?.metadata?.at, "2026-03-05T08:00:00.000Z");
 });

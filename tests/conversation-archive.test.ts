@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { EventType } from "@ag-ui/core";
-import { lastValueFrom, of } from "rxjs";
+import { type BaseEvent, EventType } from "@ag-ui/core";
+import { lastValueFrom, of, Subject } from "rxjs";
 import {
   ARCHIVE_KIND,
   type ArchivedMessage,
@@ -148,4 +148,52 @@ test("backfill skips tool messages, empty content and reruns safely", async () =
   const all = await db.list<ArchivedMessage>("alice", ARCHIVE_KIND);
   assert.equal(all.length, 1);
   assert.equal(all[0]?.id, "dup-1");
+});
+
+test("chunked replies (no start or end) are archived when the run finishes", async () => {
+  // 真实模型只会发 TEXT_MESSAGE_CHUNK：正文分散在成百上千个增量里，既没有 START
+  // 也没有 END。归档必须自行累积，并在 RUN_FINISHED 时落库，否则助手回复一份都存不下。
+  const db = await createStore();
+  const archive = new ConversationArchive(db);
+  await lastValueFrom(
+    archive.observe(
+      "alice",
+      "thread-chunk",
+      of(
+        { type: EventType.TEXT_MESSAGE_CHUNK, messageId: "a-chunk", delta: "逐字" } as const,
+        { type: EventType.TEXT_MESSAGE_CHUNK, messageId: "a-chunk", delta: "输出" } as const,
+        { type: EventType.RUN_FINISHED, threadId: "thread-chunk", runId: "run-1" } as const,
+      ),
+    ),
+  );
+  const saved = await waitFor(() => db.get<ArchivedMessage>("alice", ARCHIVE_KIND, "a-chunk"));
+  assert.equal(saved.role, "assistant");
+  assert.equal(saved.text, "逐字输出");
+  assert.ok(saved.at, "归档要带时间戳");
+});
+
+test("a run that never finishes is still archived when the stream is unsubscribed", async () => {
+  // 用户点了暂停 / 后台断开：流被取消时既没有 RUN_FINISHED 也没有 TEXT_MESSAGE_END，
+  // 只能靠 finalize 兜底，把这一段最容易丢失的正文写进归档。
+  const db = await createStore();
+  const archive = new ConversationArchive(db);
+  const source = new Subject<BaseEvent>();
+  const subscription = archive.observe("alice", "thread-paused", source).subscribe();
+  source.next({ type: EventType.TEXT_MESSAGE_CHUNK, messageId: "a-paused", delta: "被暂停" });
+  source.next({ type: EventType.TEXT_MESSAGE_CHUNK, messageId: "a-paused", delta: "的回复" });
+  subscription.unsubscribe();
+  const saved = await waitFor(() => db.get<ArchivedMessage>("alice", ARCHIVE_KIND, "a-paused"));
+  assert.equal(saved.text, "被暂停的回复");
+});
+
+test("forThread() returns only the copies of the requested thread", async () => {
+  const db = await createStore();
+  const archive = new ConversationArchive(db);
+  await archive.userMessage("alice", "thread-a", { id: "u-a", content: "线程 A 的提问" });
+  await archive.userMessage("alice", "thread-b", { id: "u-b", content: "线程 B 的提问" });
+  const found = await archive.forThread("alice", "thread-a");
+  assert.deepEqual(
+    found.map((message) => message.id),
+    ["u-a"],
+  );
 });

@@ -6,7 +6,7 @@ import { Text } from "./app-text";
 import { useComputerDraft } from "./computer-drafts";
 import { DesktopStream } from "./desktop-stream";
 import { useTranslation } from "./i18n";
-import { Monitor, Play } from "./icons";
+import { Monitor } from "./icons";
 import { Button, Card, colors, ErrorNotice, s } from "./ui";
 import { useWorkspace } from "./workspace";
 
@@ -25,8 +25,9 @@ function parse(result: unknown) {
   }
 }
 
-/** Chat card for the agent's use_desktop tool: the live desktop on web, the latest
- * screenshot on native, or an offline notice with Start when the computer is stopped. */
+/** Chat card for the agent's use_desktop tool: the live desktop on web or the latest
+ * screenshot on native. It only appears while the computer is running; when it is
+ * stopped the entry moves to the floating header's Agent computer button. */
 export function DesktopToolCard({
   result,
   live = false,
@@ -44,12 +45,11 @@ export function DesktopToolCard({
   const value = parse(result);
   const [snapshot, setSnapshot] = useState<ComputerSnapshot>();
   const [error, setError] = useState("");
-  const [starting, setStarting] = useState(false);
   // Older cards never ask for the stream, so a long thread mounts one VNC session.
   // Poll only the newest card, including changes from the Desktop tab and idle pauses.
-  // `loading` re-checks after a step; `starting` prevents an older poll undoing Start.
+  // `loading` re-checks after a step.
   useEffect(() => {
-    if (!latest || starting) return;
+    if (!latest) return;
     let alive = true,
       pending = false;
     const refresh = async () => {
@@ -78,19 +78,10 @@ export function DesktopToolCard({
       clearInterval(interval);
       subscription.remove();
     };
-  }, [api, latest, loading, starting, snapshot?.status]);
+  }, [api, latest, loading, snapshot?.status]);
   const running = snapshot?.status === "running";
-  async function start() {
-    setStarting(true);
-    setError("");
-    try {
-      setSnapshot(await api.request<ComputerSnapshot>("/api/computer/start", {}));
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-    } finally {
-      setStarting(false);
-    }
-  }
+  // 桌面卡片只在电脑运行时出现在对话流里；离线时改由悬浮顶栏的「智能体电脑」入口进入。
+  if (latest && !running) return null;
   return (
     <Card
       style={{
@@ -117,14 +108,7 @@ export function DesktopToolCard({
         {loading && <ActivityIndicator size="small" color={colors.primary} />}
       </View>
       <ErrorNotice error={value?.error || error} />
-      {latest && snapshot && !running ? (
-        <View style={{ backgroundColor: colors.tertiary, borderRadius: 11, padding: 16, gap: 10 }}>
-          <Text style={s.small}>{t("tools.computerOffline")}</Text>
-          <Button small icon={Play} disabled={starting} onPress={() => void start()}>
-            {starting ? t("tools.starting") : t("tools.startComputer")}
-          </Button>
-        </View>
-      ) : latest && running ? (
+      {latest && running ? (
         Platform.OS === "web" ? (
           <DesktopStream running />
         ) : (

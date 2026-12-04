@@ -5,6 +5,21 @@
 
 ## 变更记录
 
+### 2026-12-05 · 悬浮顶栏新增「智能体电脑」入口，对话桌面卡片改为仅运行时显示
+
+**背景**
+
+用户选中对话流里的「桌面」卡片，希望把智能体电脑的入口从对话里移到悬浮顶栏、放在智能体名称胶囊旁，点一下就能打开智能体电脑页面；并希望对话流里的「桌面」卡片只在电脑运行时出现，离线时不再占用对话空间。
+
+**改动**
+
+- [agent-floating-header.tsx](../apps/mobile/src/agent-floating-header.tsx)：智能体名称胶囊右侧紧挨一个「智能体电脑」入口按钮（`testID="agent-floating-computer"`，`Monitor` 图标 + 右上角状态圆点）。点击 `open({ type: "computer" })` 打开智能体电脑页。胶囊与入口按钮作为一组水平居中（左右各留等宽空位），按钮为圆形（`radius.full`）：桌面端 36 圆形描边按钮，手机端 44 圆形毛玻璃按钮；状态圆点与无障碍标签复用现有 `computer.entryAccessibilityLabel` 与 `computerStatus()`（浏览器连接 + 活跃会话）。右上角连接状态小点：已连接为绿色（`colors.success`）、未连接为灰色（`colors.disabled`），并加一圈纸色描边让圆点从按钮灰色描边上浮出来，两种状态都能一眼看清。
+- [desktop-tool-card.tsx](../apps/mobile/src/desktop-tool-card.tsx)：桌面卡片只在电脑运行时渲染（`if (latest && !running) return null`）。移除卡片内的离线提示与「启动电脑」按钮——离线时改由顶栏入口进入电脑页启动。保留 `/api/computer` 轮询，仅用于判断卡片是否展示与挂载桌面流。
+
+**验证**
+
+- `npx tsc --noEmit`（apps/mobile）通过。
+
 ### 2026-12-04 · 资料库文件卡片：移除「投入分析」按钮 + 右下角显示生成时间
 
 **背景**
@@ -7744,3 +7759,27 @@ Render Blueprint 部署时若 `TOKEN_ENCRYPTION_KEY` 使用 `generateValue: true
 - 停更基金（如 `000930.OF`）不再让整份简报变 partial；用户后续自行从自选移除。若 AKShare 亦取不到净值，该标的仅落入 `unavailable` 温和提示，不影响指数完整度。
 - 测试：更新 [finance-db.test.ts](../tests/finance-db.test.ts) 会话日期断言（宽限期后取今日、基金滞后 2 日）、补 `.OF`→CN 与基金净值路由用例、新增「指数缺失才 partial」用例；顺带修复 `finance-db.test.ts` 因未注入服务端时钟而随真实日期漂移的历史脆弱用例。
 - 验证：`pnpm typecheck`、`pnpm lint`（仅历史告警）、`pnpm test` 1358/1358 通过。
+
+### 2026-12-05 · 对话历史：助手回复正文丢失修复（归档实时化 + 历史接口本地兜底）
+
+**背景**
+
+用户在单聊里选中一条助手回复，发现只剩开头的过渡句与两个已完成的联网搜索工具卡，**最终的分析正文整段不见**。对照 [对话历史数据存储架构.md](对话历史数据存储架构.md) §3 排查，坐实三处叠加原因：
+
+- **实时归档认错事件类型**：[conversation-archive.ts](../apps/server/src/conversation-archive.ts) 只认 `TEXT_MESSAGE_START`/`CONTENT`/`END`，而真实模型（TanStack 转换器）**只发 `TEXT_MESSAGE_CHUNK`、既无 START 也无 END**，助手回复**从未被归档**（自有库统计：助手 116 条全是 `backfilled`，用户 79 条多为实时）。
+- **回放窗口顶满**：该线程 `conversation-streams` 的 `events=2000`（顶到上限），几乎全是同一 messageId 的 CHUNK，拼回正文时首字已被挤出，只剩 3291 字的残缺副本。
+- **云端在被暂停/中断的 run 上不持久化最终正文**：这轮疑似被中断，`getThreadMessages` 81 条里根本没有该 messageId，正文无处可寻。
+
+**处理**
+
+- **归档实时化**（[conversation-archive.ts](../apps/server/src/conversation-archive.ts#L113-L184)）：把 `TEXT_MESSAGE_CHUNK` 与 `TEXT_MESSAGE_CONTENT` 一视同仁地累积（缺 START 时按空串起头，避免丢正文）；用 `finalize` 兜底，在 `RUN_FINISHED`/`RUN_ERROR` 与流关闭（暂停/取消/断开）时都把这一轮正文落库；草稿按 `owner\0threadId\0messageId` 隔离，收尾时只落本线程。
+- **历史接口本地兜底**：新增 [`ConversationStream.rebuiltMessages()`](../apps/server/src/engine/stream.ts#L497-L539) 从回放窗口重建助手正文；新增 [`mergeRecoveredMessages()`](../apps/server/src/conversation-history.ts#L96-L126) 只补云端缺失的 id、绝不覆盖云端、按时间追加到末尾；[app.ts](../apps/server/src/app.ts#L374-L403) 的 `ConversationHistory.read` 改为并发读「云端 + `conversationArchive.forThread` + `rebuiltMessages`」再合并（云端缺失/线程不存在时按空历史，交给本地副本兜底）。合并放在 `read` 回调内，复用原有「版本号 + 30 秒快照」缓存。
+- **文档同步**：[对话历史数据存储架构.md](对话历史数据存储架构.md) §3.1 / §3.2 / §3.3 / §5 / §7 / §8。
+
+**注意事项**
+
+- 存量正文：修复前从未归档、且已被挤出回放窗口的助手回复本就无副本，无法追回；回放窗口里还留着的那轮可用 `rebuiltMessages` 部分重建（长回复头部可能已缺）。
+- 归档是纯旁路：落库失败只记 `conversation.history.archive` 日志，绝不影响正在进行的对话；本地副本读取失败降级为「没有可补的」，不让打开会话整体失败。
+- 测试：新增 [conversation-archive.test.ts](../tests/conversation-archive.test.ts)（CHUNK 落库 / `finalize` 兜底 / `forThread` 隔离）、[conversation-stream.test.ts](../tests/conversation-stream.test.ts)（`rebuiltMessages` 重建）、[conversation-history.test.ts](../tests/conversation-history.test.ts)（`mergeRecoveredMessages` 纯函数 + 端到端恢复）。
+- 验证：`pnpm typecheck`、`pnpm lint`、`pnpm test` 1373/1373 通过。
+

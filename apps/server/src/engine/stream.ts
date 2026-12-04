@@ -495,6 +495,50 @@ export class ConversationStream {
   }
 
   /**
+   * 从回放窗口重建助手正文（messageId → 文本）。
+   *
+   * 真实模型只发 `TEXT_MESSAGE_CHUNK`，正文分散在成百上千个增量事件里；窗口里还留着
+   * 的那部分可以直接拼回一条回复。用途：云端 Rich Threads 在「被暂停/中断」的 run 上
+   * 不会持久化最终正文，此时历史接口用这里的副本把缺失的回复补回来。
+   *
+   * 只认助手文本增量（`TEXT_MESSAGE_CHUNK` / `TEXT_MESSAGE_CONTENT`）；工具调用等
+   * 其它事件不参与。返回按消息第一次出现排序（即事件的先后顺序）。
+   */
+  async rebuiltMessages(
+    owner: string,
+    threadId: string,
+  ): Promise<Array<{ id: string; role: "assistant"; text: string; at?: string }>> {
+    const state = await this.ensure(owner, threadId);
+    const drafts = new Map<string, { text: string; at?: string }>();
+    for (const item of state.events) {
+      const event = item.event as {
+        type: BaseEvent["type"];
+        messageId?: unknown;
+        delta?: unknown;
+        role?: unknown;
+      };
+      if (
+        event.type !== EventType.TEXT_MESSAGE_CHUNK &&
+        event.type !== EventType.TEXT_MESSAGE_CONTENT
+      )
+        continue;
+      const messageId = event.messageId;
+      if (typeof messageId !== "string" || !messageId) continue;
+      // 事件可能显式带 role；只收助手，别的角色（如未来扩展的旁白）不在这里重建。
+      if (typeof event.role === "string" && event.role !== "assistant") continue;
+      const draft = drafts.get(messageId) ?? { text: "", at: state.times[messageId] ?? item.ts };
+      draft.text += typeof event.delta === "string" ? event.delta : "";
+      drafts.set(messageId, draft);
+    }
+    return [...drafts].map(([id, draft]) => ({
+      id,
+      role: "assistant" as const,
+      text: draft.text,
+      at: draft.at,
+    }));
+  }
+
+  /**
    * 记下一条不会出现在事件流里的消息的时间（用户提问）。
    *
    * 用户消息只在 `RunAgentInput.messages` 里出现，没有对应的 AG-UI 事件，
