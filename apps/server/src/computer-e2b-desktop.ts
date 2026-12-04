@@ -39,6 +39,9 @@ export interface DesktopInfo {
   endAt: Date;
   metadata: Record<string, string>;
   lifecycle?: { onTimeout: string; autoResume: boolean };
+  /** Public-traffic setting of the sandbox. Undefined means the control plane
+   * did not report it; treated as not-public so the desktop stream works. */
+  network?: { allowPublicTraffic?: boolean };
 }
 export interface DesktopHandle {
   wait(): Promise<{ exitCode: number }>;
@@ -76,6 +79,8 @@ export interface DesktopDriver {
   create(template: string, metadata: Record<string, string>): Promise<string>;
   /** Filesystem-only pause: every process ends and the disk persists. */
   pause(sandboxId: string): Promise<void>;
+  /** Permanently delete a sandbox, including its disk. */
+  delete(sandboxId: string): Promise<void>;
   /** Connect, resuming a paused sandbox, and set its idle timeout. */
   connect(sandboxId: string, timeoutMs: number): Promise<DesktopBox>;
 }
@@ -105,6 +110,12 @@ export function e2bDesktopDriver(config: Config, load = sdk): DesktopDriver {
         metadata,
         timeoutMs: idleMs,
         resolution,
+        // The desktop stream is opened in a browser iframe, which cannot send the
+        // `e2b-traffic-access-token` header that private sandboxes require. New E2B
+        // projects default to private traffic (since 2026-10-30), so new sandboxes
+        // would return 403 on the noVNC URL. Allow public traffic here; the noVNC
+        // stream itself is still gated by `requireAuth` with a one-time password.
+        network: { allowPublicTraffic: true },
         lifecycle: { onTimeout: { action: "pause", keepMemory: false }, autoResume: false },
       });
       return box.sandboxId;
@@ -113,6 +124,11 @@ export function e2bDesktopDriver(config: Config, load = sdk): DesktopDriver {
       const { Sandbox } = await load();
       // Static pause: connect() would resume a box that is already paused.
       await Sandbox.pause(sandboxId, { ...opts(), keepMemory: false });
+    },
+    async delete(sandboxId) {
+      const { Sandbox } = await load();
+      // Sandbox.kill sends a DELETE request, permanently removing the sandbox.
+      await Sandbox.kill(sandboxId, opts());
     },
     async connect(sandboxId, timeoutMs) {
       const { CommandExitError, Sandbox } = await load();
@@ -432,7 +448,16 @@ export class E2BDesktopComputer {
     this.handles.delete(id);
   }
   async start(labels: Record<string, string>) {
-    const existing = await this.inspect(labels);
+    let existing = await this.inspect(labels);
+    // A sandbox created before public traffic was enabled refuses browser access
+    // to the noVNC stream (403 MISSING TRAFFIC ACCESS TOKEN). Recreate it so the
+    // new sandbox is created with allowPublicTraffic: true.
+    if (existing && existing.network?.allowPublicTraffic !== true) {
+      const oldId = existing.sandboxId;
+      await this.control(() => this.driver.delete(oldId));
+      this.forget(oldId);
+      existing = undefined;
+    }
     const id = existing
       ? existing.sandboxId
       : await this.control(() => this.driver.create(this.template(), labels));

@@ -5,6 +5,38 @@
 
 ## 变更记录
 
+### 2026-12-04 · E2B 桌面流 403 修复：显式开启公网流量并自动重建私有沙箱
+
+**现象**
+
+部署到 Render 后，前端点击「启动智能体电脑」，桌面 iframe 显示 E2B 错误：
+
+```
+403 FORBIDDEN
+MISSING TRAFFIC ACCESS TOKEN
+The sandbox iymbbc6axd53wy13srte7 requires a traffic access token.
+The e2b-traffic-access-token header is missing.
+```
+
+**根因**
+
+E2B 从 2026-10-30 起，新建项目默认开启**私有沙箱流量**。私有沙箱要求所有访问沙箱公网 URL 的请求（如 noVNC VNC 流的 6080 端口）都带 `e2b-traffic-access-token` 请求头。但桌面流是通过浏览器 iframe 嵌入的，**浏览器无法为 iframe 请求附加自定义头**，于是 noVNC 页面返回 403。
+
+已存在的沙箱 `iymbbc6axd53wy13srte7` 是在新默认值下创建的私有沙箱。
+
+**改动**（[computer-e2b-desktop.ts](../apps/server/src/computer-e2b-desktop.ts)）
+
+- `Sandbox.create` 显式传入 `network: { allowPublicTraffic: true }`，新建沙箱即开启公网流量。noVNC 流本身仍用一次性密码保护（`requireAuth: true` + `authKey`），开启公网流量不降低安全性。
+- `start()` 检测已有沙箱的 `network.allowPublicTraffic !== true` 时，先 `Sandbox.kill(sandboxId)` 删除旧沙箱，再用 `allowPublicTraffic: true` 重建，自动处理已存在的私有沙箱。
+- `DesktopDriver` 接口新增 `delete(sandboxId): Promise<void>`，由 `Sandbox.kill` 实现（SDK 没有 `Sandbox.delete`，`kill` 即发送 HTTP DELETE `/sandboxes/{id}`）。
+- `DesktopInfo` 接口新增可选 `network?: { allowPublicTraffic?: boolean }` 字段。
+
+**验证**
+
+- `tests/computer-e2b-desktop.test.ts` 全部 42 例通过（fake 驱动补 `network: { allowPublicTraffic: true }` 默认值与 `delete` 方法）。
+- `tsc --noEmit` 通过。
+- 部署后需在前端**停止再启动一次电脑**，旧的私有沙箱会被自动删除并重建为公网沙箱。
+
 ### 2026-12-04 · 市场简报卡片丰富化：补齐 A 股 / 风险 / 大宗数据与「下一步关注什么」
 
 **背景**

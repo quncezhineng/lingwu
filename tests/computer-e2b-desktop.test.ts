@@ -67,6 +67,7 @@ function fake(
     infos: 0,
     create: [] as { template: string; metadata: Record<string, string> }[],
     pause: [] as string[],
+    deletes: [] as string[],
     connect: [] as { id: string; timeoutMs: number }[],
     keepAlive: [] as number[],
     run: [] as { command: string; options: DesktopRunOptions }[],
@@ -88,6 +89,7 @@ function fake(
       endAt: new Date(Date.now() + 15 * 60_000),
       metadata: { ...labels },
       lifecycle: { onTimeout: "pause", autoResume: false },
+      network: { allowPublicTraffic: true },
       ...info,
     });
     desktops.set(id, true);
@@ -188,6 +190,11 @@ function fake(
       calls.pause.push(id);
       (boxes.get(id) as DesktopInfo).state = "paused";
       desktops.set(id, false);
+    },
+    async delete(id) {
+      calls.deletes.push(id);
+      boxes.delete(id);
+      desktops.delete(id);
     },
     async connect(id, timeoutMs) {
       calls.connect.push({ id, timeoutMs });
