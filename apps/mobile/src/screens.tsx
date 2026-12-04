@@ -1772,7 +1772,7 @@ export function FilesScreen({
                         style={{
                           flexDirection: "row",
                           alignItems: "center",
-                          justifyContent: "flex-start",
+                          justifyContent: "flex-end",
                           gap: 6,
                         }}
                       >
@@ -1782,14 +1782,16 @@ export function FilesScreen({
                           size={compact ? 40 : 34}
                           onPress={() => void download(file)}
                         />
-                        <Button
-                          small
-                          icon={Sparkles}
-                          style={{ minHeight: compact ? 40 : 32 }}
-                          onPress={() => attachToChat([file.id])}
+                        {/* 智能体电脑等来源的产出件：右下角显示文件生成时间，避免文件名过长时元信息行被截断看不到时间。 */}
+                        <Text
+                          numberOfLines={1}
+                          style={[
+                            s.small,
+                            { color: colors.faint, flexShrink: 1, textAlign: "right" },
+                          ]}
                         >
-                          {t("screens.filesAnalyze")}
-                        </Button>
+                          {dateLabel(file.createdAt)} · {timeLabel(file.createdAt)}
+                        </Text>
                       </View>
                     )}
                   </View>
