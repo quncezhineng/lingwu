@@ -8,12 +8,14 @@ Use the repository's **Security → Report a vulnerability** form for private re
 
 LingWu supports two access models, chosen by configuration:
 
-- **User accounts** (set `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY`, `SUPABASE_SECRET_KEY`): every person registers and signs in with their own email and password. Credentials live in Supabase Auth (`auth.users`), LingWu signs its own 24-hour session token afterwards, and every workspace record is stored under that account's id. This is the multi-user mode.
+- **User accounts** (set `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY`, `SUPABASE_SECRET_KEY`): every person registers and signs in with their own email and password, or a verification code (Supabase email OTP). Credentials live in Supabase Auth (`auth.users`), LingWu signs its own standard JWT session token afterwards (TTL via `SESSION_TTL_MS`, default 7 days), and every workspace record is stored under that account's id. This is the multi-user mode.
 - **Shared access key** (no Supabase variables): one owner per deployment. `LINGWU_ACCESS_KEY` is a single secret; anyone holding it acts as that owner. It is not account authentication, so do not hand it out as a per-person login.
+
+Session tokens are signed with `SESSION_SIGNING_KEY` (at least 32 characters; generate with `openssl rand -base64 32`). Set it explicitly so login sessions survive rebuilds and are not derived from disk state; when unset, development falls back to a `DATA_DIR/session-signing-key` file.
 
 Sample mode binds to loopback and contains fictional data. Use HTTPS and restricted network access for a remote live deployment.
 
-The API holds provider credentials. Google tokens are encrypted at rest; short-lived signed URLs grant file and browser-console access. Protect `.env`, `.lingwu`, database backups, and browser profiles as private data. A signed URL is a credential until it expires.
+The API holds provider credentials, including the authoritative financial database key (`FINANCEDB_API_BASE` / `FINANCEDB_API_KEY`) used by the market-data and research tools. Google tokens are encrypted at rest; short-lived signed URLs grant file and browser-console access. Protect `.env`, `.lingwu`, database backups, and browser profiles as private data. A signed URL is a credential until it expires.
 
 The browser worker must remain private and require its own random token. It runs persistent Chromium with application-enforced public-network checks. Playwright disables Chromium's internal sandbox by default; this is not a full desktop VM or a security boundary for hostile tenants. The browser Docker image reduces host access but does not establish kernel-enforced network isolation. See [worker boundaries](apps/worker/README.md).
 

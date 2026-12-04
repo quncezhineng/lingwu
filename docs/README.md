@@ -64,6 +64,8 @@ LingWu（灵悟）是面向个人投资者的 AI 投研智能体。它把行情�
 | [多 Agent 记忆系统](PRD-多Agent记忆系统.md) | 投研术语化记忆与多 Agent 隔离 |
 | [OpenBot 对标](PRD-LingWu-openbot对标借鉴.md) | 外部架构参考与取舍 |
 | [OpenDots 对比分析](OpenDots-对比分析与借鉴建议.md) | 通用 AI 工作台对比、借鉴点与不建议照搬项 |
+| [8P 进化](PRD-灵悟-个人投研智能体-8P进化.md) | 投研闭环、事件驱动与跟踪计划的演进方向 |
+| [主动服务与信任架构](PRD-灵悟-主动服务与信任架构.md) | 主动服务、判级可信与降噪偏好 |
 | [功能清单](FEATURES.md) | 通用 Agent 能力与剩余扩展 |
 | [UI 规格](UI-SPEC-D1-D2-观察列表与市场简报.md) | 观察列表与市场简报界面 |
 
@@ -79,6 +81,7 @@ LingWu（灵悟）是面向个人投资者的 AI 投研智能体。它把行情�
 | [2026-11-18 群聊变更](channel-changes-2026-11-18.md) | `8b9f8f6` 的发言、换组长、工具、四拍、气泡、工作过程与分页 |
 | [2026-11-19 群聊变更](channel-changes-2026-11-19.md) | 圈人后的 ASSIGN/ANSWER，以及组员并行开口 |
 | [2026-12-03 变更](changes-2026-12-03.md) | 分析优先读权威金融库，行情按缓存、权威库、Yahoo、AKShare 回退 |
+| [2026-12-04 变更](changes-2026-12-04.md) | 权威金融库通用数据集工具对、E2B 桌面流 403 修复 |
 | [Rich Threads](RICH-THREADS.md) | CopilotKit Intelligence 配置 |
 | [交互设计](EXPERIENCE.md) | 对话行为、卡片、反馈与边界 |
 | [OpenBot 集成契约](OPENBOT-INTEGRATION.md) | 适配器、身份与范围 |
