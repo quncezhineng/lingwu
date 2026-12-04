@@ -9,7 +9,7 @@ Your personal investment research agent — with a browser, terminal, files, and
 提出目标，跟随计划，审核动作，最后拿到可复核的成果。
 基于 CopilotKit React Native 构建，覆盖 iOS、Android 与 Web。
 
-[快速开始](#快速开始) · [项目介绍](#项目介绍) · [演示](#演示) · [功能](#功能) · [架构](#架构) · [Wiki](docs/WIKI.md) · [文档](docs/README.md) · [English](README.md) · [贡献指南](CONTRIBUTING.md)
+[快速开始](#快速开始) · [项目介绍](#项目介绍) · [功能](#功能) · [架构](#架构) · [Wiki](docs/WIKI.md) · [文档](docs/README.md) · [English](README.md) · [贡献指南](CONTRIBUTING.md)
 
 [![CI](https://github.com/quncezhineng/lingwu/actions/workflows/ci.yml/badge.svg)](https://github.com/quncezhineng/lingwu/actions/workflows/ci.yml)
 [![MIT license](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
