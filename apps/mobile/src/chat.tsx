@@ -106,7 +106,6 @@ import {
   useConversationStream,
   verifyDrafts,
 } from "./conversation-stream";
-import { DesktopToolCard } from "./desktop-tool-card";
 import { ComposerAttachments, FilePickerSheet } from "./file-picker";
 import { pickAndUploadFile } from "./file-upload";
 import { type TranslationKey, useTranslation } from "./i18n";
@@ -271,14 +270,14 @@ export function WorkspaceTools() {
       </ToolStep>
     ),
   });
+  // 智能体电脑的桌面卡片不再出现在对话流里：入口已统一到悬浮顶栏的「智能体电脑」按钮，
+  // 这里只保留一条可展开的「步骤」记录，不再渲染桌面预览卡片。
   useRenderTool({
     name: "use_desktop",
     description: "Show the agent working on the computer's desktop",
     parameters: displayParameters,
-    render: ({ toolCallId, args, result, status }) => (
-      <ToolStep tool="use_desktop" args={args} result={result} status={status} defaultOpen>
-        <DesktopToolCard toolCallId={toolCallId} result={result} loading={status !== "complete"} />
-      </ToolStep>
+    render: ({ args, result, status }) => (
+      <ToolStep tool="use_desktop" args={args} result={result} status={status} />
     ),
   });
   useRenderTool({
@@ -1532,10 +1531,6 @@ export function ChatScreen({
       longformByMessage.set(artifact.messageId, artifact);
     }
   }
-  const latestDesktop = messages
-    .flatMap((m) => readableToolCalls(m))
-    .filter((call) => call.function.name === "use_desktop")
-    .at(-1)?.id;
   const replying = busy || agent.isRunning || syncing;
   const renderedCount = visible.length + extraDrafts.length;
   const wideEmpty = !hideHeader && windowWidth >= 1180;
@@ -2209,18 +2204,6 @@ export function ChatScreen({
               </View>
             </View>
           ))}
-          {!!latestDesktop && (
-            <DesktopToolCard
-              live
-              toolCallId={latestDesktop}
-              result={
-                messages.find(
-                  (message) => message.role === "tool" && message.toolCallId === latestDesktop,
-                )?.content
-              }
-              loading={replying}
-            />
-          )}
           {!richThreads && (
             <>
               {(w.files.some((file) => file.parentId) ||

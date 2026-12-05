@@ -1,5 +1,6 @@
-import { useState } from "react";
-import { Pressable, View } from "react-native";
+import { useEffect, useState } from "react";
+import { AppState, Pressable, View } from "react-native";
+import type { ComputerSnapshot } from "../../../packages/domain/src/computer";
 import { agentLayout } from "./agent-layout";
 import { AgentOrb } from "./agent-orb";
 import type { AgentAvatarId } from "./agent-space-model";
@@ -52,7 +53,7 @@ export function AgentFloatingHeader({
   onIdentity: () => void;
 }) {
   const { t } = useTranslation();
-  const { workspace, open } = useWorkspace();
+  const { workspace, api, open } = useWorkspace();
   const isChannel = channelName != null;
   const displayName = isChannel ? channelName : name;
   const label = isChannel ? displayName : role ? `${name} · ${role}` : name;
@@ -63,6 +64,36 @@ export function AgentFloatingHeader({
   );
   const activeBrowsers = workspace.browsers.filter((browser) => browser.status === "active").length;
   const computerState = computerStatus(available, activeBrowsers);
+  // 连接小点区分「已启动」与「未启动」：worker 可达并不等于电脑已启动，
+  // 所以轮询 /api/computer，只有 status === "running" 才点亮绿点。
+  const [snapshot, setSnapshot] = useState<ComputerSnapshot>();
+  useEffect(() => {
+    let alive = true;
+    let pending = false;
+    const refresh = async () => {
+      if (pending || AppState.currentState !== "active") return;
+      pending = true;
+      try {
+        const next = await api.request<ComputerSnapshot>("/api/computer");
+        if (alive) setSnapshot(next);
+      } catch {
+        // 轮询失败保持上一次状态，避免把网络抖动误判成「未启动」。
+      } finally {
+        pending = false;
+      }
+    };
+    void refresh();
+    const interval = setInterval(() => void refresh(), 5000);
+    const subscription = AppState.addEventListener("change", (state) => {
+      if (state === "active") void refresh();
+    });
+    return () => {
+      alive = false;
+      clearInterval(interval);
+      subscription.remove();
+    };
+  }, [api]);
+  const running = snapshot?.status === "running";
   return (
     <View
       testID="agent-floating-header"
@@ -221,8 +252,9 @@ export function AgentFloatingHeader({
             }
           >
             <Monitor size={onBack ? 22 : 18} color={colors.muted} />
-            {/* 连接状态小点：已连接为绿色，未连接为灰色。外圈加一圈纸色描边，
-                让圆点从按钮的灰色描边上「浮」出来，两种状态都能一眼看清。 */}
+            {/* 启动状态小点：只有智能体电脑成功启动（status === "running"）才显示绿色，
+                未启动 / 已停止为灰色。外圈加一圈纸色描边，让圆点从按钮的灰色描边上
+                「浮」出来，两种状态都能一眼看清。 */}
             <View
               style={{
                 position: "absolute",
@@ -233,7 +265,7 @@ export function AgentFloatingHeader({
                 borderRadius: radius.full,
                 borderWidth: 1,
                 borderColor: colors.paper,
-                backgroundColor: available ? colors.success : colors.disabled,
+                backgroundColor: running ? colors.success : colors.disabled,
               }}
             />
           </Pressable>

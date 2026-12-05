@@ -5,6 +5,23 @@
 
 ## 变更记录
 
+### 2026-12-05 · 对话 / 频道对话里不再显示「智能体桌面」卡片
+
+**背景**
+
+用户反馈：在悬浮顶栏点按钮启动智能体电脑之后，智能体对话 / 频道对话里仍会出现智能体桌面的卡片。入口既已统一到顶栏的「智能体电脑」按钮，对话流里就不需要再出现这张卡片。
+
+**改动**（[chat.tsx](../apps/mobile/src/chat.tsx)）
+
+- `use_desktop` 工具调用不再渲染桌面卡片，只保留一条可展开的「步骤」记录（`ToolStep`，去掉 `defaultOpen`）。
+- 移除对话底部常驻的实时桌面卡片（`latestDesktop` 的计算与其渲染块）。
+- 删除不再被引用的 `desktop-tool-card.tsx`。
+- 频道对话（[channel-chat.tsx](../apps/mobile/src/channel-chat.tsx)）本就未渲染该卡片，无需改动。
+
+**验证**
+
+- `pnpm --dir apps/mobile typecheck` 通过；`npx biome check apps/mobile/src/chat.tsx` 通过。
+
 ### 2026-12-05 · 悬浮顶栏新增「智能体电脑」入口，对话桌面卡片改为仅运行时显示
 
 **背景**
@@ -13,7 +30,7 @@
 
 **改动**
 
-- [agent-floating-header.tsx](../apps/mobile/src/agent-floating-header.tsx)：智能体名称胶囊右侧紧挨一个「智能体电脑」入口按钮（`testID="agent-floating-computer"`，`Monitor` 图标 + 右上角状态圆点）。点击 `open({ type: "computer" })` 打开智能体电脑页。胶囊与入口按钮作为一组水平居中（左右各留等宽空位），按钮为圆形（`radius.full`）：桌面端 36 圆形描边按钮，手机端 44 圆形毛玻璃按钮；状态圆点与无障碍标签复用现有 `computer.entryAccessibilityLabel` 与 `computerStatus()`（浏览器连接 + 活跃会话）。右上角连接状态小点：已连接为绿色（`colors.success`）、未连接为灰色（`colors.disabled`），并加一圈纸色描边让圆点从按钮灰色描边上浮出来，两种状态都能一眼看清。
+- [agent-floating-header.tsx](../apps/mobile/src/agent-floating-header.tsx)：智能体名称胶囊右侧紧挨一个「智能体电脑」入口按钮（`testID="agent-floating-computer"`，`Monitor` 图标 + 右上角状态圆点）。点击 `open({ type: "computer" })` 打开智能体电脑页。胶囊与入口按钮作为一组水平居中（左右各留等宽空位），按钮为圆形（`radius.full`）：桌面端 36 圆形描边按钮，手机端 44 圆形毛玻璃按钮；状态圆点与无障碍标签复用现有 `computer.entryAccessibilityLabel` 与 `computerStatus()`（浏览器连接 + 活跃会话）。右上角启动状态小点：悬浮顶栏轮询 `/api/computer`（5s，AppState 回前台立即刷新），只有电脑 `status === "running"`（成功启动）才显示绿色（`colors.success`），未启动 / 已停止为灰色（`colors.disabled`）；圆点加一圈纸色描边，从按钮灰色描边上浮出来，两种状态都能一眼看清。
 - [desktop-tool-card.tsx](../apps/mobile/src/desktop-tool-card.tsx)：桌面卡片只在电脑运行时渲染（`if (latest && !running) return null`）。移除卡片内的离线提示与「启动电脑」按钮——离线时改由顶栏入口进入电脑页启动。保留 `/api/computer` 轮询，仅用于判断卡片是否展示与挂载桌面流。
 
 **验证**
