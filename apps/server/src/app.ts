@@ -24,7 +24,13 @@ import {
 } from "../../../packages/domain/src/index.ts";
 import type { MarketDataService } from "../../../packages/integrations/src/market-data.ts";
 import { ActionService } from "./actions.ts";
-import { agentConfigured, makeRuntime } from "./agent.ts";
+import {
+  agentConfigured,
+  chatConfigured,
+  defaultAgentFactory,
+  makeRuntime,
+  observeRun,
+} from "./agent.ts";
 import {
   agentSpaceSchema,
   type MarketAgentRecord,
@@ -47,6 +53,7 @@ import {
   withMessageTimes,
 } from "./conversation-history.ts";
 import type { Store } from "./db.ts";
+import { aguiRoutes } from "./engine/agui-routes.ts";
 import { auditRoutes } from "./engine/audit-routes.ts";
 import { briefingRoutes } from "./engine/briefing-routes.ts";
 import { listChannelMessages, runChannelChat } from "./engine/channel-chat.ts";
@@ -1498,6 +1505,23 @@ export async function createApp(
     );
     return new Response(body, { status: response.status, headers: response.headers });
   });
+  /**
+   * 标准 AG-UI 服务端入口：让任意 AG-UI 客户端直连灵悟。与 `/api/copilotkit/*` 共用
+   * 同一套 Agent 执行链与两条旁路（账本镜像 + 正文归档），只是出口是裸 AG-UI SSE。
+   * 详见 docs/技术方案-AG-UI进一步集成.md。
+   */
+  app.route(
+    "/api/ag-ui",
+    aguiRoutes({
+      configured: (owner) => chatConfigured(config, agent, owner),
+      createAgent: defaultAgentFactory(config, agent, conversationStream),
+      observeRun: (owner, input, source) =>
+        observeRun(input, owner, source, {
+          stream: conversationStream,
+          archive: conversationArchive,
+        }),
+    }),
+  );
   app.get("/", (c) =>
     c.json({ name: "LingWu", app: "http://localhost:8081", health: "/api/health" }),
   );

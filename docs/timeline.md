@@ -5,6 +5,25 @@
 
 ## 变更记录
 
+### 2026-12-05 · 新增标准 AG-UI 服务端入口 `POST /api/ag-ui`
+
+**背景**
+
+灵悟此前是 AG-UI 的「内部生产者」：对话主干走 CopilotKit runtime，但开启 Intelligence 后 `/api/copilotkit/agent/:id/run` 返回的是连接元数据而非裸 SSE。这意味着任意标准 AG-UI 客户端（OpenBot、Slack/Teams 频道、终端、其它 Agent）无法用统一协议直连灵悟。本轮补齐这一入口，让灵悟成为可被 AG-UI 客户端直接驱动的服务端。方案见 [技术方案-AG-UI进一步集成.md](./技术方案-AG-UI进一步集成.md)（方向 A）。
+
+**改动**
+
+- [agent.ts](../apps/server/src/agent.ts)：从 `makeRuntime` 抽出并导出 `createDefaultAgent` / `defaultAgentFactory` / `observeRun` / `chatConfigured`，供 runtime 与新入口共用同一条 Agent 执行链与两条旁路（账本镜像 + 正文归档），行为与改动前完全等价。
+- [agui-routes.ts](../apps/server/src/engine/agui-routes.ts)（新增）：`POST /api/ag-ui` 收标准 `RunAgentInput`，返回**裸** AG-UI SSE（每帧 `data: <BaseEvent>`，不套灵悟 `seq/ts` 信封）。校验用 `RunAgentInputSchema.safeParse` 并显式转 422——`@ag-ui/core` 自带 zod v3，与本服务的 zod v4 不是同一个 `ZodError` 类，直接抛出会被全局 onError 误判成 502。底层流报错时补一帧 `RUN_ERROR` 再收尾；客户端断开（`signal`）即退订，及时停掉模型。
+- [app.ts](../apps/server/src/app.ts)：在 `/api/copilotkit/*` 之后注册 `/api/ag-ui`，自动复用 `app.use("/api/*")` 注入的 `owner`，天然按用户隔离；未配置模型/端点时同样返回 503。
+- 断线续传仍走灵悟自有的 `GET /api/conversation/stream/:threadId`，新入口保持协议纯净。
+- [OPENBOT-INTEGRATION.md](./OPENBOT-INTEGRATION.md)：补充「灵悟作为 AG-UI 服务端」对接小节。
+
+**验证**
+
+- [agui-endpoint.test.ts](../tests/agui-endpoint.test.ts)（新增）4 例：完整一轮（首帧 `RUN_STARTED`、末帧 `RUN_FINISHED`、含 `TEXT_MESSAGE_CONTENT`，且账本事件序列与出口逐条一致）、缺会话→401、非法 `RunAgentInput`→422、未配置后端→503。
+- `pnpm typecheck` 通过；`biome check` 对改动文件仅剩改动前即存在的既有告警。
+
 ### 2026-12-05 · 对话 / 频道对话里不再显示「智能体桌面」卡片
 
 **背景**

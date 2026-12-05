@@ -31,6 +31,21 @@ OpenBot pins `@copilotkit/runtime` **1.70.1** and always configures Intelligence
 
 **Runtime run responses are Intelligence connection metadata, not raw SSE.** Use a compatible public CopilotKit client for transport. Separately, the supplied Bot service accepts `POST http://localhost:4200/ag-ui` with `RunAgentInput`, streams AG-UI SSE, and requires `x-openbot-agent-token: <MANAGED_AGENT_TOKEN>`. The LangGraph service uses port 4201. Connecting directly to that Bot omits OpenBot's runtime orchestration. [Runtime mount](https://github.com/quncezhineng/OpenBot/blob/a96d88c6fb75385842529d7db7d463f4a8c4a86e/server/src/copilot.ts#L2054), [published runtime source](https://unpkg.com/@copilotkit/runtime@1.70.1/dist/v2/runtime/core/fetch-router.mjs), [run response](https://unpkg.com/@copilotkit/runtime@1.70.1/dist/v2/runtime/handlers/intelligence/run.mjs), [Bot endpoint](https://github.com/quncezhineng/OpenBot/blob/a96d88c6fb75385842529d7db7d463f4a8c4a86e/agent-bot/src/index.ts)
 
+## LingWu as an AG-UI server (`POST /api/ag-ui`)
+
+LingWu also exposes a **standard AG-UI server entry**, so any AG-UI client (OpenBot, a Slack/Teams channel, a terminal, another agent) can drive LingWu directly. Unlike the Intelligence-mode runtime routes above, this endpoint returns **raw AG-UI SSE**: each frame is one line `data: <BaseEvent JSON>`, with no LingWu `seq`/`ts` envelope.
+
+| Aspect      | Contract                                                                       |
+| ----------- | ------------------------------------------------------------------------------ |
+| Request     | `POST /api/ag-ui`, body is a standard AG-UI `RunAgentInput`                     |
+| Response    | `200 text/event-stream`; first frame `RUN_STARTED`, last `RUN_FINISHED`/`RUN_ERROR` |
+| Auth        | Same `Authorization: Bearer <session token>` as other `/api/*` routes           |
+| Unconfigured| `503` when no model/provider key or AG-UI endpoint is configured                |
+| Bad input   | `422` for a malformed `RunAgentInput`                                           |
+| Resume      | Reconnect via LingWu's own `GET /api/conversation/stream/:threadId` (bare AG-UI stays envelope-free) |
+
+The endpoint reuses the exact runtime agent chain, so events are mirrored into the app-owned ledger and conversation archive without a second model call; the `owner` injected by `/api/*` middleware isolates every caller's threads. Implementation: [agui-routes.ts](../apps/server/src/engine/agui-routes.ts), [agent.ts](../apps/server/src/agent.ts). Full design and acceptance criteria: [技术方案-AG-UI进一步集成.md](./技术方案-AG-UI进一步集成.md).
+
 ## Product API mapping
 
 All paths below are relative to `OPENBOT_BASE_URL`; encode path IDs.
