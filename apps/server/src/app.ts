@@ -330,6 +330,111 @@ async function repairAgentMarketOnRead(db: Store, accounts: SupabaseAuth | undef
   }
 }
 
+/** 读时自愈补回智能体时的占位文案（需满足 agentSchema 的 name ≤20 / role ≤50 / persona ≤1000）。 */
+const RECOVERED_AGENT_NAME = "已恢复的智能体";
+const RECOVERED_AGENT_ROLE = "已恢复的智能体";
+const RECOVERED_AGENT_PERSONA =
+  "该智能体曾一度离线，已按历史记忆自动恢复。你可以在人设页补充它的名称、角色与指令。";
+
+/**
+ * 智能体空间「读时自愈」：把仍有记忆、却已不在 agents 里的智能体补回来。
+ *
+ * 记忆（kind=memories）与 Agent 空间是两套独立记录：记忆按 `agentId` 单条归属，
+ * 空间则每次保存被整体覆盖。当某次保存用的 agents 列表漏掉了某个已有记忆的智能体
+ * （例如保存时 agents 超过服务端上限导致整次 PUT 被拒、或客户端状态被重建），
+ * 该 Agent 会从左侧栏消失，但它的记忆仍留在库里——表现为「记忆页能看到归属该
+ * Agent 的记忆，左侧栏却找不到它」。
+ *
+ * 这里在读取空间时按记忆反查：凡「出现在某条记忆的 agentId、又不在 agents、
+ * 不在频道（频道记忆以频道 id 为作用域键）、也不是账户级 default」的 id，就补回
+ * 一条最小可用的 Agent 记录，让它重新出现在左侧栏。判定口径与前端 `memoryOwnerName`
+ * （记忆归属 id → 显示名）严格一致，因此补回后记忆页的裸 id 也会解析回该 Agent。
+ *
+ * 返回自愈后的状态；无需修复时返回 null（调用方照常返回原状态）。
+ */
+async function recoverOrphanAgents(
+  db: Store,
+  owner: string,
+  saved: PersistedAgentSpace,
+): Promise<PersistedAgentSpace | null> {
+  const [memories, channels] = await Promise.all([
+    db.list<{ agentId?: string; threadId?: string }>(owner, "memories"),
+    db.list<{ id: string }>(owner, "channels"),
+  ]);
+  if (memories.length === 0) return null;
+  const knownIds = new Set(saved.agents.map((agent) => agent.id));
+  const channelIds = new Set(channels.map((channel) => channel.id));
+  // 每个孤儿 id 只补一条，优先沿用记忆里记录过的对话线程，恢复后能接上原有对话与记忆归属。
+  const orphans = new Map<string, string | undefined>();
+  for (const memory of memories) {
+    const id = memory.agentId?.trim() || "default";
+    if (id === "default" || knownIds.has(id) || channelIds.has(id)) continue;
+    const threadId = memory.threadId?.trim() || undefined;
+    if (!orphans.has(id) || (!orphans.get(id) && threadId)) orphans.set(id, threadId);
+  }
+  if (orphans.size === 0) return null;
+  const threadIds = new Set(saved.agents.map((agent) => agent.threadId));
+  const now = new Date().toISOString();
+  const recovered: PersistedAgentSpace["agents"] = [];
+  for (const [id, threadId] of orphans) {
+    // agents 上限 20：只在还有余量时补回，避免自愈后反过来撑爆客户端下一次保存。
+    if (saved.agents.length + recovered.length >= 20) break;
+    // threadId 必须全局唯一：记忆里记录过的线程若已被别的 Agent 占用，就另起一个。
+    const uniqueThreadId = threadId && !threadIds.has(threadId) ? threadId : randomUUID();
+    threadIds.add(uniqueThreadId);
+    recovered.push({
+      id,
+      threadId: uniqueThreadId,
+      template: "custom",
+      name: RECOVERED_AGENT_NAME,
+      role: RECOVERED_AGENT_ROLE,
+      persona: RECOVERED_AGENT_PERSONA,
+      avatar: "orb",
+      system: false,
+      threadExists: true,
+      createdAt: now,
+      skills: [],
+      customSkills: [],
+    });
+  }
+  if (recovered.length === 0) return null;
+  return { ...saved, agents: [...saved.agents, ...recovered] };
+}
+
+/** 智能体空间「备份」记录 id：与主记录 `space` 同 owner、同 kind，独立一行，互不影响。 */
+const AGENT_SPACE_BACKUP_ID = "space-backup";
+
+/**
+ * 保存前给当前空间留一份备份（「保留最有价值的一版」）。
+ *
+ * 为什么要备份：主记录 `space` 每次保存都是**整行覆盖**，一旦某次保存的 agents 列表
+ * 漏掉了某个智能体（保存时超过上限被拒后回滚、客户端状态被重建等），这一行就被覆盖
+ * 成残版，库里再无历史可言，只能靠记忆反推恢复（见 recoverOrphanAgents）。
+ *
+ * 为什么不是「无脑存上一版」：那样紧接着的下一次保存（很可能仍是同一个残版）会立刻
+ * 把好版本冲掉，备份形同虚设。这里只在**当前版本比备份拥有更多 Agent**时才刷新备份——
+ * 「丢 Agent」正是要防的事故，而 Agent 变多说明这一版更完整，值得作为还原点；数量
+ * 持平或更少时保留旧备份，事故窗口内始终可还原。
+ */
+async function snapshotAgentSpace(
+  db: Store,
+  owner: string,
+  current: PersistedAgentSpace,
+): Promise<void> {
+  const existing = await db.get<{ agents?: unknown[] }>(
+    owner,
+    "agent-settings",
+    AGENT_SPACE_BACKUP_ID,
+  );
+  const existingCount = existing?.agents?.length ?? -1;
+  if (existingCount >= 0 && current.agents.length <= existingCount) return;
+  await db.put(owner, "agent-settings", {
+    id: AGENT_SPACE_BACKUP_ID,
+    savedAt: new Date().toISOString(),
+    ...current,
+  });
+}
+
 export async function createApp(
   db: Store,
   config: Config,
@@ -797,22 +902,67 @@ export async function createApp(
     return c.json(snapshot);
   });
   app.get("/api/agent-space", async (c) => {
+    const owner = c.get("owner");
     const saved = await db.get<PersistedAgentSpace & { id: string }>(
-      c.get("owner"),
+      owner,
       "agent-settings",
       "space",
     );
     if (!saved) return c.json(null);
     const { id: _id, ...state } = saved;
-    return c.json(state);
+    // 读时自愈：把仍有记忆、却已从 agents 丢失的智能体补回来，避免它从左侧栏消失。
+    const healed = await recoverOrphanAgents(db, owner, state);
+    if (!healed) return c.json(state);
+    // 只补回 agents 字段（其余字段保持库中现值），避免覆盖并发的保存。
+    await db.compareAndSwap(owner, "agent-settings", "space", {}, { agents: healed.agents });
+    return c.json(healed);
   });
   app.put("/api/agent-space", async (c) => {
     const owner = c.get("owner");
     const state = agentSpaceSchema.parse(await c.req.json());
+    // 覆盖前先给当前版本留一份备份，避免整行覆盖后无从还原（方案 A 的写侧）。
+    const previous = await db.get<PersistedAgentSpace & { id: string }>(
+      owner,
+      "agent-settings",
+      "space",
+    );
+    if (previous) {
+      const { id: _id, ...previousState } = previous;
+      await snapshotAgentSpace(db, owner, previousState);
+    }
     await db.put(owner, "agent-settings", { id: "space", ...state });
     // 已公开到市场的智能体会随空间一并同步（公开/撤回/改名/删除都走这里）。
     await syncAgentMarket(db, owner, state, accounts);
     return c.json({ ok: true });
+  });
+  // 备份状态：前端据此决定是否展示「恢复」入口（只在确有一份更完整的备份时有意义）。
+  app.get("/api/agent-space/backup", async (c) => {
+    const backup = await db.get<{ agents?: unknown[]; savedAt?: string }>(
+      c.get("owner"),
+      "agent-settings",
+      AGENT_SPACE_BACKUP_ID,
+    );
+    return c.json({
+      available: Boolean(backup),
+      agentCount: Array.isArray(backup?.agents) ? backup.agents.length : 0,
+      savedAt: backup?.savedAt ?? null,
+    });
+  });
+  // 从备份还原空间：把备份整份写回主记录，并同步市场。返回还原后的状态供前端直接采用。
+  app.post("/api/agent-space/backup/restore", async (c) => {
+    const owner = c.get("owner");
+    const backup = await db.get<Record<string, unknown> & { id: string }>(
+      owner,
+      "agent-settings",
+      AGENT_SPACE_BACKUP_ID,
+    );
+    if (!backup) return c.json({ error: "没有可还原的备份" }, 404);
+    const { id: _id, savedAt: _savedAt, ...state } = backup;
+    // 备份写入时必是合法空间，这里再校验一次，防止历史遗留结构被写回主记录。
+    const restored = agentSpaceSchema.parse(state);
+    await db.put(owner, "agent-settings", { id: "space", ...restored });
+    await syncAgentMarket(db, owner, restored, accounts);
+    return c.json(restored);
   });
   // 智能体市场：任何登录用户都能读到所有人已公开的智能体（跨用户共享）。
   app.get("/api/market-agents", async (c) => {

@@ -5,6 +5,81 @@
 
 ## 变更记录
 
+### 2026-12-06 · 增强：智能体空间「备份 + 一键还原」（防整行覆盖丢失）
+
+**背景**
+
+承接上一条「读时自愈」：服务端已能按记忆把丢失的智能体补回，但那是被动补救——只覆盖「仍留有记忆」的情况。用户进一步选择方案 A：在每次整行覆盖保存前，主动把上一版 `agent-settings/space` 留一份备份（保留最近一版），覆盖后可从备份一键还原。
+
+**根因（为什么需要备份）**
+
+- `agent-settings/space` 的保存是**整行覆盖**（[db.ts](../apps/server/src/db.ts) `Store.put` 为 UPSERT），一旦某次保存的 `agents` 列表比上一版更少，多出来的智能体就直接从记录里消失。
+- 这不是 Supabase 等数据库故障，也不是「没有备份的库」；纯粹是应用层覆盖写。此前也确实**没有应用侧备份机制**。
+
+**处理**
+
+- 服务端 [app.ts](../apps/server/src/app.ts)：
+  - 新增 `snapshotAgentSpace`：`PUT /api/agent-space` 在写主记录**之前**，把上一版快照存到独立的 `agent-settings/space-backup`；仅当「当前版本 Agent 数 > 已有备份 Agent 数」时才刷新，避免被紧随其后的残缺版本覆盖掉更完整的备份。
+  - 新增 `GET /api/agent-space/backup`：返回 `{ available, agentCount, savedAt }`，供前端判断是否展示还原入口。
+  - 新增 `POST /api/agent-space/backup/restore`：读备份 → 校验 → 整份写回主记录 → 同步市场，返回还原后的状态；无备份时返回 404。
+- 前端 [agent-space.tsx](../apps/mobile/src/agent-space.tsx)：上下文新增 `backupAgents` / `restoreBackup`；挂载时读一次备份状态，还原后直接采用服务端返回的状态。
+- 前端 [agent-product.tsx](../apps/mobile/src/agent-product.tsx)：仅当 `backupAgents > agents.length`（备份确比当前更完整）时，在侧栏「新建」按钮下方露出「恢复被移除的 Agent」入口，平时不占位置。
+- 文案：中文 [zh-Hans/agent.ts](../apps/mobile/src/i18n/locales/zh-Hans/agent.ts) 与英文 [en/agent.ts](../apps/mobile/src/i18n/locales/en/agent.ts) 各补 `agentSpace.restoreAgents` / `restoreDone` / `restoreFailed`。
+
+**验证**
+
+- 新增 [agent-space-api.test.ts](../tests/agent-space-api.test.ts) 用例「a dropped Agent can be restored from the space backup」：首存无备份 → 三 Agent 版留成备份 → 丢 Agent 覆盖后备份仍保留 3 个 → 还原把 3 个 Agent 写回主记录。该文件 8 条用例全部通过。
+- `pnpm typecheck` 通过，`biome check` 无告警。
+
+### 2026-12-06 · 修复：智能体记录丢失后从左侧栏消失（服务端读时自愈）
+
+**背景**
+
+用户此前在前端创建的某个 coding agent，如今左侧栏列表里不见了；但在「全局记忆」页面里，仍能看到归属该智能体的记忆（筛选项显示为一串裸 uuid，如 `e9bb4c74-… · 6`）。
+
+**根因**
+
+- 左侧栏智能体列表的唯一来源是服务端保存的 `agents`（[app.ts](../apps/server/src/app.ts) `GET /api/agent-space`），前端 [agent-product.tsx](../apps/mobile/src/agent-product.tsx) / [mobile-bots-home.tsx](../apps/mobile/src/mobile-bots-home.tsx) 直接渲染、无任何过滤。
+- 记忆与 Agent 是两套独立记录：记忆单条存于 `memories` 表、按 `agentId` 归属；而 Agent 空间每次保存都是**整体覆盖**。当某次保存的 `agents` 列表漏掉了某个已有记忆的智能体（例如保存时 agents 超过服务端 `.max(20)` 上限导致整次 PUT 被 422 拒绝并回滚，或客户端状态被重建），该 Agent 记录就被覆盖丢失，但它的记忆不受影响。
+- 前端 [preferences-screen.tsx](../apps/mobile/src/preferences-screen.tsx#L471-L474) `memoryOwnerName` 在 agents / channels 里都找不到该 id 时会回退显示裸 id——正是用户看到的现象。
+
+**处理（服务端读时自愈）**
+
+- [app.ts](../apps/server/src/app.ts) 新增 `recoverOrphanAgents`：读取 `/api/agent-space` 时按记忆反查，凡「出现在某条记忆的 `agentId`、又不在 `agents`、不在频道（频道记忆以频道 id 为作用域键）、也不是账户级 `default`」的 id，补回一条最小可用的 Agent 记录（占位名「已恢复的智能体」），并持久化。
+- 判定口径与前端 `memoryOwnerName` 严格一致，因此补回后记忆页的裸 id 会重新解析为该 Agent 的名称。
+- 补回的 Agent 优先沿用其记忆里记录过的 `threadId`（线程唯一时），恢复后能接上原有对话与记忆归属；`threadId` 被占用或缺失时另起新线程。
+- 尊重 `agents` 上限 20：仅在还有余量时补回；落库只 patch `agents` 字段（`compareAndSwap`），不覆盖并发的保存。整体参照已上线的市场「读时自愈」`repairAgentMarketOnRead` 范式。
+
+**验证**
+
+- 新增 [agent-space-api.test.ts](../tests/agent-space-api.test.ts) 用例：孤儿记忆补回、`default` / 频道记忆不误判、结果已持久化且可再次通过服务端校验；该文件 7 条用例全部通过。
+- `tsc --noEmit` 通过，`biome check` 无告警。
+
+### 2026-12-06 · 修复：智能体「资料」页漏掉对话折叠生成的长文报告
+
+**背景**
+
+全局资料库「分析生成」里，某个智能体（如「小悟」）名下列出了它在对话里生成的全部报告，但进入该智能体详情页的「资料」板块时，其中一部分报告缺失。
+
+**根因**
+
+- 全局资料页用 [file-library.ts](../apps/mobile/src/file-library.ts#L133-L192) `groupArtifactsByAgent` 归类：对话里折叠的长文产物不属于托管任务，`taskId` 是合成 id（`thread:<threadId>` / `channel:<channelId>`），任务表里查不到，于是它优先按产物自带的 `threadId` / `channelId` 回溯归属。
+- 智能体详情页资料板块用 [bot-resources.ts](../apps/mobile/src/bot-resources.ts) `selectBotResources` 归类：此前只按 `artifact.taskId` 命中本智能体的任务（`taskIds.has`）。合成 `taskId` 查不到，这些长文报告就被漏掉。
+- 频道详情页资料板块（[channel-settings-screen.tsx](../apps/mobile/src/channel-settings-screen.tsx#L1029-L1041)）已在早前修复中兼顾 `artifact.channelId`，不受影响。
+
+**处理**
+
+- [bot-resources.ts](../apps/mobile/src/bot-resources.ts) `selectBotResources` 的产物过滤改为与全局页同口径（新增 `botArtifact` 判定）：
+  1. `taskId` 命中本智能体任务（含 `input.agentId` 归属）→ 收；
+  2. 命中不到任务时，按产物自带 `threadId` / `channelId` 回溯：频道产物（带 `channelId`，或任务 `input.channelId`）归频道、不进智能体页；线程产物 `threadId === bot.threadId` → 收；
+  3. 无线程、由系统能力产出的任务（`isSystemProducedTask`）兜底归系统智能体「小悟」。
+- 任务用**全部任务**建索引，保证合成 `taskId` 查不到时不误判。
+
+**验证**
+
+- 新增 [bot-resources.test.ts](../apps/mobile/test/bot-resources.test.ts) 两条用例：长文线程产物归到发起智能体；频道长文产物不落到成员智能体。连同既有用例共 7 条通过；`file-library.test.ts` 9 条通过。
+- `pnpm typecheck` 通过。
+
 ### 2026-12-05 · 技能市场：同花顺技能卡片移除绿色官标
 
 **背景**

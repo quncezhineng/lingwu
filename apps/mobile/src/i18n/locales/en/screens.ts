@@ -110,7 +110,7 @@ const screens = {
   "screens.filesDocumentsHeading": "Files",
   "screens.filesResearchBadge": "RESEARCH",
   "screens.filesGeneratedByAgent": "Created by agent",
-  "screens.filesAgentUnassigned": "Unassigned agent",
+  "screens.filesAgentUnassigned": "Unassigned",
   "screens.filesAgentChannel": "Channel",
   "screens.filesOpenResearchArtifact": "Open research output: {name}",
   "screens.filesPage": "page",

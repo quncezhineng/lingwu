@@ -28,8 +28,12 @@ function task(
     attempts: 1,
   };
 }
-function artifact(id: string, taskId: string): AgentArtifact {
-  return { id, taskId, title: id, summary: "", kind: "report", data: {}, createdAt };
+function artifact(
+  id: string,
+  taskId: string,
+  scope: Pick<AgentArtifact, "threadId" | "channelId"> = {},
+): AgentArtifact {
+  return { id, taskId, title: id, summary: "", kind: "report", data: {}, createdAt, ...scope };
 }
 function monitor(id: string, taskId: string, status: Monitor["status"] = "active"): Monitor {
   return {
@@ -130,6 +134,43 @@ test("the system Bot keeps legacy resources without claiming another Bot's tasks
     resources.monitors.map((item) => item.id),
     ["legacy-watch"],
   );
+});
+
+test("long-form thread artifacts stay visible on the owning Agent's resource page", () => {
+  // 对话里折叠的长文报告：taskId 是合成 id（thread:<threadId>），任务表里查不到，
+  // 但产物自带 threadId。全局资料页按 threadId 归到「小悟」；详情页也必须能看到，
+  // 否则同一份报告会在全局页出现、却在智能体「资料」页消失。
+  const data = {
+    tasks: [task("main", "main-thread")],
+    artifacts: [
+      artifact("main-longform", "thread:main-thread", { threadId: "main-thread" }),
+      artifact("custom-longform", "thread:custom-thread", { threadId: "custom-thread" }),
+      artifact("channel-longform", "channel:channel-1", { channelId: "channel-1" }),
+    ],
+    monitors: [],
+  };
+  const system = selectBotResources(
+    { id: "system-agent", threadId: "main-thread", system: true },
+    data,
+  );
+  assert.deepEqual(
+    system.artifacts.map((item) => item.id),
+    ["main-longform"],
+  );
+});
+
+test("a channel's long-form artifact never falls onto an Agent's resource page", () => {
+  // 频道产物归属频道；即使它没有对应任务（合成 taskId），也不能划到某个成员智能体名下。
+  const data = {
+    tasks: [task("member", "member-thread")],
+    artifacts: [artifact("member-longform", "channel:channel-1", { channelId: "channel-1" })],
+    monitors: [],
+  };
+  const member = selectBotResources(
+    { id: "member-1", threadId: "member-thread", system: false },
+    data,
+  );
+  assert.deepEqual(member.artifacts, []);
 });
 
 test("resource pages can render before the workspace data arrives", () => {

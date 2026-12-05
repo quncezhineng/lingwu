@@ -64,6 +64,10 @@ type AgentSpaceContextValue = {
   preferences: AgentUserPreferences;
   loading: boolean;
   needsOnboarding: boolean;
+  /** 备份里包含的 Agent 数量：> 当前 Agent 数时说明可能有智能体被覆盖丢失，可提示还原。 */
+  backupAgents: number;
+  /** 从服务端备份还原整个空间（整份写回并同步市场），还原后直接采用服务端返回的状态。 */
+  restoreBackup: () => Promise<void>;
   selectAgent: (id: string) => void;
   createAgent: (input: CreateAgentInput) => AgentDefinition;
   updateAgent: (id: string, patch: Partial<AgentDefinition>) => void;
@@ -134,6 +138,7 @@ export function AgentSpaceProvider({
   const [state, setState] = useState<AgentSpaceState>(() => loadState(storageKey, mainId));
   const [stateStorageKey, setStateStorageKey] = useState(storageKey);
   const [remoteLoad, setRemoteLoad] = useState<AgentSpaceRemoteLoad>();
+  const [backupAgents, setBackupAgents] = useState(0);
   const remoteRequest = useRef(0);
   const previousStorageKey = useRef(storageKey);
   const stateRef = useRef(state);
@@ -259,6 +264,34 @@ export function AgentSpaceProvider({
     }, 250);
     return () => clearTimeout(timer);
   }, [enqueuePut, remoteLoad, state, storageKey]);
+
+  // 读一次备份状态：前端只在「备份比当前更完整」时提示还原，平时不打扰用户。
+  useEffect(() => {
+    let active = true;
+    void api
+      .request<{ available?: boolean; agentCount?: number }>("/api/agent-space/backup")
+      .then((info) => {
+        if (active) setBackupAgents(info?.available ? (info.agentCount ?? 0) : 0);
+      })
+      .catch(() => {
+        if (active) setBackupAgents(0);
+      });
+    return () => {
+      active = false;
+    };
+  }, [api, storageKey]);
+
+  const restoreBackup = useCallback(async () => {
+    // 还原会把备份整份写回主记录；服务端返回还原后的状态，直接用同一套归一化逻辑采纳。
+    const restored = await api.request<AgentSpaceState>(
+      "/api/agent-space/backup/restore",
+      undefined,
+      "POST",
+    );
+    const resolved = resolveRemoteAgentSpace(restored, mainId);
+    stateRef.current = resolved;
+    setState(resolved);
+  }, [api, mainId]);
 
   const current = useMemo(
     () =>
@@ -571,6 +604,8 @@ export function AgentSpaceProvider({
       preferences: state.preferences,
       loading: !agentSpaceRemoteSettled(remoteLoad, storageKey, remoteRequest.current),
       needsOnboarding: !state.onboardingDone,
+      backupAgents,
+      restoreBackup,
       selectAgent,
       createAgent,
       updateAgent,
@@ -598,6 +633,8 @@ export function AgentSpaceProvider({
       current,
       selection,
       remoteLoad,
+      backupAgents,
+      restoreBackup,
       selectAgent,
       createAgent,
       updateAgent,

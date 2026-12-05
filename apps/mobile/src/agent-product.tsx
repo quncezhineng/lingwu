@@ -61,6 +61,7 @@ import {
   MessageCircle,
   MoreHorizontal,
   Plus,
+  RotateCcw,
   Search,
   Settings2,
   Trash2,
@@ -1055,7 +1056,8 @@ function AgentRail({
   const createEntryRef = useRef<View>(null);
   /** 待删除的频道：频道菜单里点删除后弹出确认弹窗。 */
   const [pendingDeleteChannel, setPendingDeleteChannel] = useState<Channel>();
-  const { agents, current, selectAgent, deleteAgent, setAgentPinned } = useAgentSpace();
+  const { agents, current, selectAgent, deleteAgent, setAgentPinned, backupAgents, restoreBackup } =
+    useAgentSpace();
   const { channels, currentChannelId, selectChannel, deleteChannel, updateChannel } = useChannels();
   // 排序规则：系统内置默认 Agent 永远置顶 → 用户置顶的 → 其余（同组内保持创建顺序）。
   const orderedAgents = useMemo(
@@ -1090,7 +1092,7 @@ function AgentRail({
     }
     return { pinnedChannels: pinned, restChannels: rest };
   }, [channels]);
-  const { navigate, open, workspace, api } = useWorkspace();
+  const { navigate, open, workspace, api, notify } = useWorkspace();
   const { data: agentData } = useAgentWorkspace();
   // 列表第二行的小字：Agent 取最近一条助手回复，频道取最近一条成员回复。
   // 切换会话时重新拉一次，回到列表就能看到刚聊完的那条回复。
@@ -1347,6 +1349,34 @@ function AgentRail({
             {t("agentSpace.createEntry")}
           </Text>
         </Pressable>
+        {/* 备份比当前更完整（可能丢过 Agent）时才露出还原入口，平时不占位置。 */}
+        {backupAgents > agents.length && (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={t("agentSpace.restoreAgents")}
+            onPress={() => {
+              void restoreBackup()
+                .then(() => notify(t("agentSpace.restoreDone")))
+                .catch(() => notify(t("agentSpace.restoreFailed")));
+            }}
+            style={({ pressed }) => ({
+              minHeight: 44,
+              paddingLeft: compact ? 9 : space.xs,
+              paddingRight: compact ? 9 : space.sm,
+              borderRadius: radius.control,
+              backgroundColor: pressed ? colors.overlay1 : "transparent",
+              flexDirection: "row",
+              alignItems: "center",
+              gap: 9,
+              marginTop: 2,
+            })}
+          >
+            <RotateCcw size={17} strokeWidth={2} color={colors.primaryStrong} />
+            <Text style={{ fontSize: 14, color: colors.primaryStrong, fontWeight: "500" }}>
+              {t("agentSpace.restoreAgents")}
+            </Text>
+          </Pressable>
+        )}
       </ScrollView>
       {compact && !desktopLikeCompactFooter ? (
         <View

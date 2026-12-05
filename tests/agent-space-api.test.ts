@@ -299,6 +299,154 @@ test("market listing repairs stale public Agent snapshots so imports receive cus
   );
 });
 
+test("reading an Agent space revives Agents that still own memories but were dropped", async () => {
+  const token = (await server.auth.issue("orphan-user")).token;
+  // 先把一个合法空间存进去（此空间不含下面这些孤儿 id）。
+  assert.equal(
+    (
+      await server.app.request("/api/agent-space", {
+        method: "PUT",
+        headers: headers(token),
+        body: JSON.stringify(agentState("Orphan", "orphan-main-thread")),
+      })
+    ).status,
+    200,
+  );
+  const now = new Date().toISOString();
+  // 归属某个已从 agents 丢失的智能体的记忆：应据此补回该 Agent（并沿用记忆里的线程）。
+  await db.put("orphan-user", "memories", {
+    id: "mem-orphan",
+    agentId: "orphan-agent",
+    threadId: "orphan-thread",
+    kind: "fact",
+    text: "这是一条孤儿记忆",
+    source: "you",
+    createdAt: now,
+  });
+  // 账户级记忆（default）不该被当成智能体补回。
+  await db.put("orphan-user", "memories", {
+    id: "mem-account",
+    agentId: "default",
+    kind: "fact",
+    text: "账户级记忆",
+    source: "you",
+    createdAt: now,
+  });
+  // 频道记忆以频道 id 为作用域键：已有该频道时不能被误判成智能体。
+  await db.put("orphan-user", "channels", { id: "channel-1" });
+  await db.put("orphan-user", "memories", {
+    id: "mem-channel",
+    agentId: "channel-1",
+    kind: "fact",
+    text: "频道记忆",
+    source: "you",
+    createdAt: now,
+  });
+
+  const healed = (await (
+    await server.app.request("/api/agent-space", { headers: headers(token) })
+  ).json()) as {
+    agents: Array<{ id: string; name: string; threadId: string; system: boolean }>;
+    currentAgentId: string;
+  };
+  const revived = healed.agents.find((agent) => agent.id === "orphan-agent");
+  assert.ok(revived, "orphan Agent should be revived");
+  assert.equal(revived.name, "已恢复的智能体");
+  assert.equal(revived.threadId, "orphan-thread");
+  assert.equal(revived.system, false);
+  assert.equal(
+    healed.agents.some((agent) => agent.id === "default"),
+    false,
+  );
+  assert.equal(
+    healed.agents.some((agent) => agent.id === "channel-1"),
+    false,
+  );
+  // 补回后系统 Agent 仍在，且 currentAgentId 未被打乱。
+  assert.equal(healed.currentAgentId, "system-agent");
+
+  // 自愈结果已持久化：再次读取仍在，且不会重复补回。
+  const again = (await (
+    await server.app.request("/api/agent-space", { headers: headers(token) })
+  ).json()) as { agents: Array<{ id: string }> };
+  assert.equal(again.agents.filter((agent) => agent.id === "orphan-agent").length, 1);
+
+  // 自愈后的状态必须仍能通过服务端校验（客户端会照常把它保存回来）。
+  assert.equal(
+    (
+      await server.app.request("/api/agent-space", {
+        method: "PUT",
+        headers: headers(token),
+        body: JSON.stringify(healed),
+      })
+    ).status,
+    200,
+  );
+});
+
+test("a dropped Agent can be restored from the space backup", async () => {
+  const token = (await server.auth.issue("backup-user")).token;
+  const save = (body: unknown) =>
+    server.app.request("/api/agent-space", {
+      method: "PUT",
+      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+  // 按给定 id 拼一个合法空间（第一个为系统 Agent）。
+  const withAgents = (...ids: string[]) => ({
+    ...agentState("Backup", "backup-main-thread"),
+    agents: ids.map((id, index) => ({
+      id,
+      threadId: `${id}-thread`,
+      template: index === 0 ? "general" : "custom",
+      name: index === 0 ? "Backup" : id,
+      role: "投研助理",
+      persona: "先给结论，再说明依据。",
+      avatar: "orb",
+      system: index === 0,
+      threadExists: true,
+      createdAt: "2026-01-01T00:00:00.000Z",
+      skills: [],
+      customSkills: [],
+    })),
+  });
+  const backupInfo = async () =>
+    (await (
+      await server.app.request("/api/agent-space/backup", { headers: headers(token) })
+    ).json()) as { available: boolean; agentCount: number };
+
+  // 首次保存没有上一版，因此此时还没有备份。
+  assert.equal((await save(withAgents("system-agent", "agent-a"))).status, 200);
+  assert.equal((await backupInfo()).available, false);
+  // 保存一个三 Agent 的空间：上一版（两个 Agent）会被留成备份。
+  assert.equal((await save(withAgents("system-agent", "agent-a", "agent-b"))).status, 200);
+  // 模拟一次「丢 Agent」的覆盖：只剩系统 Agent 与 agent-a。
+  assert.equal((await save(withAgents("system-agent", "agent-a"))).status, 200);
+
+  const backup = await backupInfo();
+  assert.equal(backup.available, true);
+  assert.equal(backup.agentCount, 3);
+
+  const restored = (await (
+    await server.app.request("/api/agent-space/backup/restore", {
+      method: "POST",
+      headers: headers(token),
+    })
+  ).json()) as { agents: Array<{ id: string }> };
+  assert.deepEqual(
+    restored.agents.map((agent) => agent.id),
+    ["system-agent", "agent-a", "agent-b"],
+  );
+  // 还原结果已整份写回主记录。
+  const current = (await (
+    await server.app.request("/api/agent-space", { headers: headers(token) })
+  ).json()) as { agents: Array<{ id: string }> };
+  assert.deepEqual(
+    current.agents.map((agent) => agent.id),
+    ["system-agent", "agent-a", "agent-b"],
+  );
+});
+
 test("the saved Agent space survives an application restart", async () => {
   const restartRoot = await mkdtemp(join(tmpdir(), "lingwu-agent-space-restart-"));
   try {

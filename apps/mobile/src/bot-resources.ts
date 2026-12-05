@@ -1,6 +1,12 @@
 import type { Artifact } from "../../../packages/domain/src";
-import type { AgentTask, AgentWorkspace, Monitor } from "../../../packages/domain/src/agent";
+import type {
+  AgentArtifact,
+  AgentTask,
+  AgentWorkspace,
+  Monitor,
+} from "../../../packages/domain/src/agent";
 import type { AgentDefinition } from "./agent-space-model";
+import { isSystemProducedTask } from "./file-library";
 
 /** 任务显式声明的归属智能体 id（独立入口 / 编排子任务写在 input.agentId）。 */
 export function taskAgentId(task: Pick<AgentTask, "input">): string {
@@ -25,13 +31,39 @@ export function monitorOwnerId(
   return agents.find((agent) => agent.system)?.id ?? "";
 }
 
+/**
+ * 把产物归到当前智能体名下。归属口径与全局资料页 `groupArtifactsByAgent` 保持一致，
+ * 否则同一份报告会在全局页出现、却在智能体「资料」页消失。
+ *
+ * 优先级：
+ * 1. 产物 taskId 命中本智能体的任务（含独立入口 / 编排子任务写在 input.agentId 的归属）；
+ * 2. 对话里折叠的长文产物不属于托管任务（taskId 是合成的 `thread:/channel:`），
+ *    任务表里查不到，但产物自带 threadId / channelId：频道产物归频道（不进智能体页），
+ *    线程产物回溯到发起它的智能体（`threadId === bot.threadId`）；
+ * 3. 无线程、由系统能力产出的任务（定时简报、计划、编排根任务）兜底归系统智能体。
+ */
+function botArtifact(
+  artifact: AgentArtifact,
+  task: AgentTask | undefined,
+  taskIds: ReadonlySet<string>,
+  bot: Pick<AgentDefinition, "system" | "threadId">,
+): boolean {
+  if (taskIds.has(artifact.taskId)) return true;
+  const taskChannelId = typeof task?.input?.channelId === "string" ? task.input.channelId : "";
+  if (artifact.channelId || taskChannelId) return false;
+  const threadId = artifact.threadId || task?.threadId;
+  if (threadId) return threadId === bot.threadId;
+  return bot.system && isSystemProducedTask(task);
+}
+
 /** Keep the Bot overview and its independent resource pages on the same scope. */
 export function selectBotResources(
   bot: Pick<AgentDefinition, "system" | "threadId"> & { id?: string },
   data?: Pick<AgentWorkspace, "tasks" | "artifacts" | "monitors">,
   files: readonly Artifact[] = [],
 ) {
-  const tasks = (data?.tasks ?? []).filter((task) => {
+  const allTasks = data?.tasks ?? [];
+  const tasks = allTasks.filter((task) => {
     if (task.threadId === bot.threadId) return true;
     // 独立入口创建的提醒任务不带 threadId，用 input.agentId 显式归属某个 Agent。
     const owner = taskAgentId(task);
@@ -40,9 +72,13 @@ export function selectBotResources(
   });
   const taskIds = new Set(tasks.map((task) => task.id));
   const fileIds = new Set(tasks.flatMap((task) => task.artifactIds));
+  // 用全部任务建索引：合成 taskId 查不到时回落 undefined，交给 botArtifact 兜底归属。
+  const taskById = new Map(allTasks.map((task) => [task.id, task] as const));
   return {
     tasks,
-    artifacts: (data?.artifacts ?? []).filter((artifact) => taskIds.has(artifact.taskId)),
+    artifacts: (data?.artifacts ?? []).filter((artifact) =>
+      botArtifact(artifact, taskById.get(artifact.taskId), taskIds, bot),
+    ),
     monitors: (data?.monitors ?? []).filter(
       (monitor) => monitor.status !== "stopped" && taskIds.has(monitor.taskId),
     ),
