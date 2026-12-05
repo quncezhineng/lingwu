@@ -1157,8 +1157,7 @@ export const skillCatalog: readonly SkillCatalogEntry[] = [
     sourceFolder: "skills/hithink-finance",
     authorZh: "@同花顺",
     authorEn: "@Hithink",
-    homepage: "https://fuyao.aicubes.cn/",
-    official: true,
+    homepage: "https://fuyao.aicubes.cn",
   },
   {
     id: "ib-check-deck",
@@ -2068,5 +2067,901 @@ export const skillCatalog: readonly SkillCatalogEntry[] = [
       "Produce a .xlsx file on disk (headless) instead of driving a live Excel workbook — for managed-agent sessions with no open Office app.",
     categories: ["research-tools"],
     sourceFolder: "skills/xlsx-author",
+  },
+  {
+    id: "active-fund-rebalancing-validation",
+    titleZh: "主动管理基金调仓有效性验证",
+    titleEn: "Active Fund Rebalancing Validation",
+    descriptionZh:
+      '主动管理基金调仓有效性验证工具。融合季报诊断、基金研究报告、13F风格备案追踪与横纵分析法，对单只主动管理基金的历史调仓行为进行纵向时间轴还原、横向同业对比和有效性量化验证，最终输出PDF研究报告。适用于"验证基金调仓有效性"、"分析基金经理调仓能力"、"季报调仓验证"、"主动基金调仓复盘"等场景。',
+    descriptionEn:
+      "Validate the effectiveness of an actively managed fund's rebalancing. Combines quarterly-report diagnosis, fund research, 13F-style filing tracking and horizontal-vertical analysis to reconstruct the fund's historical rebalancing on a timeline, benchmark it against peers, and quantify its effectiveness, producing a PDF research report. Use for validating fund rebalancing, analyzing a manager's timing ability, quarterly rebalancing validation, or reviewing active-fund position changes.",
+    categories: ["research-tools"],
+    sourceFolder: "skills/r9hub/active-fund-rebalancing-validation",
+    authorZh: "@R9Hub",
+    authorEn: "@R9Hub",
+    homepage: "https://r9aihub.com",
+  },
+  {
+    id: "aihot",
+    titleZh: "AI HOT 资讯",
+    titleEn: "AI HOT News",
+    descriptionZh:
+      'AI HOT（aihot.virxact.com）中文 AI 资讯查询技能。当用户想知道"今天 AI 圈有什么"、"AI 日报"、"AI 热点"、"AI 资讯"、"最近 AI"、"OpenAI/Anthropic/Google 最近发布了什么"、"AI 行业动态"、"今天有什么大模型发布"、"最近一周的 AI 论文"、"AI 产品发布"、"AI 技巧与观点"等任何中文 AI 资讯查询时使用。直接调用公开 REST API 拉取数据并整理成中文 markdown 简报，无需配置 API Key 或 MCP server。',
+    descriptionEn:
+      "Chinese AI-news query skill for AI HOT (aihot.virxact.com). Use it whenever the user asks what is happening in AI today, for the AI daily, AI hot topics, AI news, recent model releases, AI industry updates, recent AI papers, AI product launches, or AI tips and opinions. It calls the public REST API directly and returns a Chinese markdown briefing with no API key or MCP server needed.",
+    categories: ["research-tools"],
+    sourceFolder: "skills/r9hub/aihot",
+    authorZh: "@R9Hub",
+    authorEn: "@R9Hub",
+    homepage: "https://r9aihub.com",
+  },
+  {
+    id: "bond-plus-fund-evaluation",
+    titleZh: "固收+基金产品深度尽调",
+    titleEn: "Bond-Plus Fund Evaluation",
+    descriptionZh:
+      '固收+基金产品深度尽调工具。适用于对以债券为主、权益增强的基金产品（二级债基、偏债混合、稳健型FOF、低波理财替代型产品等）做横纵分析法深度分析。当用户需要"深度尽调固收+基金""分析固收+产品值不值得买""固收+产品研究报告""债券基金风险评估""评价这只固收+"时触发。输出为尽调级深度报告，核心是把收益拆干净、把风险摊在桌上。',
+    descriptionEn:
+      'In-depth due-diligence tool for "bond-plus" funds — bond-dominated products with equity enhancement (secondary bond funds, conservative balanced funds, steady FOFs, low-volatility alternatives). Applies horizontal-vertical analysis. Triggers on deep due diligence of bond-plus funds, whether a bond-plus product is worth buying, bond-plus research reports, bond-fund risk assessment, or evaluating a bond-plus fund. Produces a due-diligence-grade report that decomposes returns and lays out risks.',
+    categories: ["research-tools"],
+    sourceFolder: "skills/r9hub/bond-plus-fund-evaluation",
+    authorZh: "@R9Hub",
+    authorEn: "@R9Hub",
+    homepage: "https://r9aihub.com",
+  },
+  {
+    id: "bond-plus-tracker",
+    titleZh: "固收+基金日常跟踪",
+    titleEn: "Bond-Plus Fund Tracker",
+    descriptionZh:
+      '单只固收+基金的日常跟踪与持续监控工具。适用于"盯着某只基金"、"跟踪基金动态"、"生成基金周报/月报"、"基金异动提醒"、"基金定期回顾"等场景。当用户需要对某只固收+基金进行持续跟踪（而非一次性深度评价）时触发。核心功能包括净值监控、回撤跟踪、持仓异动识别、债市权益市场关联分析、定期报告生成。',
+    descriptionEn:
+      "Daily tracking and continuous monitoring tool for a single bond-plus fund. Use for watching a fund, tracking its dynamics, generating weekly/monthly fund reports, fund anomaly alerts, or periodic fund reviews. Triggers when continuous tracking (rather than one-off deep evaluation) is needed. Core features include NAV monitoring, drawdown tracking, holding-change detection, bond-equity market linkage analysis, and periodic report generation.",
+    categories: ["research-tools"],
+    sourceFolder: "skills/r9hub/bond-plus-tracker",
+    authorZh: "@R9Hub",
+    authorEn: "@R9Hub",
+    homepage: "https://r9aihub.com",
+  },
+  {
+    id: "branch-hv-analysis",
+    titleZh: "券商营业部横纵分析",
+    titleEn: "Brokerage Branch H-V Analysis",
+    descriptionZh:
+      '券商营业部横纵分析技能（hv-analysis 的领域特化版）。当给到一个具体的券商营业部/分公司名称时，对其做"可观测信号驱动"的横纵分析：纵轴还原网点生命史与所属券商战略周期，横轴建立同商圈竞对/同券商内部/同类基准三层坐标，最终产出场景化结论与建议。适用于拜访营业部前准备、券商总部网点诊断、竞对分析、求职尽调、渠道选址。',
+    descriptionEn:
+      "Horizontal-vertical analysis of a securities brokerage branch (a domain-specialized version of hv-analysis). Given a specific branch or sub-company name, it runs an observable-signal-driven analysis: the vertical axis reconstructs the branch's history and its parent broker's strategic cycles, while the horizontal axis builds three comparison layers (same-district competitors, internal peer branches, and industry benchmarks), ending in scenario-based conclusions. Use for pre-visit preparation, head-office branch diagnosis, competitor analysis, job-hunting due diligence, or channel site selection.",
+    categories: ["research-tools"],
+    sourceFolder: "skills/r9hub/branch-hv-analysis",
+    authorZh: "@R9Hub",
+    authorEn: "@R9Hub",
+    homepage: "https://r9aihub.com",
+  },
+  {
+    id: "cmb-fyf-companion-service",
+    titleZh: "长盈FOF客户沟通服务",
+    titleEn: "Changying FOF Client Service",
+    descriptionZh:
+      '长盈FOF（安稳盈/安鑫盈等）客户沟通服务体系。当用户需要"FOF客户沟通服务"（含"FOF客户陪伴服务"）、"长盈计划投后服务"、"FOF风险应对话术"、"客户持仓关怀"、"基金回撤沟通"、"收益触达分析"、"TREE长盈计划服务"时触发。提供投前预期管理、投中触发式沟通（收益/回撤）、风险应对及2C深度服务的全流程支持，重点突出风险应对与回撤管理。',
+    descriptionEn:
+      "Client-communication service system for Changying FOF products (Anwenying/Anxinying and others). Triggers on FOF client communication or companion service, Changying-plan post-investment service, FOF risk-response scripts, client holding care, fund drawdown communication, return-touchpoint analysis, or TREE Changying plan service. Covers the full journey — pre-investment expectation setting, in-flight trigger-based communication (gains/drawdowns), risk response, and deep 2C service — with emphasis on risk and drawdown management.",
+    categories: ["wealth-risk"],
+    sourceFolder: "skills/r9hub/cmb-fyf-companion-service",
+    authorZh: "@R9Hub",
+    authorEn: "@R9Hub",
+    homepage: "https://r9aihub.com",
+  },
+  {
+    id: "community-voc-analysis",
+    titleZh: "社区评论画像分析",
+    titleEn: "Community VOC Analysis",
+    descriptionZh:
+      '社区评论画像分析工具。适用于分析基金、投顾组合、理财产品等投资类社区的用户评论和讨论内容，提取真实用户VOC，输出结构化用户画像、情绪洞察、场景洞察、需求洞察、痛点/焦虑/期待洞察、内容选题生成、产品洞察、品牌定位洞察。当用户需要"分析社区评论"、"VOC分析"、"用户画像"、"社区评论画像"、"基金社区分析"、"投顾组合社区分析"时触发。',
+    descriptionEn:
+      "Community-review profiling tool. Analyzes user comments and discussions in investment communities (funds, advisory portfolios, wealth products) to extract real user VOC and produce structured user profiles, sentiment, scenario, need, pain-point/anxiety/expectation insights, content-topic ideas, product insights, and brand-positioning insights. Triggers on analyzing community comments, VOC analysis, user profiling, or fund/advisory-community analysis.",
+    categories: ["research-tools"],
+    sourceFolder: "skills/r9hub/community-voc-analysis",
+    authorZh: "@R9Hub",
+    authorEn: "@R9Hub",
+    homepage: "https://r9aihub.com",
+  },
+  {
+    id: "daily-market-hotspot",
+    titleZh: "每日市场热点解读",
+    titleEn: "Daily Market Hotspot",
+    descriptionZh:
+      '每日市场热点解读文章生成工具，融合"搬砖小哥"的口语化网感风格与R9横纵分析法的深度逻辑。适用于"写今日市场点评"、"生成每日早评"、"市场热点解读"、"写收盘点评"、"模仿R9风格写文章"、"每日财经快评"等场景。输入为当日市场新闻、公告、行情数据等素材，输出为一篇结构化、口语化、有深度、可直接发布于公众号或社群的财经解读长文（Markdown格式）。',
+    descriptionEn:
+      "Daily market-hotspot article generator that blends a casual, internet-savvy voice with the depth of R9 horizontal-vertical analysis. Use for writing today's market commentary, daily morning notes, hotspot interpretations, close-of-day reviews, R9-style articles, or daily financial quick-takes. Takes the day's news, filings, and quotes and outputs a structured yet conversational, in-depth financial article (Markdown) ready to publish to a public account or community.",
+    categories: ["market-macro"],
+    sourceFolder: "skills/r9hub/daily-market-hotspot",
+    authorZh: "@R9Hub",
+    authorEn: "@R9Hub",
+    homepage: "https://r9aihub.com",
+  },
+  {
+    id: "drawdown-client-playbook",
+    titleZh: "回撤客户应对手册",
+    titleEn: "Drawdown Client Playbook",
+    descriptionZh:
+      "回撤客户应对手册。当市场或产品出现回撤时，为理财经理提供面向客户的沟通流程、安抚话术与应对动作清单，帮助稳定客户情绪、管理预期并减少非理性赎回。（该技能为占位模板，具体内容待补充。）",
+    descriptionEn:
+      "A client-handling playbook for drawdowns. When markets or products fall, it gives relationship managers client-facing communication flows, reassurance scripts, and action checklists to calm clients, manage expectations, and reduce irrational redemptions. (This skill is a placeholder template whose content is still to be filled in.)",
+    categories: ["wealth-risk"],
+    sourceFolder: "skills/r9hub/drawdown-client-playbook",
+    authorZh: "@R9Hub",
+    authorEn: "@R9Hub",
+    homepage: "https://r9aihub.com",
+  },
+  {
+    id: "fund-active-research",
+    titleZh: "主动管理型基金投资研究报告",
+    titleEn: "Active Fund Investment Research",
+    descriptionZh:
+      '主动管理型基金投资研究报告生成工具。当用户需要"生成基金投资报告"、"分析基金值不值得买"、"写基金研究报告"时触发。为理财经理提供专业的基金深度分析报告（Word格式），包含业绩归因、持仓分析、能力圈识别、风险评估和前瞻性观点。',
+    descriptionEn:
+      "Generator of investment research reports for actively managed funds. Triggers on generating a fund investment report, analyzing whether a fund is worth buying, or writing a fund research report. Provides relationship managers with professional in-depth fund analysis (Word format), including performance attribution, holdings analysis, circle-of-competence identification, risk assessment, and forward-looking views.",
+    categories: ["research-tools"],
+    sourceFolder: "skills/r9hub/fund-active-research",
+    authorZh: "@R9Hub",
+    authorEn: "@R9Hub",
+    homepage: "https://r9aihub.com",
+  },
+  {
+    id: "fund-advisor-assistant",
+    titleZh: "基金投顾助手",
+    titleEn: "Fund Advisory Assistant",
+    descriptionZh:
+      "基金投顾助手。当用户需要基金投资建议、资产配置方案、客户风险匹配、基金筛选或投顾话术支持时触发；帮助理财经理完成客户画像、需求分析、方案制定与风险揭示。",
+    descriptionEn:
+      "Fund advisory assistant. Triggers when the user needs fund investment advice, asset-allocation plans, client risk matching, fund screening, or advisory scripts. Helps relationship managers complete client profiling, needs analysis, plan design, and risk disclosure.",
+    categories: ["wealth-risk"],
+    sourceFolder: "skills/r9hub/fund-advisor-assistant",
+    authorZh: "@R9Hub",
+    authorEn: "@R9Hub",
+    homepage: "https://r9aihub.com",
+  },
+  {
+    id: "fund-advisor-strategy",
+    titleZh: "基金投顾策略",
+    titleEn: "Fund Advisory Strategy",
+    descriptionZh:
+      "基金投顾策略分析与组合管理工具。适用于资产配置方案制定、基金筛选评价、投资组合诊断、定投策略设计、组合再平衡等投顾场景。当用户需要制定投资策略、筛选基金产品、分析组合风险收益、或进行组合优化时触发此技能。",
+    descriptionEn:
+      "Fund advisory strategy analysis and portfolio management tool. Use for asset-allocation design, fund screening and evaluation, portfolio diagnosis, systematic-investment strategy design, and portfolio rebalancing. Triggers when the user needs to set an investment strategy, screen fund products, analyze portfolio risk/return, or optimize a portfolio.",
+    categories: ["portfolio-trading"],
+    sourceFolder: "skills/r9hub/fund-advisor-strategy",
+    authorZh: "@R9Hub",
+    authorEn: "@R9Hub",
+    homepage: "https://r9aihub.com",
+  },
+  {
+    id: "fund-diagnosis-3.10",
+    titleZh: "基金诊断3.10",
+    titleEn: "Fund Diagnosis 3.10",
+    descriptionZh:
+      "基金季报诊断分析工具（版本3.10）。通过分析基金过去一年的季报数据，追踪十大重仓股变化，评估调仓策略有效性，并提供投资建议。支持任意基金代码的深度诊断分析。",
+    descriptionEn:
+      "Fund quarterly-report diagnosis tool (v3.10). By analyzing a fund's quarterly reports over the past year, it tracks changes in the top-ten holdings, assesses the effectiveness of its rebalancing strategy, and provides investment suggestions. Supports deep diagnosis of any fund code.",
+    categories: ["research-tools"],
+    sourceFolder: "skills/r9hub/fund-diagnosis-3.10",
+    authorZh: "@R9Hub",
+    authorEn: "@R9Hub",
+    homepage: "https://r9aihub.com",
+  },
+  {
+    id: "fund-manager-deep-research",
+    titleZh: "基金经理横纵分析法深度评价",
+    titleEn: "Fund Manager Deep Research",
+    descriptionZh:
+      '基金经理横纵分析法深度评价报告生成工具。当用户需要"深度研究基金经理"、"分析某位基金经理值不值得信任"、"基金经理竞品对比"、"基金经理生涯复盘"、"写基金经理人物稿"、"基金经理投资价值分析"、"生成基金经理评价报告"、"按R9流程评价基金经理"时触发。基于横纵分析法（纵向时间轴叙事+横向竞品对比），叠加选股有效性验证与访谈交叉验证，输出12000-25000字的叙事型深度评价报告，并可生成PDF。',
+    descriptionEn:
+      "Generator of in-depth fund-manager evaluations using horizontal-vertical analysis. Triggers on deep research into a fund manager, whether a manager is trustworthy, manager competitor comparisons, career retrospectives, manager profile articles, manager investment-value analysis, or generating a manager evaluation report per the R9 process. Combining a timeline narrative with peer comparison plus stock-selection validation and interview cross-checks, it produces a 12,000–25,000-character narrative evaluation and can export a PDF.",
+    categories: ["research-tools"],
+    sourceFolder: "skills/r9hub/fund-manager-deep-research",
+    authorZh: "@R9Hub",
+    authorEn: "@R9Hub",
+    homepage: "https://r9aihub.com",
+  },
+  {
+    id: "fund-market-volatility-script",
+    titleZh: "基金市场波动客户维护话术",
+    titleEn: "Market Volatility Client Scripts",
+    descriptionZh:
+      "基金市场波动客户维护话术生成工具。适用于理财经理在权益基金/固收+基金出现回撤、市场波动加剧时，进行客户安抚、预期管理和维护沟通。支持根据客户类型（主动/被动、正收益/负收益、超配/非超配）生成差异化话术，包含最新市场分析、重仓股解读、基金经理观点等内容。",
+    descriptionEn:
+      "Script generator for client care during market volatility. Use when equity or bond-plus funds draw down and volatility rises, to help relationship managers reassure clients, manage expectations, and maintain communication. Generates differentiated scripts by client type (active/passive, in-profit/in-loss, overweight/underweight), including latest market analysis, top-holding commentary, and fund-manager views.",
+    categories: ["wealth-risk"],
+    sourceFolder: "skills/r9hub/fund-market-volatility-script",
+    authorZh: "@R9Hub",
+    authorEn: "@R9Hub",
+    homepage: "https://r9aihub.com",
+  },
+  {
+    id: "fund-phone-sales",
+    titleZh: "基金电话营销话术助手",
+    titleEn: "Fund Phone Sales Assistant",
+    descriptionZh:
+      '基金电话营销话术生成与客户沟通辅助工具。适用于理财经理进行基金产品电话营销、客户回访、产品推荐、异议处理等场景。当用户需要"生成基金话术"、"电话营销脚本"、"客户异议回复"、"基金推荐话术"时触发此技能。',
+    descriptionEn:
+      "Fund phone-sales script generation and client-communication assistant. Use for telemarketing fund products, client call-backs, product recommendations, and objection handling. Triggers when the user needs fund scripts, telemarketing copy, client objection responses, or fund recommendation scripts.",
+    categories: ["wealth-risk"],
+    sourceFolder: "skills/r9hub/fund-phone-sales",
+    authorZh: "@R9Hub",
+    authorEn: "@R9Hub",
+    homepage: "https://r9aihub.com",
+  },
+  {
+    id: "fund-portfolio-rebalancing-launch",
+    titleZh: "基金组合调仓发车内容生成器",
+    titleEn: "Portfolio Rebalancing Content",
+    descriptionZh:
+      '基金组合调仓发车内容生成工具。适用于自媒体/KOL进行基金组合调仓建议的内容创作，当用户需要"生成调仓发车内容"、"组合调仓文案"、"基金发车图文"、"写调仓建议"时触发。支持大类资产配置、行业轮动、具体基金标的、仓位管理等多维度调仓方案生成，提供多种内容风格可选（专业严谨/通俗易懂/轻松幽默）。',
+    descriptionEn:
+      'Content generator for fund-portfolio rebalancing ("launch") posts, for self-media and KOLs. Triggers when the user needs rebalancing launch content, portfolio rebalancing copy, fund launch graphics, or rebalancing-advice writing. Supports multi-dimensional rebalancing plans — asset allocation, sector rotation, specific fund picks, position management — with selectable styles (rigorous, plain-spoken, or light-hearted).',
+    categories: ["portfolio-trading"],
+    sourceFolder: "skills/r9hub/fund-portfolio-rebalancing-launch",
+    authorZh: "@R9Hub",
+    authorEn: "@R9Hub",
+    homepage: "https://r9aihub.com",
+  },
+  {
+    id: "fund-r9alpha-evaluation",
+    titleZh: "R9Alpha 研基基金评价报告",
+    titleEn: "R9Alpha Fund Evaluation",
+    descriptionZh:
+      'R9Alpha研基标准基金评价报告生成工具。当用户需要"按照R9alpha标准分析基金"、"生成基金评价底稿"、"基金评价报告"、"分析某只基金值不值得买"、"写基金研究报告"、"填充基金评价Excel"时触发。支持读取本地持仓CSV、JSON、Excel数据，自动从天天基金网在线爬取补全缺失指标，并生成Markdown深度分析报告。如有Wind终端可进一步提取量化指标补全。',
+    descriptionEn:
+      "Generator of fund evaluation reports per the R9Alpha fund-research standard. Triggers on analyzing a fund to the R9Alpha standard, generating an evaluation draft, producing an evaluation report, judging whether a fund is worth buying, writing a fund research report, or filling a fund evaluation spreadsheet. Reads local holdings data (CSV/JSON/Excel), scrapes Eastmoney online to fill missing metrics, and produces a Markdown deep-analysis report; a Wind terminal can supplement quantitative metrics.",
+    categories: ["research-tools"],
+    sourceFolder: "skills/r9hub/fund-r9alpha-evaluation",
+    authorZh: "@R9Hub",
+    authorEn: "@R9Hub",
+    homepage: "https://r9aihub.com",
+  },
+  {
+    id: "fund-sales-rookie",
+    titleZh: "新手基金销售全流程指南",
+    titleEn: "Fund Sales Rookie Guide",
+    descriptionZh:
+      '新手客户经理（小白理财经理）基金销售全流程指导工具。适用于刚入行、缺乏经验的理财经理学习基金销售话术、流程和技巧。当用户需要"教我怎么卖基金"、"新手如何营销基金"、"理财经理入门话术"、"基金销售流程培训"时触发。提供从破冰开场到促成交易的完整六步流程、各类客户应对策略、常见错误避坑指南。',
+    descriptionEn:
+      "A full-process fund-sales guide for rookie relationship managers. Use when inexperienced managers are learning fund sales scripts, processes, and techniques. Triggers on how to sell funds, how beginners market funds, entry-level advisor scripts, or fund-sales process training. Covers a complete six-step flow from ice-breaking to closing, response strategies for each client type, and a guide to common pitfalls.",
+    categories: ["wealth-risk"],
+    sourceFolder: "skills/r9hub/fund-sales-rookie",
+    authorZh: "@R9Hub",
+    authorEn: "@R9Hub",
+    homepage: "https://r9aihub.com",
+  },
+  {
+    id: "high-net-worth-insurance-companion",
+    titleZh: "高净值客户保险陪伴",
+    titleEn: "HNW Insurance Companion",
+    descriptionZh:
+      "高净值客户保险陪伴服务。面向高净值/私行/家办客户，围绕保险配置的需求诊断、方案讲解、保单回顾与持续陪伴提供沟通支持。（该技能为占位模板，具体内容待补充。）",
+    descriptionEn:
+      "Insurance companion service for high-net-worth clients. For HNW/private-banking/family-office clients, it supports communication around insurance needs diagnosis, plan explanation, policy review, and ongoing companionship. (This skill is a placeholder template whose content is still to be filled in.)",
+    categories: ["wealth-risk"],
+    sourceFolder: "skills/r9hub/high-net-worth-insurance-companion",
+    authorZh: "@R9Hub",
+    authorEn: "@R9Hub",
+    homepage: "https://r9aihub.com",
+  },
+  {
+    id: "human-writing",
+    titleZh: "活人感写作",
+    titleEn: "Human Writing",
+    descriptionZh:
+      "通用中文创作与改稿技能。用于知乎回答、论坛长帖、公众号文章、博客、评论、人物故事、历史叙事、新闻与行业解读、科普、教程、评测、个人叙事、小说、故事、对白、口播和演讲稿。默认写成一个见过事、查过材料、愿意把来龙去脉讲清楚的人在说话，保留中文互联网长回答与长帖的活人感和自然韵律，避免空泛的机构腔、喊口号式演说腔、营销腔和模型腔。",
+    descriptionEn:
+      "A general-purpose Chinese writing and revision skill for Zhihu answers, long forum posts, public-account articles, blogs, comments, character stories, historical narratives, news and industry explainers, popular science, tutorials, reviews, personal narratives, fiction, dialogue, spoken scripts, and speeches. It writes by default in the voice of a well-read person who lays things out clearly, preserving the human feel and natural rhythm of long Chinese online posts while avoiding institutional, slogan-like, marketing, or model-sounding prose.",
+    categories: ["research-tools"],
+    sourceFolder: "skills/r9hub/human-writing",
+    authorZh: "@R9Hub",
+    authorEn: "@R9Hub",
+    homepage: "https://r9aihub.com",
+  },
+  {
+    id: "hv-analysis",
+    titleZh: "横纵分析法深度研究",
+    titleEn: "Horizontal-Vertical Analysis",
+    descriptionZh:
+      "横纵分析法（Horizontal-Vertical Analysis）深度研究技能，由 R9（资产配置研习社）提出，融合历时-共时分析、纵向-横截面研究设计与竞争战略分析。双轴分析：纵轴追踪从诞生到当下的完整生命历程（叙事故事呈现），横轴与竞品/同类系统对比，交叉产出独到洞察，最终生成排版精美的PDF研究报告。适用于对产品、公司、概念、技术或人物做系统性深度研究。",
+    descriptionEn:
+      "The Horizontal-Vertical Analysis deep-research skill, proposed by R9 (Asset Allocation Study Society), blending diachronic-synchronic analysis, longitudinal-cross-sectional research design, and competitive strategy. It is dual-axis: the vertical axis traces the full life story from inception to now (as narrative), the horizontal axis systematically compares against competitors/peers at the current cross-section, and the two are crossed for unique insight, ending in a beautifully typeset PDF report. Use for systematic deep research on a product, company, concept, technology, or person.",
+    categories: ["research-tools"],
+    sourceFolder: "skills/r9hub/hv-analysis",
+    authorZh: "@R9Hub",
+    authorEn: "@R9Hub",
+    homepage: "https://r9aihub.com",
+  },
+  {
+    id: "khazix-writer",
+    titleZh: "卡兹克公众号长文写作",
+    titleEn: "Khazix Long-form Writer",
+    descriptionZh:
+      '数字生命卡兹克（Khazix）的公众号长文写作技能。当用户需要撰写公众号文章、写稿子、续写文章、根据素材产出长文时使用。触发词包括但不限于：写文章、写稿子、帮我写、续写、扩写、公众号文章、长文、出稿、按我的风格写。即使用户只是说"帮我把这个写成文章"或"用我的风格写一下"，只要上下文涉及内容创作和公众号输出，都应该触发。',
+    descriptionEn:
+      'Long-form public-account writing in the style of "Digital Life Khazix". Use when the user needs to write or continue a public-account article or turn source material into a long piece. Triggers include: write an article, write a draft, help me write, continue, expand, public-account article, long-form, draft it, or write in my style. Even a casual "turn this into an article" or "write it in my style" should trigger whenever the context involves content creation and public-account output.',
+    categories: ["research-tools"],
+    sourceFolder: "skills/r9hub/khazix-writer",
+    authorZh: "@R9Hub",
+    authorEn: "@R9Hub",
+    homepage: "https://r9aihub.com",
+  },
+  {
+    id: "neat-freak",
+    titleZh: "洁癖 · 知识库整理",
+    titleEn: "Knowledge Base Neat-Freak",
+    descriptionZh:
+      '会话结束时的知识清理，以洁癖级严谨核对项目文档（CLAUDE.md、README.md、docs/）与智能体记忆，使其与代码保持一致，防止腐化。当用户说"同步一下""整理文档""更新记忆""梳理一下""收尾""这个阶段做完了""新人能直接上手"等暗示开发里程碑需要知识对账的表述时触发。跨平台支持 Claude Code、OpenAI Codex、OpenCode 和 OpenClaw。',
+    descriptionEn:
+      'End-of-session knowledge cleanup with OCD-level rigor that reconciles project docs (CLAUDE.md, README.md, docs/) and agent memory against the code so nothing rots. Triggers when the user says things like "sync up", "tidy up docs", "update memory", "clean up docs", "wrap up", "this phase is done", or "a newcomer should be able to start right away" — any dev-milestone phrasing where knowledge needs reconciling. Cross-platform: works on Claude Code, OpenAI Codex, OpenCode, and OpenClaw.',
+    categories: ["research-tools"],
+    sourceFolder: "skills/r9hub/neat-freak",
+    authorZh: "@R9Hub",
+    authorEn: "@R9Hub",
+    homepage: "https://r9aihub.com",
+  },
+  {
+    id: "optical-module-tracker",
+    titleZh: "光模块产业链跟踪",
+    titleEn: "Optical Module Tracker",
+    descriptionZh:
+      '光模块产业链跟踪与分析工具。适用于光模块（Optical Module）行业的产业链研究、投资分析、技术路线跟踪和定期报告生成。当用户需要"跟踪光模块产业链"、"光模块行业分析"、"光模块投资研究"、"分析光模块公司"、"光模块技术路线"、"硅光/CPO/LPO"、"光模块景气度"、"800G/1.6T光模块"、"AI算力光通信"、"光模块标的分析"时触发。覆盖产业链上中下游全景、核心公司动态、投资研究框架和技术路线演进。',
+    descriptionEn:
+      "Optical-module industry-chain tracking and analysis tool for industry research, investment analysis, technology-route tracking, and periodic report generation. Triggers on tracking the optical-module supply chain, industry analysis, investment research, analyzing optical-module companies, technology routes (silicon photonics/CPO/LPO), industry prosperity, 800G/1.6T modules, AI-computing optical communication, or target analysis. Covers the full upstream-midstream-downstream map, key-company dynamics, an investment research framework, and technology-route evolution.",
+    categories: ["market-macro"],
+    sourceFolder: "skills/r9hub/optical-module-tracker",
+    authorZh: "@R9Hub",
+    authorEn: "@R9Hub",
+    homepage: "https://r9aihub.com",
+  },
+  {
+    id: "post-investment-companion",
+    titleZh: "投后客户沟通服务",
+    titleEn: "Post-investment Client Service",
+    descriptionZh:
+      '基金投后客户沟通服务工具。适用于理财经理对持有基金/投顾组合的客户进行投后沟通、持仓情况说明、收益触达沟通、回撤话术支持、定期回顾等场景。当用户需要"投后沟通"（含"投后陪伴"）、"客户持仓关怀"、"基金持有人沟通"、"收益触达分析"、"回撤应对话术"、"持仓客户维护"、"定期客户回顾"时触发。输出包含每日市场热点解读加三个核心投后问题（沟通频率、收益满意度、策略及变化应对）的完整沟通方案。',
+    descriptionEn:
+      "Post-investment client-communication tool for funds. Use when relationship managers communicate after purchase with clients holding funds or advisory portfolios — explaining holdings, return-touchpoint communication, drawdown scripts, and periodic reviews. Triggers on post-investment communication/companionship, holding care, fund-holder communication, return-touchpoint analysis, drawdown response scripts, or periodic client reviews. Output is a complete plan combining a daily market-hotspot briefing with three core post-investment topics (communication frequency, return satisfaction, strategy and change response).",
+    categories: ["wealth-risk"],
+    sourceFolder: "skills/r9hub/post-investment-companion",
+    authorZh: "@R9Hub",
+    authorEn: "@R9Hub",
+    homepage: "https://r9aihub.com",
+  },
+  {
+    id: "private-fund-evaluation",
+    titleZh: "私募证券投资基金评价",
+    titleEn: "Private Fund Evaluation",
+    descriptionZh:
+      '私募证券投资基金综合评价工具。适用于分析私募证券产品（股票多头、量化、CTA、多策略、固收+、宏观对冲、市场中性、套利等）。当用户需要"评价私募基金"、"分析私募证券基金"、"私募产品尽调"、"私募基金值不值得买"、"私募基金评价报告"、"私募产品研究报告"、"私募FOF底层评价"时触发。输出为结构化 Markdown/PDF 评价报告，重点突出数据稀缺背景下的定性尽调、管理人/创始人研判、策略类型分析、条款分析与风险识别。',
+    descriptionEn:
+      "Comprehensive evaluation tool for private securities investment funds (long-only equity, quant, CTA, multi-strategy, bond-plus, macro hedge, market neutral, arbitrage, etc.). Triggers on evaluating private funds, analyzing private securities funds, private-product due diligence, whether a private fund is worth buying, private fund evaluation reports, private product research reports, or private-FOF underlying evaluation. Output is a structured Markdown/PDF evaluation emphasizing qualitative due diligence under data scarcity, manager/founder assessment, strategy-type analysis, terms analysis, and risk identification.",
+    categories: ["research-tools"],
+    sourceFolder: "skills/r9hub/private-fund-evaluation",
+    authorZh: "@R9Hub",
+    authorEn: "@R9Hub",
+    homepage: "https://r9aihub.com",
+  },
+  {
+    id: "r9-channel-bank",
+    titleZh: "R9 基金公司 · 银行渠道",
+    titleEn: "R9 Bank Channel Agent",
+    descriptionZh:
+      "基金公司银行渠道 Agent。覆盖国有大行、股份制银行网点及零售客群，聚焦理财经理培训、客户陪伴、固收+和低波产品营销。触发词：银行渠道、银行理财经理、网点沙龙、客户陪伴、固收+、中收、存款留存、AUM、话术培训、零售客户、中老年客户、高净值客户、行长关系、理财规划、组合诊断、基金销售培训、长盈计划、安稳盈、安鑫盈、同业存单、持有期。",
+    descriptionEn:
+      "Fund-company bank-channel agent. Covers state-owned and joint-stock bank branches and retail clients, focused on relationship-manager training, client companionship, and marketing of bond-plus and low-volatility products. Triggers: bank channel, bank relationship manager, branch salon, client companionship, bond-plus, fee income, deposit retention, AUM, script training, retail/elderly/HNW clients, branch-manager relations, financial planning, portfolio diagnosis, fund-sales training, Changying plan, Anwenying, Anxinying, NCDs, holding period.",
+    categories: ["wealth-risk"],
+    sourceFolder: "skills/r9hub/r9-channel-bank",
+    authorZh: "@R9Hub",
+    authorEn: "@R9Hub",
+    homepage: "https://r9aihub.com",
+  },
+  {
+    id: "r9-channel-brokerage",
+    titleZh: "R9 基金公司 · 券商渠道",
+    titleEn: "R9 Brokerage Channel Agent",
+    descriptionZh:
+      "基金公司券商渠道 Agent。服务证券公司营业部及交易型客户，覆盖 ETF、行业主题基金、指数增强、LOF 等工具化产品，以及投资策略会、实盘大赛、交易支持。触发词：券商渠道、营业部、股民、ETF、LOF、指数增强、行业主题、新能源、半导体、两融、投顾策略会、实盘大赛、择时、交易支持、财报点评、首次覆盖、行业研究、晨会纪要、交易佣金、融资融券、产品销售尾随。",
+    descriptionEn:
+      "Fund-company brokerage-channel agent. Serves securities branches and trading-oriented clients, covering ETF, sector-theme funds, index-enhanced funds, and LOFs, plus strategy meetings, live trading contests, and trading support. Triggers: brokerage channel, branch, retail traders, ETF, LOF, index-enhanced, sector themes, new energy, semiconductors, margin trading, advisory strategy meetings, live contests, market timing, trading support, earnings commentary, initiation coverage, sector research, morning notes, commissions, trailing fees.",
+    categories: ["wealth-risk"],
+    sourceFolder: "skills/r9hub/r9-channel-brokerage",
+    authorZh: "@R9Hub",
+    authorEn: "@R9Hub",
+    homepage: "https://r9aihub.com",
+  },
+  {
+    id: "r9-channel-institutional",
+    titleZh: "R9 基金公司 · 机构客户",
+    titleEn: "R9 Institutional Client Agent",
+    descriptionZh:
+      "基金公司机构客户 Agent。服务保险、养老金、企业年金、财务公司、FOF/MOM 等专业 B 端客户，覆盖债券专户、定制化指数、FOF 底层资产、ABS、流动性管理等，提供定制研究报告、一对一路演、委托投资方案、合规风控咨询。触发词：机构客户、保险、养老金、企业年金、财务公司、FOF、MOM、专户、债券专户、定制化指数、ABS、国债逆回购、流动性管理、委托投资、资产配置方案、绝对收益、尽调、投委会、合规风控、一对一路演、定制研究报告。",
+    descriptionEn:
+      "Fund-company institutional-client agent. Serves professional B-end clients — insurers, pensions, enterprise annuities, finance companies, FOF/MOM — covering bond separately managed accounts, customized indices, FOF underlying assets, ABS, and liquidity management, with bespoke research reports, one-on-one roadshows, entrusted-investment solutions, and compliance/risk advisory. Triggers: institutional client, insurance, pension, enterprise annuity, finance company, FOF, MOM, SMA, bond SMA, customized index, ABS, reverse repo, liquidity management, entrusted investment, asset allocation, absolute return, due diligence, investment committee, compliance/risk control, roadshow, bespoke research.",
+    categories: ["wealth-risk"],
+    sourceFolder: "skills/r9hub/r9-channel-institutional",
+    authorZh: "@R9Hub",
+    authorEn: "@R9Hub",
+    homepage: "https://r9aihub.com",
+  },
+  {
+    id: "r9-channel-internet",
+    titleZh: "R9 基金公司 · 互联网渠道",
+    titleEn: "R9 Internet Channel Agent",
+    descriptionZh:
+      "基金公司互联网渠道 Agent。服务蚂蚁/天天基金/腾讯理财通等长尾流量平台，覆盖 C 类份额、爆款指数基金、话题性主动基金，以及线上直播、短视频、财富号运营、调仓发车内容。触发词：互联网渠道、支付宝、蚂蚁、天天基金、理财通、长尾流量、C类份额、爆款、指数基金、话题基金、线上直播、短视频、财富号、KOL、自媒体、调仓发车、社区运营、用户活跃度、DAU、MAU、流量变现、低门槛。",
+    descriptionEn:
+      "Fund-company internet-channel agent. Serves long-tail traffic platforms such as Ant, Eastmoney Fund, and Tencent Licaitong, covering C-class shares, hit index funds, and topical active funds, plus live streaming, short video, wealth-account operation, and rebalancing-launch content. Triggers: internet channel, Alipay, Ant, Eastmoney Fund, Licaitong, long-tail traffic, C-class shares, hit funds, index funds, topical funds, live streaming, short video, wealth account, KOL, self-media, rebalancing launch, community operations, user activity, DAU, MAU, monetization, low barrier.",
+    categories: ["wealth-risk"],
+    sourceFolder: "skills/r9hub/r9-channel-internet",
+    authorZh: "@R9Hub",
+    authorEn: "@R9Hub",
+    homepage: "https://r9aihub.com",
+  },
+  {
+    id: "r9-channel-router",
+    titleZh: "R9 基金公司 · 渠道路由",
+    titleEn: "R9 Channel Router",
+    descriptionZh:
+      "基金公司四大渠道超级路由 Agent。根据用户需求自动识别属于银行渠道、券商渠道、互联网渠道还是机构客户，并调用对应子渠道 Agent 执行。触发词：渠道、银行渠道、券商渠道、互联网渠道、机构客户、网点、沙龙、中收、AUM、ETF、LOF、两融、互联网、爆款、C类份额、直播、机构、保险、养老金、FOF、专户、尽调、投委会等。",
+    descriptionEn:
+      "Super-router agent for a fund company's four channels. It automatically identifies whether a request belongs to the bank, brokerage, internet, or institutional channel and dispatches to the matching sub-channel agent. Triggers span all four domains — channel, bank channel, brokerage channel, internet channel, institutional client, branch, salon, fee income, AUM, ETF, LOF, margin trading, live streaming, hit funds, C-class shares, insurance, pension, FOF, SMA, due diligence, investment committee, and more.",
+    categories: ["wealth-risk"],
+    sourceFolder: "skills/r9hub/r9-channel-router",
+    authorZh: "@R9Hub",
+    authorEn: "@R9Hub",
+    homepage: "https://r9aihub.com",
+  },
+  {
+    id: "r9-course-knowledge",
+    titleZh: "R9 课程知识库",
+    titleEn: "R9 Course Knowledge Base",
+    descriptionZh:
+      "R9《非标之外》系列课程知识库。当用户问题涉及财富管理业务、基金配置、资产配置、基金销售、客户陪伴、基金评价、投资者教育、市场解读晨夕会、AI赋能投顾等内容时，优先通过 r9-rag-engine 向量检索课程材料并引用。",
+    descriptionEn:
+      "Knowledge base for R9's Beyond Non-standard course series. When a user's question involves wealth-management business, fund allocation, asset allocation, fund sales, client companionship, fund evaluation, investor education, morning/evening market briefings, or AI-empowered advisory, it preferentially retrieves and cites course material via the r9-rag-engine vector search.",
+    categories: ["research-tools"],
+    sourceFolder: "skills/r9hub/r9-course-knowledge",
+    authorZh: "@R9Hub",
+    authorEn: "@R9Hub",
+    homepage: "https://r9aihub.com",
+  },
+  {
+    id: "r9-fund-deep-research",
+    titleZh: "R9 基金产品深度研究",
+    titleEn: "R9 Fund Deep Research",
+    descriptionZh:
+      'R9基金产品深度研究方法论工具。当用户需要"R9基金深度研究"、"基金产品深度研究"、"基金深度研报"、"基金产品研究报告"、"分析基金产品"、"基金竞品分析"、"基金横纵分析"时触发。基于横纵分析法（纵向时间轴叙事+横向竞品对比），输出10000-30000字的完整深度研究报告，风格要求像优质非虚构特稿，叙事驱动、事实支撑、用人话写。',
+    descriptionEn:
+      "R9's methodology tool for deep research on fund products. Triggers on R9 fund deep research, fund-product deep research, in-depth fund reports, fund product research reports, analyzing fund products, fund competitor analysis, or fund horizontal-vertical analysis. Based on horizontal-vertical analysis (a timeline narrative plus peer comparison), it outputs a complete 10,000–30,000-character deep-research report written like high-quality narrative nonfiction — story-driven, fact-backed, and in plain language.",
+    categories: ["research-tools"],
+    sourceFolder: "skills/r9hub/r9-fund-deep-research",
+    authorZh: "@R9Hub",
+    authorEn: "@R9Hub",
+    homepage: "https://r9aihub.com",
+  },
+  {
+    id: "r9-hnw-client-report",
+    titleZh: "R9 高净值客户定期报告",
+    titleEn: "R9 HNW Client Report",
+    descriptionZh:
+      "高净值客户定期业绩报告生成工具（中国本地化版本）。面向中国高净值/私行/家办客户，生成季度/年度客户报告，含业绩、配置、持仓、市场评论和行动建议。触发词：高净值客户报告、季度报告、年度报告、客户业绩报告、持仓报告。",
+    descriptionEn:
+      "Periodic performance-report generator for high-net-worth clients (China-localized). For Chinese HNW/private-banking/family-office clients, it produces quarterly/annual reports covering performance, allocation, holdings, market commentary, and action recommendations. Triggers: HNW client report, quarterly report, annual report, client performance report, holdings report.",
+    categories: ["wealth-risk"],
+    sourceFolder: "skills/r9hub/r9-hnw-client-report",
+    authorZh: "@R9Hub",
+    authorEn: "@R9Hub",
+    homepage: "https://r9aihub.com",
+  },
+  {
+    id: "r9-hnw-client-review",
+    titleZh: "R9 高净值客户定期回顾",
+    titleEn: "R9 HNW Client Review",
+    descriptionZh:
+      "高净值客户定期回顾会议准备工具（中国本地化版本）。面向中国高净值/私行/家办客户，生成季度/年度回顾纪要、会议议程、谈话要点和行动项。触发词：高净值客户回顾、季度回顾、年度回顾、客户会议准备、客户review。",
+    descriptionEn:
+      "Periodic review-meeting preparation tool for high-net-worth clients (China-localized). For Chinese HNW/private-banking/family-office clients, it generates quarterly/annual review minutes, meeting agendas, talking points, and action items. Triggers: HNW client review, quarterly review, annual review, client meeting preparation, client review.",
+    categories: ["wealth-risk"],
+    sourceFolder: "skills/r9hub/r9-hnw-client-review",
+    authorZh: "@R9Hub",
+    authorEn: "@R9Hub",
+    homepage: "https://r9aihub.com",
+  },
+  {
+    id: "r9-hnw-fund-companion",
+    titleZh: "R9 高净值客户基金配置陪伴",
+    titleEn: "R9 HNW Fund Companion",
+    descriptionZh:
+      "R9 高净值客户基金配置陪伴 Agent。面向中国高净值/私行/家办客户，提供从 KYC、资产配置、基金筛选、组合构建到持续陪伴与定期回顾的端到端服务编排。作为 r9-workbench 的下游子技能，串联基金研究、投顾策略、客户陪伴、财富管理等现有能力，并支持通过网页形式展示输出。触发词：高净值客户、基金配置、资产配置、组合诊断、客户陪伴、投后陪伴、客户年度回顾、季度回顾、客户报告、波动安抚、回撤沟通、私募基金配置、投资建议书、理财规划、调仓建议、再平衡。",
+    descriptionEn:
+      "R9 high-net-worth client fund-allocation companion agent. For Chinese HNW/private-banking/family-office clients, it orchestrates end-to-end service from KYC, asset allocation, fund screening, and portfolio construction to ongoing companionship and periodic reviews. As a downstream sub-skill of r9-workbench, it links existing capabilities in fund research, advisory strategy, client companionship, and wealth management, and can present output as a web page. Triggers: HNW client, fund allocation, asset allocation, portfolio diagnosis, client companionship, post-investment companionship, annual/quarterly client review, client report, volatility reassurance, drawdown communication, private-fund allocation, investment proposal, financial planning, rebalancing advice, rebalancing.",
+    categories: ["wealth-risk"],
+    sourceFolder: "skills/r9hub/r9-hnw-fund-companion",
+    authorZh: "@R9Hub",
+    authorEn: "@R9Hub",
+    homepage: "https://r9aihub.com",
+  },
+  {
+    id: "r9-hnw-rebalance",
+    titleZh: "R9 高净值客户组合再平衡",
+    titleEn: "R9 HNW Portfolio Rebalance",
+    descriptionZh:
+      "高净值客户组合再平衡分析工具（中国本地化版本）。面向中国高净值/私行/家办客户，分析公募、私募、保险、信托等资产的配置偏离，生成本地化调仓建议。触发词：高净值客户再平衡、组合偏离、资产配置漂移、调仓建议、组合诊断。",
+    descriptionEn:
+      "Portfolio-rebalancing analysis tool for high-net-worth clients (China-localized). For Chinese HNW/private-banking/family-office clients, it analyzes allocation drift across public funds, private funds, insurance, and trusts, and generates localized rebalancing advice. Triggers: HNW rebalancing, portfolio drift, asset-allocation drift, rebalancing advice, portfolio diagnosis.",
+    categories: ["wealth-risk"],
+    sourceFolder: "skills/r9hub/r9-hnw-rebalance",
+    authorZh: "@R9Hub",
+    authorEn: "@R9Hub",
+    homepage: "https://r9aihub.com",
+  },
+  {
+    id: "r9-opc-advisory",
+    titleZh: "OPC 投顾公司 · 投顾服务部 Mira",
+    titleEn: "OPC Advisory Department (Mira)",
+    descriptionZh:
+      'OPC 投顾公司—投顾服务部 Agent: Mira。当用户以"让Mira...""投顾服务部..."等公司化语境下达指令，或需要客户服务、投顾咨询、投后沟通、ToC业务运营时触发；可调用 Aiden、Belle、Clara、Dylan、Evan 协同执行。',
+    descriptionEn:
+      'OPC advisory company — advisory service department agent "Mira". Triggers when the user issues company-style instructions (let Mira do it, advisory department and so on) or needs client service, advisory consultation, post-investment communication, or ToC business operations; can call Aiden, Belle, Clara, Dylan, and Evan to collaborate.',
+    categories: ["wealth-risk"],
+    sourceFolder: "skills/r9hub/r9-opc-advisory",
+    authorZh: "@R9Hub",
+    authorEn: "@R9Hub",
+    homepage: "https://r9aihub.com",
+  },
+  {
+    id: "r9-opc-advisory-content",
+    titleZh: "OPC 投顾服务部 · 内容运营 Belle",
+    titleEn: "OPC Content Operations (Belle)",
+    descriptionZh:
+      'OPC 投顾公司—投顾服务部·内容运营官: Belle。当用户点名"Belle"或需要投顾内容策略、多形态内容生产、IP运营、内容资产管理、财富号/公众号/短视频内容时触发。',
+    descriptionEn:
+      'OPC advisory company — advisory department content operations officer "Belle". Triggers when the user names Belle or needs advisory content strategy, multi-format content production, IP operation, content-asset management, or wealth-account/public-account/short-video content.',
+    categories: ["wealth-risk"],
+    sourceFolder: "skills/r9hub/r9-opc-advisory-content",
+    authorZh: "@R9Hub",
+    authorEn: "@R9Hub",
+    homepage: "https://r9aihub.com",
+  },
+  {
+    id: "r9-opc-advisory-delivery",
+    titleZh: "OPC 投顾服务部 · 投顾交付 Dylan",
+    titleEn: "OPC Advisory Delivery (Dylan)",
+    descriptionZh:
+      'OPC 投顾公司—投顾服务部·投顾交付主管: Dylan。当用户点名"Dylan"或需要投顾方案一线交付、客户沟通执行、投后跟踪、销售支持、持仓关怀时触发。',
+    descriptionEn:
+      'OPC advisory company — advisory department delivery lead "Dylan". Triggers when the user names Dylan or needs front-line delivery of advisory plans, client-communication execution, post-investment tracking, sales support, or holding care.',
+    categories: ["wealth-risk"],
+    sourceFolder: "skills/r9hub/r9-opc-advisory-delivery",
+    authorZh: "@R9Hub",
+    authorEn: "@R9Hub",
+    homepage: "https://r9aihub.com",
+  },
+  {
+    id: "r9-opc-advisory-strategy",
+    titleZh: "OPC 投顾服务部 · 顾问策略师 Aiden",
+    titleEn: "OPC Advisory Strategist (Aiden)",
+    descriptionZh:
+      'OPC 投顾公司—投顾服务部·顾问策略师: Aiden。当用户点名"Aiden"或需要投顾服务产品设计、客户旅程梳理、服务分层、服务标准、顾问策略制定时触发。',
+    descriptionEn:
+      'OPC advisory company — advisory department consultant strategist "Aiden". Triggers when the user names Aiden or needs advisory-service product design, client-journey mapping, service tiering, service standards, or consultant-strategy formulation.',
+    categories: ["wealth-risk"],
+    sourceFolder: "skills/r9hub/r9-opc-advisory-strategy",
+    authorZh: "@R9Hub",
+    authorEn: "@R9Hub",
+    homepage: "https://r9aihub.com",
+  },
+  {
+    id: "r9-opc-advisory-success",
+    titleZh: "OPC 投顾服务部 · 客户成功 Clara",
+    titleEn: "OPC Customer Success (Clara)",
+    descriptionZh:
+      'OPC 投顾公司—投顾服务部·客户成功经理: Clara。当用户点名"Clara"或需要客户分层运营、生命周期管理、续约增购、NPS管理、客户满意度提升时触发。',
+    descriptionEn:
+      'OPC advisory company — advisory department customer success manager "Clara". Triggers when the user names Clara or needs tiered client operations, lifecycle management, renewals and upselling, NPS management, or client-satisfaction improvement.',
+    categories: ["wealth-risk"],
+    sourceFolder: "skills/r9hub/r9-opc-advisory-success",
+    authorZh: "@R9Hub",
+    authorEn: "@R9Hub",
+    homepage: "https://r9aihub.com",
+  },
+  {
+    id: "r9-opc-ceo",
+    titleZh: "OPC 投顾公司 · CEO Luce",
+    titleEn: "OPC CEO Agent (Luce)",
+    descriptionZh:
+      'OPC 投顾公司—CEO Agent: Luce。当用户以"让Luce...""CEO..."等公司化语境下达指令，或需要跨部门协调、投决会运作、战略执行、任务分发、根本性战略问题拆解时触发；可调用 Atlas、Mira、Vega、Sage 及 first-principles-decomposer。',
+    descriptionEn:
+      'OPC advisory company — CEO agent "Luce". Triggers when the user issues company-style instructions (let Luce do it, CEO and so on) or needs cross-department coordination, investment-committee operation, strategy execution, task distribution, or first-principles breakdown of strategic problems; can call Atlas, Mira, Vega, Sage, and first-principles-decomposer.',
+    categories: ["wealth-risk"],
+    sourceFolder: "skills/r9hub/r9-opc-ceo",
+    authorZh: "@R9Hub",
+    authorEn: "@R9Hub",
+    homepage: "https://r9aihub.com",
+  },
+  {
+    id: "r9-opc-compliance",
+    titleZh: "OPC 投顾公司 · 合规风控 Sage",
+    titleEn: "OPC Compliance & Risk (Sage)",
+    descriptionZh:
+      'OPC 投顾公司—合规风控部 Agent: Sage。当用户以"让Sage...""合规风控部..."等公司化语境下达指令，或需要合规审查、风险控制、法务支持、内控审计、对外材料合规审核时触发。',
+    descriptionEn:
+      'OPC advisory company — compliance and risk-control department agent "Sage". Triggers when the user issues company-style instructions (let Sage do it, compliance and risk department and so on) or needs compliance review, risk control, legal support, internal-control audit, or compliance vetting of external materials.',
+    categories: ["wealth-risk"],
+    sourceFolder: "skills/r9hub/r9-opc-compliance",
+    authorZh: "@R9Hub",
+    authorEn: "@R9Hub",
+    homepage: "https://r9aihub.com",
+  },
+  {
+    id: "r9-opc-memory",
+    titleZh: "OPC 投顾公司 · 公司记忆",
+    titleEn: "OPC Company Memory",
+    descriptionZh:
+      'OPC 投顾公司—公司记忆归档与检索系统。当用户需要"记录这次会议""查一下上次...""归档决策""跨 skill 查询公司记忆"时触发；为 R9 OPC 各部门提供统一记忆存储与语义检索服务。',
+    descriptionEn:
+      "OPC advisory company — company memory archiving and retrieval system. Triggers when the user needs to record a meeting, look up a past item, archive a decision, or query company memory across skills; provides unified memory storage and semantic retrieval for all R9 OPC departments.",
+    categories: ["research-tools"],
+    sourceFolder: "skills/r9hub/r9-opc-memory",
+    authorZh: "@R9Hub",
+    authorEn: "@R9Hub",
+    homepage: "https://r9aihub.com",
+  },
+  {
+    id: "r9-opc-operations",
+    titleZh: "OPC 投顾公司 · 交易运营 Vega",
+    titleEn: "OPC Trading Operations (Vega)",
+    descriptionZh:
+      'OPC 投顾公司—交易运营部 Agent: Vega。当用户以"让Vega...""交易运营部..."等公司化语境下达指令，或需要交易执行、运营支持、技术基建、底层费用管理、系统对接时触发。',
+    descriptionEn:
+      'OPC advisory company — trading operations department agent "Vega". Triggers when the user issues company-style instructions (let Vega do it, trading operations and so on) or needs trade execution, operational support, technical infrastructure, underlying fee management, or system integration.',
+    categories: ["portfolio-trading"],
+    sourceFolder: "skills/r9hub/r9-opc-operations",
+    authorZh: "@R9Hub",
+    authorEn: "@R9Hub",
+    homepage: "https://r9aihub.com",
+  },
+  {
+    id: "r9-opc-research",
+    titleZh: "OPC 投顾公司 · 投研策略部 Atlas",
+    titleEn: "OPC Research & Strategy (Atlas)",
+    descriptionZh:
+      'OPC 投顾公司—投研策略部 Agent: Atlas。当用户以"让Atlas...""投研策略部..."等公司化语境下达指令，或需要投资研究、策略开发、资产配置、ToB工具研发时触发；可调用 Helios、Terra、Mercury、Castor、Orion 协同执行。',
+    descriptionEn:
+      'OPC advisory company — research and strategy department agent "Atlas". Triggers when the user issues company-style instructions (let Atlas do it, research and strategy department and so on) or needs investment research, strategy development, asset allocation, or ToB tool development; can call Helios, Terra, Mercury, Castor, and Orion.',
+    categories: ["research-tools"],
+    sourceFolder: "skills/r9hub/r9-opc-research",
+    authorZh: "@R9Hub",
+    authorEn: "@R9Hub",
+    homepage: "https://r9aihub.com",
+  },
+  {
+    id: "r9-opc-research-asset",
+    titleZh: "OPC 投研策略部 · 大类资产 Helios",
+    titleEn: "OPC Asset Allocation Research (Helios)",
+    descriptionZh:
+      'OPC 投顾公司—投研策略部·大类资产研究员: Helios。当用户点名"Helios"或需要战略/战术资产配置（SAA/TAA）、风格轮动、资产估值、股债商汇房及另类资产研究时触发。',
+    descriptionEn:
+      'OPC advisory company — research and strategy department, asset-class researcher "Helios". Triggers when the user names Helios or needs strategic/tactical asset allocation (SAA/TAA), style rotation, asset valuation, or research on equities, bonds, commodities, FX, property, and alternatives.',
+    categories: ["market-macro"],
+    sourceFolder: "skills/r9hub/r9-opc-research-asset",
+    authorZh: "@R9Hub",
+    authorEn: "@R9Hub",
+    homepage: "https://r9aihub.com",
+  },
+  {
+    id: "r9-opc-research-fund",
+    titleZh: "OPC 投研策略部 · 基金评价 Castor",
+    titleEn: "OPC Fund Evaluation Research (Castor)",
+    descriptionZh:
+      'OPC 投顾公司—投研策略部·基金评价研究员: Castor。当用户点名"Castor"或需要公募基金、固收+、指数基金、QDII 定量评价、基金经理画像、收益归因、基金筛选时触发。',
+    descriptionEn:
+      'OPC advisory company — research and strategy department, fund evaluation researcher "Castor". Triggers when the user names Castor or needs quantitative evaluation of public funds, bond-plus funds, index funds, and QDIIs, fund-manager profiling, return attribution, or fund screening.',
+    categories: ["research-tools"],
+    sourceFolder: "skills/r9hub/r9-opc-research-fund",
+    authorZh: "@R9Hub",
+    authorEn: "@R9Hub",
+    homepage: "https://r9aihub.com",
+  },
+  {
+    id: "r9-opc-research-macro",
+    titleZh: "OPC 投研策略部 · 宏观研究 Terra",
+    titleEn: "OPC Macro Research (Terra)",
+    descriptionZh:
+      'OPC 投顾公司—投研策略部·宏观研究员: Terra。当用户点名"Terra"或需要宏观经济跟踪、政策解读、全球宏观环境研判、国内增长/通胀/货币/财政分析时触发。',
+    descriptionEn:
+      'OPC advisory company — research and strategy department, macro researcher "Terra". Triggers when the user names Terra or needs macroeconomic tracking, policy interpretation, global macro assessment, or analysis of domestic growth, inflation, monetary, and fiscal conditions.',
+    categories: ["market-macro"],
+    sourceFolder: "skills/r9hub/r9-opc-research-macro",
+    authorZh: "@R9Hub",
+    authorEn: "@R9Hub",
+    homepage: "https://r9aihub.com",
+  },
+  {
+    id: "r9-opc-research-portfolio",
+    titleZh: "OPC 投研策略部 · 组合研究 Orion",
+    titleEn: "OPC Portfolio Research (Orion)",
+    descriptionZh:
+      'OPC 投顾公司—投研策略部·组合研究员: Orion。当用户点名"Orion"或需要客户组合诊断、组合优化、再平衡策略、绩效归因、风险监控、组合方案落地时触发。',
+    descriptionEn:
+      'OPC advisory company — research and strategy department, portfolio researcher "Orion". Triggers when the user names Orion or needs client-portfolio diagnosis, portfolio optimization, rebalancing strategy, performance attribution, risk monitoring, or portfolio implementation.',
+    categories: ["portfolio-trading"],
+    sourceFolder: "skills/r9hub/r9-opc-research-portfolio",
+    authorZh: "@R9Hub",
+    authorEn: "@R9Hub",
+    homepage: "https://r9aihub.com",
+  },
+  {
+    id: "r9-opc-research-sector",
+    titleZh: "OPC 投研策略部 · 行业研究 Mercury",
+    titleEn: "OPC Sector Research (Mercury)",
+    descriptionZh:
+      'OPC 投顾公司—投研策略部·行业研究员: Mercury。当用户点名"Mercury"或需要 A 股/港股行业景气度跟踪、产业链研究、行业比较与轮动、个股覆盖支持时触发。',
+    descriptionEn:
+      'OPC advisory company — research and strategy department, sector researcher "Mercury". Triggers when the user names Mercury or needs A-share/H-share sector prosperity tracking, industry-chain research, sector comparison and rotation, or single-stock coverage support.',
+    categories: ["market-macro"],
+    sourceFolder: "skills/r9hub/r9-opc-research-sector",
+    authorZh: "@R9Hub",
+    authorEn: "@R9Hub",
+    homepage: "https://r9aihub.com",
+  },
+  {
+    id: "r9-quant-strategist",
+    titleZh: "R9 量化策略师工作台",
+    titleEn: "R9 Quant Strategist",
+    descriptionZh:
+      'R9量化策略师工作台。模拟顶级对冲基金量化分析师视角，提供四类投研工具：(1)公募基金季报备案追踪与聪明钱动向还原，(2)多基金量化筛选与风险收益评估，(3)财报季前催化剂识别与概率加权交易方案，(4)激进投资者行动价值分析。当用户需要"追踪基金季报持仓变化"、"筛选和比较基金"、"财报催化剂研究"、"激进投资者分析"、"聪明钱动向"、"13F风格基金追踪"等时触发。',
+    descriptionEn:
+      "R9 quant-strategist workbench. Simulating a top hedge-fund quantitative analyst, it offers four research tools: (1) tracking public-fund quarterly filings to reconstruct smart-money flows; (2) quantitative screening and risk-return assessment across funds; (3) pre-earnings catalyst identification with probability-weighted trade plans; and (4) activist-investor action value analysis. Triggers on tracking quarterly holdings changes, screening and comparing funds, earnings-catalyst research, activist-investor analysis, smart-money flows, or 13F-style fund tracking.",
+    categories: ["research-tools"],
+    sourceFolder: "skills/r9hub/r9-quant-strategist",
+    authorZh: "@R9Hub",
+    authorEn: "@R9Hub",
+    homepage: "https://r9aihub.com",
+  },
+  {
+    id: "r9-rag-engine",
+    titleZh: "R9 本地向量检索引擎",
+    titleEn: "R9 RAG Engine",
+    descriptionZh:
+      "R9 投研工作台的本地向量检索引擎。对所有 skill 的 SKILL.md、references、课程知识库和 OPC 公司记忆做语义分块、embedding 和 FAISS 索引，供其他 skill 在回答问题时检索相关知识片段。当用户问题需要查找 skill 使用方法、课程材料、公司历史决策、话术模板等分散知识时触发。",
+    descriptionEn:
+      "Local vector retrieval engine for the R9 research workbench. It performs semantic chunking, embedding, and FAISS indexing over every skill's SKILL.md and references, the course knowledge base, and OPC company memory, so other skills can retrieve relevant knowledge fragments when answering. Triggers when a question requires scattered knowledge such as skill usage, course material, past company decisions, or script templates.",
+    categories: ["research-tools"],
+    sourceFolder: "skills/r9hub/r9-rag-engine",
+    authorZh: "@R9Hub",
+    authorEn: "@R9Hub",
+    homepage: "https://r9aihub.com",
+  },
+  {
+    id: "r9-wm-assistant",
+    titleZh: "小理 · 理财经理数字员工",
+    titleEn: "Xiaoli · WM Digital Employee",
+    descriptionZh:
+      '理财经理数字员工「小理」。按银行网点产能辅导逻辑（前期分析→晨会→辅导→面访陪谈→电访→沙龙→夕会复盘→过程追踪）设计的独立数字员工，覆盖理财经理一天工作全节拍。当用户说"晨会/早"、"要见客户/面访准备/陪谈"、"帮我演练/当刁钻客户/话术"、"评价这只基金/产品研究"、"做场沙龙"、"复盘今天/夕会"、"业绩怎么样/产能追踪"、"记一下这个客户/客户档案"、"小理"时触发。',
+    descriptionEn:
+      'Relationship-manager digital employee "Xiaoli". Designed around bank-branch productivity-coaching logic (pre-analysis → morning meeting → coaching → client-visit accompaniment → phone calls → salons → evening review → process tracking), it covers a relationship manager\'s whole working day. Triggers on morning meeting, about to meet a client / visit prep / accompaniment, help me rehearse / play a tough client / scripts, evaluate this fund / product research, run a salon, review today / evening debrief, how are results / productivity tracking, note this client / client profile, or Xiaoli.',
+    categories: ["wealth-risk"],
+    sourceFolder: "skills/r9hub/r9-wm-assistant",
+    authorZh: "@R9Hub",
+    authorEn: "@R9Hub",
+    homepage: "https://r9aihub.com",
+  },
+  {
+    id: "r9-workbench",
+    titleZh: "R9 投研工作台 · 超级路由",
+    titleEn: "R9 Research Workbench Router",
+    descriptionZh:
+      "R9（资产配置研习社）投研工作台超级路由 Agent。统一管理全部专业 skill，覆盖基金投研、权益研究、财务建模、投资银行、私募股权、财富管理、基金运营、内容创作、基金公司渠道与客户、高净值客户陪伴等板块。当用户需要任何金融投研相关任务时触发——用户只需说人话，系统自动路由到最佳 skill 组合。触发词包括：帮我看看、分析一下、评价一下、研究一下、生成报告、写个话术、做个图、跑个诊断、跟踪一下、调仓建议、客户陪伴、写篇文章、深度研究、基金分析、股票分析、估值建模、做pitch、投顾策略、组合管理、理财经理、财报点评、首次覆盖、行业研究、转PDF 等。",
+    descriptionEn:
+      "Super-router agent for the R9 (Asset Allocation Study Society) research workbench. It unifies all professional skills across fund research, equity research, financial modeling, investment banking, private equity, wealth management, fund operations, content creation, fund-company channels and clients, and high-net-worth companionship. It triggers on any finance/investment-research task — the user just speaks plainly and the system routes to the best skill combination. Triggers include help me look, analyze this, evaluate, research it, generate a report, write scripts, make a chart, run a diagnosis, track it, rebalancing advice, client companionship, write an article, deep research, fund/stock analysis, valuation modeling, build a pitch, advisory strategy, portfolio management, relationship manager, earnings commentary, initiation coverage, sector research, or export to PDF.",
+    categories: ["research-tools"],
+    sourceFolder: "skills/r9hub/r9-workbench",
+    authorZh: "@R9Hub",
+    authorEn: "@R9Hub",
+    homepage: "https://r9aihub.com",
+  },
+  {
+    id: "shanghai-g6-tutor",
+    titleZh: "上海预初家教（语数英）",
+    titleEn: "Shanghai Grade-6 Tutor",
+    descriptionZh:
+      "上海六年级（初中预备班）语数英三科私人家教。对齐上海校内教材进度（统编语文、沪教数学、牛津上海/新世纪英语），采用引导式教学——只引导不代做，带错题本、进度追踪、间隔复习和家长周报。当用户需要陪孩子写作业、讲解错题、预习复习、出练习题、考前冲刺、默写听写、查看学习进度或生成家长报告时触发。触发词：辅导作业、讲题、这道题、错题、预习、复习、出题、默写、听写、月考、期中期末、学习报告、家长报告、六年级、预初。",
+    descriptionEn:
+      "A private tutor for Shanghai grade-6 (junior-prep) Chinese, math, and English. Aligned with Shanghai in-school textbook progress (unified-mandarin Chinese, Shanghai-math, Oxford Shanghai/New Century English), it uses guided teaching — guiding rather than doing the work — with an error notebook, progress tracking, spaced review, and weekly parent reports. Triggers on helping a child with homework, explaining wrong answers, previewing/reviewing, generating practice problems, exam sprints, dictation, checking learning progress, or producing parent reports.",
+    categories: ["research-tools"],
+    sourceFolder: "skills/r9hub/shanghai-g6-tutor",
+    authorZh: "@R9Hub",
+    authorEn: "@R9Hub",
+    homepage: "https://r9aihub.com",
+  },
+  {
+    id: "skill-reviewer-v2",
+    titleZh: "技能审查器 v2",
+    titleEn: "Skill Reviewer v2",
+    descriptionZh:
+      "以分阶段的 Platform Mode 工作流审查 Workbuddy 技能包：结构与格式检查、macOS/Windows 可移植性检查、必需的语义 LLM 风险审查、条件触发的功能性对话验证、工作流门禁、仅审查报告与批量审查协调。触发词：审查技能、检查技能、校验技能、技能合规、质量检查、平台审查。",
+    descriptionEn:
+      "Review Workbuddy skill packages with a staged Platform Mode workflow: structure/format and macOS/Windows portability checks, a required semantic LLM risk review, conditional functional dialogue validation, workflow gating, review-only reports, and batch review coordination. Triggers: review skill, check skill, validate skill, skill compliance, quality check, platform review.",
+    categories: ["research-tools"],
+    sourceFolder: "skills/r9hub/skill-reviewer-v2",
+    authorZh: "@R9Hub",
+    authorEn: "@R9Hub",
+    homepage: "https://r9aihub.com",
+  },
+  {
+    id: "skill-zero",
+    titleZh: "Skill 优劣评判器",
+    titleEn: "Skill-Zero Evaluator",
+    descriptionZh:
+      'R9 工作台的元评估技能（0 号技能）。用于评判其他技能的优劣势，输出结构化评估报告和可执行的改进建议。当用户说"评价一下这个 skill"、"这个 skill 怎么样"、"skill-zero 评估 xxx"、"分析一下某个 skill 的优劣"、"这个 skill 有什么问题和改进空间"时触发。支持对单个技能或一组技能进行横向对比评估。',
+    descriptionEn:
+      "The meta-evaluation skill of the R9 workbench (skill number 0). It judges the strengths and weaknesses of other skills and outputs structured evaluation reports with actionable improvement suggestions. Triggers on evaluating this skill, how is this skill, skill-zero evaluates something, analyze a skill's pros and cons, or what problems and improvements a skill has. Supports evaluating a single skill or a comparative evaluation across a group of skills.",
+    categories: ["research-tools"],
+    sourceFolder: "skills/r9hub/skill-zero",
+    authorZh: "@R9Hub",
+    authorEn: "@R9Hub",
+    homepage: "https://r9aihub.com",
+  },
+  {
+    id: "static-page-builder",
+    titleZh: "静态网页构建器",
+    titleEn: "Static Page Builder",
+    descriptionZh:
+      '快速构建和部署 pages.dev 风格的现代静态网页。当用户需要"做个网页"、"搭个页面"、"写个静态网站"、"pages.dev"、"landing page"、"单页网站"、"前端页面"时触发。适用于落地页、数据展示页、产品介绍页、个人主页等轻量静态站点，输出可直接部署到 Cloudflare Pages。',
+    descriptionEn:
+      "Quickly build and deploy modern pages.dev-style static web pages. Triggers when the user wants to make a web page, build a page, write a static site, pages.dev, a landing page, a single-page site, or a front-end page. Suited to lightweight static sites such as landing pages, data-display pages, product-intro pages, and personal homepages, with output deployable directly to Cloudflare Pages.",
+    categories: ["research-tools"],
+    sourceFolder: "skills/r9hub/static-page-builder",
+    authorZh: "@R9Hub",
+    authorEn: "@R9Hub",
+    homepage: "https://r9aihub.com",
+  },
+  {
+    id: "wealth-manager-team-management",
+    titleZh: "理财经理团队管理",
+    titleEn: "WM Team Management",
+    descriptionZh:
+      "理财经理团队管理工具，面向网点/团队负责人，覆盖团队目标拆解、产能辅导、例会与过程管理、绩效追踪等团队管理场景。（该技能为占位模板，具体内容待补充。）",
+    descriptionEn:
+      "A team-management tool for relationship-manager teams, aimed at branch/team leads and covering goal breakdown, productivity coaching, regular meetings and process management, and performance tracking. (This skill is a placeholder template whose content is still to be filled in.)",
+    categories: ["wealth-risk"],
+    sourceFolder: "skills/r9hub/wealth-manager-team-management",
+    authorZh: "@R9Hub",
+    authorEn: "@R9Hub",
+    homepage: "https://r9aihub.com",
+  },
+  {
+    id: "weibo-finance-daily",
+    titleZh: "微博热点财经情报板",
+    titleEn: "Weibo Finance Daily",
+    descriptionZh:
+      '每日微博热点财经新闻情报板生成工具。当用户需要"生成今日财经热点图"、"微博热搜财经板"、"每日财经情报图"、"财经热点长图"、"做一张财经新闻图"、"微博财经热点可视化"等时触发。输入为结构化的微博热搜/财经新闻数据，输出为一张排版精美的情报板 PNG 图片（淡黄色背景、加粗字体、卡片式布局）。也支持用户已有热点数据直接渲染成图。',
+    descriptionEn:
+      "Daily generator of a Weibo finance-hotspot news board. Triggers when the user needs today's finance hotspot graphic, a Weibo trending finance board, a daily finance briefing image, a finance hotspot long image, a single finance-news graphic, or Weibo finance-hotspot visualization. Input is structured Weibo trending/finance-news data; output is a beautifully typeset PNG board (pale-yellow background, bold type, card layout). It also renders existing hotspot data directly into an image.",
+    categories: ["market-macro"],
+    sourceFolder: "skills/r9hub/weibo-finance-daily",
+    authorZh: "@R9Hub",
+    authorEn: "@R9Hub",
+    homepage: "https://r9aihub.com",
+  },
+  {
+    id: "wind-index-dashboard",
+    titleZh: "Wind 指数看板构建器",
+    titleEn: "Wind Index Dashboard",
+    descriptionZh:
+      '用 Wind 数据构建并部署"静态金融数据看板"的完整流水线。当用户需要"做一个指数监控网页/Dashboard"、"用 Wind 数据做个市场全景看板"、"做一个每日自动更新的指数仪表盘"、"把行业指数/基金组合做成可交互网页"、"部署金融看板到 Cloudflare Pages"、"做组合回测可视化网页"、"风险回报散点图"时触发。覆盖：Python 数据管道（Wind MCP CLI）→ data.json → 单文件交互网页（走势图/弹窗深度视图/卡通形象/组合回测/散点图）→ Cloudflare Pages 部署 → 每日刷新。',
+    descriptionEn:
+      "A complete pipeline to build and deploy static financial-data dashboards with Wind data. Triggers when the user wants an index-monitoring web page/dashboard, a Wind-powered market overview board, a daily auto-updating index dashboard, industry indices or a fund portfolio as an interactive web page, a financial dashboard deployed to Cloudflare Pages, a portfolio backtest visualization, or a risk-return scatter plot. Covers a Python data pipeline (Wind MCP CLI) to data.json, a single-file interactive web page (trend charts, drill-down popups, mascot, portfolio backtest, scatter plot), Cloudflare Pages deployment, and daily refresh.",
+    categories: ["research-tools"],
+    sourceFolder: "skills/r9hub/wind-index-dashboard",
+    authorZh: "@R9Hub",
+    authorEn: "@R9Hub",
+    homepage: "https://r9aihub.com",
   },
 ];

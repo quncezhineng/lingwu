@@ -60,7 +60,6 @@ async function main() {
     const deadline = Date.now() + 5 * 60 * 1000; // 最长等 5 分钟
     let orchestrationPlanIds: string[] = [];
     let subtaskCount = 0;
-    let finalStatus = "";
 
     while (Date.now() < deadline) {
       await sleep(3000);
@@ -79,7 +78,6 @@ async function main() {
       // 观察点 3：顶层任务终态。
       const top = await db.get<AgentTask>(OWNER, "tasks", parent.id);
       if (!top) break;
-      finalStatus = top.status;
 
       // 每轮打印进度。
       console.log(

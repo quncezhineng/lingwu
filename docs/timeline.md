@@ -5,6 +5,102 @@
 
 ## 变更记录
 
+### 2026-12-05 · 技能市场：同花顺技能卡片移除绿色官标
+
+**背景**
+
+「技能市场」中同花顺金融数据技能（`hithink-finance`）卡片左下角作者 `@同花顺` 前带有绿色盾牌官标。用户要求去掉该官标（仅保留作者名）。
+
+**改动**
+
+- [skill-catalog.ts](../apps/mobile/src/skill-catalog.ts#L1148-L1161)：移除 `hithink-finance` 条目的 `official: true` 字段。卡片渲染中 `isOfficial = item.official ?? (item.source === "@灵悟")`，去掉后该条目不再显示绿色官标。
+
+**验证**
+
+- `pnpm --dir apps/mobile typecheck` 通过。
+
+### 2026-12-05 · 技能市场：接入 skills/r9hub 全部 64 个技能（作者 @R9Hub，智能分类）
+
+**背景**
+
+`skills/r9hub`（原 r9aihub 去重后的目录）内含 64 个独有技能，此前未在「能力与市场 → 技能市场」中露出。用户要求：把该目录下新增的全部技能都列出到技能市场卡片，作者统一标注为 `R9Hub`，并为每个技能智能归类。
+
+**改动**
+
+- [skill-catalog.ts](../apps/mobile/src/skill-catalog.ts)：在 `skillCatalog` 数组末尾追加 64 条 `SkillCatalogEntry`（原 185 条 → 249 条）。每条包含：
+  - `id` = 技能目录名；`titleZh` 取 SKILL.md 正文首个 H1 中文名；`titleEn` 为英文标题。
+  - `descriptionZh` 取 SKILL.md frontmatter 的 `description`；`descriptionEn` 为对应英文简介（3 个原为 TODO 占位的技能按目录语义自行撰写中英文简介，并注明"占位模板，具体内容待补充"/"placeholder template"）。
+  - `categories` 按技能用途智能归类到现有 7 个分类；`sourceFolder: "skills/r9hub/<id>"`；`authorZh/authorEn: "@R9Hub"`。
+- 分类分布：研究与工具 28、财富与风控 26、组合与交易 4、市场与宏观 6（共 64）。
+- 作者行渲染沿用 [capability-hub.tsx](../apps/mobile/src/capability-hub.tsx#L2291-L2318) 的 `skillItems` 映射，卡片左下角将显示 `@R9Hub`。
+- 每条追加 `homepage: "https://github.com/r9412460971-cloud/OPC-skill"`；技能详情「技能来源」处随之展示为可点击的该仓库链接（[capability-hub.tsx](../apps/mobile/src/capability-hub.tsx#L1676-L1695)：有 `homepage` 时展示链接文本，否则展示 `sourceFolder` 路径）。
+
+**验证**
+
+- 64 条技能 `id` 与既有 185 条无冲突（交集为 0）。
+- `pnpm --dir apps/mobile typecheck` 通过；浏览器无运行时报错。
+
+### 2026-12-05 · skills/r9aihub：删除与外部 skills 重复的技能
+
+**背景**
+
+`skills/r9aihub` 是外部引入的 R9 AI Hub 技能包，其中大量技能与 `skills` 目录下已有的技能重名（内容重复）。重复技能会导致技能库冗余、同名技能加载冲突。用户要求：扫描 r9aihub 全部技能，与 `skills` 下所有技能逐一比对，凡重复者从 r9aihub 中删除。
+
+**改动**
+
+- 比对范围：`skills/r9aihub/*`（120 个）对比 `skills` 下除 r9aihub 外的全部技能（184 个），按技能目录名取交集。
+- 命中 **56 个重复技能**，从 `skills/r9aihub` 中删除；r9aihub 保留 64 个独有技能。
+- 删除项：3-statement-model、accrual-schedule、ai-readiness、audit-xls、break-trace、buyer-list、catalyst-calendar、china-market-data、cim-builder、clean-data-xls、client-report、client-review、competitive-analysis、comps-analysis、datapack-builder、dcf-model、dd-checklist、dd-meeting-prep、deal-screening、deal-sourcing、deal-tracker、deck-refresh、earnings-analysis、earnings-preview、financial-plan、gl-recon、ib-check-deck、ic-memo、idea-generation、initiating-coverage、investment-proposal、kyc-doc-parse、kyc-rules、lbo-model、merger-model、model-update、morning-note、nav-tieout、pitch-deck、portfolio-monitoring、portfolio-rebalance、ppt-template-creator、pptx-author、process-letter、returns-analysis、roll-forward、sector-overview、skill-creator、strip-profile、tax-loss-harvesting、teaser、thesis-tracker、unit-economics、value-creation-plan、variance-commentary、xlsx-author。
+
+**验证**
+
+- 删除后重新比对：`skills/r9aihub` 与 `skills` 的交集为 0，r9aihub 剩余 64 个技能目录。
+
+### 2026-12-05 · 连接器页：移除「外部工具」分类
+
+**背景**
+
+「能力与市场」的连接器页只展示保留名单内的 12 个连接器（智能体电脑 + 11 个应用连接器），而这 12 个条目全部带 `connections` 标签，导致分类筛选里的「外部工具」数量恒等于「全部」，没有筛选价值，且与「全部」重复，容易误导。
+
+**改动**
+
+- [capability-hub.tsx](../apps/mobile/src/capability-hub.tsx#L165-L176)：从连接器页的分类选项 `CONNECTOR_CATEGORY_OPTIONS` 中移除 `{ id: "connections" }` 一项；`connections` 标签仍保留在连接器条目上（供搜索文本等复用），只是不再作为筛选项出现。
+
+**验证**
+
+- `pnpm --dir apps/mobile typecheck` 通过。
+
+### 2026-12-05 · 连接器卡片：「用户文件」「持仓台账」署名为官方「@灵悟」并加绿色官标
+
+**背景**
+
+「用户文件」「持仓台账」是灵悟官方自研连接器，但卡片作者行此前走账户级应用连接器的连接状态文案（未连接时显示「外部工具」）。用户希望这两张卡片按官方口径署名「@灵悟」，并在作者名前带绿色认证标（与内置连接器一致）。
+
+**改动**
+
+- [capability-hub.tsx](../apps/mobile/src/capability-hub.tsx#L2158-L2162)：新增 `APP_CONNECTOR_OFFICIAL`（灵悟官方自研连接器 slug 集合），登记 `files`、`ledger`。
+- [capability-hub.tsx](../apps/mobile/src/capability-hub.tsx#L2191-L2196)：`appConnectorCard` 对该集合内连接器用本地化官方标签（`agent.hubSourceLingwu`）署名并置 `official: true`，其余连接器署名逻辑不变。
+- [capability-hub.tsx](../apps/mobile/src/capability-hub.tsx#L2544-L2548)：调用处补传 `official` 标签。绿色官标由 [CapabilityCard](../apps/mobile/src/capability-hub.tsx#L430-L433) 依据 `official` 渲染，无需额外处理。
+
+**验证**
+
+- `pnpm --dir apps/mobile typecheck` 通过。
+
+### 2026-12-05 · 连接器卡片：Tushare / Tavily / FMP / 盈米 / 同花顺 / 钉钉 / GitHub 作者行改为品牌署名
+
+**背景**
+
+「能力与市场」的连接器卡片左下角作者行，官方内置连接器显示服务提供方署名（Gmail「@Google」、OpenBot「@OpenBot」）；而账户级「应用连接器」（Tushare、Tavily、FMP、盈米基金、同花顺、钉钉系列、GitHub 等）同一位置显示的是连接状态文案（未连接时为「外部工具」）。用户希望这些卡片按第三方官方服务署名。
+
+**改动**
+
+- [capability-hub.tsx](../apps/mobile/src/capability-hub.tsx#L2142-L2157)：新增 `APP_CONNECTOR_SOURCE`（连接器 slug → 署名）映射，登记 `tushare`/`tavily`/`fmp`/`yingmi`/`hithink`/`dingtalk`/`dingdoc`/`dingtable`/`github` 的署名。
+- [capability-hub.tsx](../apps/mobile/src/capability-hub.tsx#L2192-L2197)：`appConnectorCard` 的作者行 `source` 优先取该映射；未登记连接器沿用原有连接状态文案，不影响其它卡片，连接状态仍由右侧徽标单独表达。
+
+**验证**
+
+- `pnpm --dir apps/mobile typecheck` 通过。
+
 ### 2026-12-05 · 新增标准 AG-UI 服务端入口 `POST /api/ag-ui`
 
 **背景**
@@ -1340,12 +1436,12 @@ PRD §9.2 的第一个 Open Question（两级判级的低成本 agent 用哪个�
 
 **背景**
 
-「同花顺金融数据」技能由同花顺官方发布（[fuyao.aicubes.cn](https://fuyao.aicubes.cn/)），但卡片与详情页的来源标签沿用官方的「@灵悟」，用户要求把作者换成「同花顺」，并在技能详情页提供跳转官方页面的链接。
+「同花顺金融数据」技能由同花顺官方发布（[fuyao.aicubes.cn](https://fuyao.aicubes.cn)），但卡片与详情页的来源标签沿用官方的「@灵悟」，用户要求把作者换成「同花顺」，并在技能详情页提供跳转官方页面的链接。
 
 **处理**
 
 - [skill-catalog.ts](../apps/mobile/src/skill-catalog.ts#L21-L34)：`SkillCatalogEntry` 类型新增三个可选字段——`authorZh` / `authorEn`（第三方技能作者展示名，缺省回退官方灵悟）、`homepage`（官方页面链接，存在时详情页展示可点击入口）。可选字段不破坏其余 184 个技能条目。
-- [skill-catalog.ts](../apps/mobile/src/skill-catalog.ts#L1156-L1158)：`hithink-finance` 条目追加 `authorZh: "@同花顺"`、`authorEn: "@Hithink"`、`homepage: "https://fuyao.aicubes.cn/"`。
+- [skill-catalog.ts](../apps/mobile/src/skill-catalog.ts#L1156-L1158)：`hithink-finance` 条目追加 `authorZh: "@同花顺"`、`authorEn: "@Hithink"`、`homepage: "https://fuyao.aicubes.cn"`。
 - [capability-hub.tsx](../apps/mobile/src/capability-hub.tsx#L2254-L2256)：技能卡片 `source` 改为按当前语言取 `authorZh` / `authorEn`，缺省回退「@灵悟」。hithink-finance 作者变为「@同花顺」后不再匹配官方来源，绿色认证盾标自然隐藏，与「第三方技能」身份一致；其余官方技能不受影响。
 - [capability-hub.tsx](../apps/mobile/src/capability-hub.tsx#L1671-L1682)：`SkillDetailSheet` 技能来源块内，当 `skill.homepage` 存在时渲染「官方页面」链接（`Linking.openURL` 打开）。
 - i18n：[zh-Hans/agent.ts](../apps/mobile/src/i18n/locales/zh-Hans/agent.ts#L709) 新增 `agent.skillDetailOfficial: 官方页面`；[en/agent.ts](../apps/mobile/src/i18n/locales/en/agent.ts#L792) 新增 `agent.skillDetailOfficial: Official site`。
@@ -2384,7 +2480,7 @@ PRD §9.2 的第一个 Open Question（两级判级的低成本 agent 用哪个�
 
 **处理**
 
-- [apps/mobile/src/capability-hub.tsx](../apps/mobile/src/capability-hub.tsx)：市场页用户公开智能体的来源标签由通用文案「@用户公开」改为 `@` + 当前账号昵称（`workspace.profile.name`）；昵称为空时回退到 `agent.marketSourceUser` 通用文案。
+- [apps/mobile/src/capability-hub.tsx](../apps/mobile/src/capability-hub.tsx)：市场页用户公开智能体的来源标签由通用文案「用户公开」改为 `@` + 当前账号昵称（`workspace.profile.name`）；昵称为空时回退到 `agent.marketSourceUser` 通用文案。
 
 ### 2026-11-19 · 市场页「市场公开」标题改为「智能体市场」
 

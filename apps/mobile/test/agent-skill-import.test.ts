@@ -23,7 +23,6 @@ import {
   createAgentFromTemplate,
   createCustomSkill,
   heldCustomSkills,
-  nextThreadId,
   normalizeAgentSpace,
 } from "../src/agent-space-model.ts";
 
@@ -175,7 +174,7 @@ test("copySkillsIntoLibrary：与发布链路 userMarketEntries 衔接，全链�
   const publishedAgent = {
     ...agentOfA,
     public: true as const,
-    skillRefs: [libraryOfA[0]!.id],
+    skillRefs: [libraryOfA[0].id],
     customSkills: [
       createCustomSkill(
         { name: "历史旧技能", purpose: "老版本遗留", instructions: "旧逻辑", outputFormat: "段落" },
@@ -187,13 +186,13 @@ test("copySkillsIntoLibrary：与发布链路 userMarketEntries 衔接，全链�
   // 发布方公开到广场：userMarketEntries 给出快照（引用解析 + 残留副本）。
   const [entry] = userMarketEntries([publishedAgent], "@Alice", libraryOfA);
   assert.equal(entry.customSkills.length, 2);
-  const snapshot = entry.customSkills!;
+  const snapshot = entry.customSkills;
   // 导入侧：用户 D 从空技能库导入该智能体 → 快照全部复制为 D 自己的独立记录。
   const { skillLibrary, refs } = copySkillsIntoLibrary(snapshot, [], NOW);
   assert.equal(skillLibrary.length, 2);
   assert.equal(refs.length, 2);
-  assertContentSame(skillLibrary[0]!, snapshot[0]!);
-  assertContentSame(skillLibrary[1]!, snapshot[1]!);
+  assertContentSame(skillLibrary[0], snapshot[0]);
+  assertContentSame(skillLibrary[1], snapshot[1]);
   // 数据隔离：与发布方库里的记录 id 完全不同。
   assert.ok(!libraryOfA.some((skill) => skill.id === skillLibrary[0]?.id));
 });
@@ -221,7 +220,7 @@ test("导入组装：新 Agent 以 skillRefs 持有技能，不再带孤儿副�
   const held = heldCustomSkills(importedAgent, skillLibrary);
   assert.equal(held.length, 1);
   assert.equal(held[0]?.id, skillLibrary[0]?.id);
-  assertContentSame(held[0]!, published);
+  assertContentSame(held[0], published);
   // 持久化归一化后：skillRefs / skillLibrary 结构保持，技能仍可解析。
   const normalized = normalizeAgentSpace(
     {
@@ -272,7 +271,7 @@ test("copySkillsIntoLibrary：技能库接近上限时不新增记录，也不�
   // 同内容的记录仍可复用（不新增、不超限）；全新的记录因为库满被跳过。
   const { skillLibrary, refs } = copySkillsIntoLibrary([pending, reuseable], library, NOW);
   assert.equal(skillLibrary.length, 200);
-  assert.deepEqual(refs, [reuseable!.id]);
+  assert.deepEqual(refs, [reuseable.id]);
   // 被跳过的技能不会出现在 refs 里 → 导入的 Agent 不会挂指向不存在记录的引用。
   assert.ok(!refs.includes(pending.id));
   assert.ok(skillLibrary.every((skill) => skill.id !== pending.id));

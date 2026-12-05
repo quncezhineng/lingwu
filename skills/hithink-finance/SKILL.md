@@ -7,7 +7,7 @@ description_zh: 当任务需要获取金融数据来研究个股走势、分析�
 
 # hithink finance API
 
-同花顺金融数据服务的 **API Wiki** 与 **API Router**。按用户意图定位 REST API，提供文档解读、接口选择与 HTTP 调用指引。官方服务和在线文档见 <https://fuyao.aicubes.cn/>。
+同花顺金融数据服务的 **API Wiki** 与 **API Router**。按用户意图定位 REST API，提供文档解读、接口选择与 HTTP 调用指引。官方服务和在线文档见 <https://fuyao.aicubes.cn>。
 
 ## 工作方式
 

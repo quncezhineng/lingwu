@@ -65,7 +65,7 @@ import type { PickedSkillFile } from "./skill-file";
 import { parseSkillMarkdown, skillNameFromFile } from "./skill-markdown";
 import { deleteSkillEverywhere, skillHolderAgentIds, toggleSkillShare } from "./skill-sharing";
 import { StatusBadge, type StatusTone } from "./status-badge";
-import { breakpoints, radius, sizing, space, textScale, typography } from "./theme";
+import { breakpoints, radius, space, textScale, typography } from "./theme";
 import { appBrands, Button, Chip, colors, Empty, fonts, Sheet, s, serviceBrands } from "./ui";
 import { useWorkspace } from "./workspace";
 
@@ -172,7 +172,6 @@ const CONNECTOR_CATEGORY_OPTIONS: CategoryOption[] = [
   { id: "files", labelKey: "agent.hubCategoryFiles" },
   { id: "development", labelKey: "agent.hubCategoryDevelopment" },
   { id: "research", labelKey: "agent.hubCategoryResearch" },
-  { id: "connections", labelKey: "agent.hubCategoryConnections" },
   { id: "workspace", labelKey: "agent.hubCategoryWorkspace" },
 ];
 
@@ -1675,21 +1674,25 @@ export function SkillDetailSheet({
             }}
           >
             <Text style={s.label}>{t("agent.skillDetailSource")}</Text>
-            <Text selectable style={s.small}>
-              {skill.sourceFolder}
-            </Text>
             {skill.homepage ? (
               <Pressable
                 accessibilityRole="link"
-                onPress={() => Linking.openURL(skill.homepage!)}
-                style={[s.row, { gap: 6, marginTop: 6 }]}
+                onPress={() => {
+                  const homepage = skill.homepage;
+                  if (homepage) Linking.openURL(homepage);
+                }}
+                style={[s.row, { gap: 6 }]}
               >
-                <Text style={[s.small, { color: colors.primaryStrong }]}>
-                  {t("agent.skillDetailOfficial")}
+                <Text selectable style={[s.small, { color: colors.primaryStrong }]}>
+                  {skill.homepage}
                 </Text>
                 <Link2 size={13} color={colors.primaryStrong} />
               </Pressable>
-            ) : null}
+            ) : (
+              <Text selectable style={s.small}>
+                {skill.sourceFolder}
+              </Text>
+            )}
           </View>
 
           {onUse && (
@@ -2139,10 +2142,33 @@ export function SkillDeleteConfirm({
   );
 }
 
+/**
+ * 应用连接器卡片作者行（卡片左下角来源署名）的连接器 → 署名映射。
+ * Tushare / Tavily / FMP / 盈米 / 同花顺 / 钉钉 / GitHub 等第三方官方服务按其品牌署名，与 Gmail「@Google」、
+ * OpenBot「@OpenBot」的口径一致；未登记的连接器沿用连接状态文案，避免误署名。
+ */
+const APP_CONNECTOR_SOURCE: Record<string, string> = {
+  tushare: "@Tushare",
+  tavily: "@Tavily",
+  fmp: "@FMP",
+  yingmi: "@盈米",
+  hithink: "@同花顺",
+  dingtalk: "@钉钉",
+  dingdoc: "@钉钉",
+  dingtable: "@钉钉",
+  github: "@GitHub",
+};
+
+/**
+ * 灵悟官方自研（非第三方服务）连接器的 slug：作者行署名「@灵悟」并打绿色官标，
+ * 与内置连接器（智能体电脑等）口径一致；第三方连接器不走这里。
+ */
+const APP_CONNECTOR_OFFICIAL = new Set(["files", "ledger"]);
+
 function appConnectorCard(
   item: AppConnectorView,
   onPress: () => void,
-  labels: { connected: string; idle: string },
+  labels: { connected: string; idle: string; official: string },
 ): CatalogItem {
   const icon =
     item.category === "search"
@@ -2166,7 +2192,12 @@ function appConnectorCard(
     icon,
     iconColor: colors.primary,
     iconSurface: colors.sky,
-    source: item.connected ? labels.connected : labels.idle,
+    // 官方自研连接器署名「@灵悟」并打官标；已登记第三方服务用固定署名；
+    // 其余沿用连接状态文案，连接状态仍由右侧徽标单独表达。
+    source: APP_CONNECTOR_OFFICIAL.has(item.slug)
+      ? labels.official
+      : (APP_CONNECTOR_SOURCE[item.slug] ?? (item.connected ? labels.connected : labels.idle)),
+    official: APP_CONNECTOR_OFFICIAL.has(item.slug) || undefined,
     state: item.connected ? "connected" : "available",
     onPress,
   };
@@ -2517,6 +2548,7 @@ export function CapabilityHubScreen() {
       appConnectorCard(item, () => setAppSlug(item.slug), {
         connected: t("agent.hubConnectorStateConnected"),
         idle: t("agent.hubCategoryConnections"),
+        official: t("agent.hubSourceLingwu"),
       }),
     ),
   ];

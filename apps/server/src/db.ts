@@ -446,7 +446,7 @@ export class Store {
    * records 表仍是任务的主读模型，本方法不写任何东西——用于排查与人工恢复。
    * 未知事件类型被忽略，保证向后兼容。返回 null 表示该任务没有事件。
    */
-  async rebuildTask(owner: string, taskId: string): Promise<Record<string, unknown> | null> {
+  async rebuildTask(_owner: string, taskId: string): Promise<Record<string, unknown> | null> {
     const events = await this.readEvents("task", taskId);
     if (events.length === 0) return null;
     const state: Record<string, unknown> = {};

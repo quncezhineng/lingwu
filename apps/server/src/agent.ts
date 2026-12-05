@@ -12,7 +12,6 @@ import type { Auth } from "./auth.ts";
 import { CHANNEL_MIRROR_AGENT_ID, ChannelMirrorAgent } from "./channel-mirror.ts";
 import type { Config } from "./config.ts";
 import type { ConversationArchive } from "./conversation-archive.ts";
-import { coalesceTextChunks } from "./engine/coalesce-text.ts";
 import { ConversationAgent } from "./engine/conversation.ts";
 import type { AgentService } from "./engine/service.ts";
 import type { ConversationStream } from "./engine/stream.ts";

@@ -1827,10 +1827,6 @@ function CapabilityRail({
             compact={false}
             showCapabilities={false}
             onInspectSkill={setInspectSkillId}
-            onOpenApps={() => {
-              leave();
-              navigate("apps");
-            }}
             onOpenAgentSkills={() => {
               leave();
               onOpenAgentSkills();

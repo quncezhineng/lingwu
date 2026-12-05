@@ -6,7 +6,7 @@ import { test } from "node:test";
 import { ActionService } from "../apps/server/src/actions.ts";
 import { createStore } from "../apps/server/src/db.ts";
 import { AgentService } from "../apps/server/src/engine/service.ts";
-import { LostLeaseError, TaskWorker } from "../apps/server/src/engine/worker.ts";
+import { TaskWorker } from "../apps/server/src/engine/worker.ts";
 import type { AgentTask } from "../packages/domain/src/agent.ts";
 
 const owner = "owner-1";

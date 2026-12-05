@@ -12,7 +12,8 @@
       "!**/.lingwu",
       "!**/artifacts",
       "!**/.qoder",
-      "!**/.qoder-collab-runtime"
+      "!**/.qoder-collab-runtime",
+      "!**/skills/**/assets"
     ]
   },
   "formatter": { "enabled": true, "indentStyle": "space", "lineWidth": 100 },

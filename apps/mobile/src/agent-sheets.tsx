@@ -205,15 +205,12 @@ export function WorkspacePanelButtons({
 
 export function AgentMoreContent({
   onPanel,
-  onOpenApps,
   onOpenAgentSkills,
   onInspectSkill,
   compact = true,
   showCapabilities = true,
 }: {
   onPanel: (panel: AgentPanel) => void;
-  /** 应用与能力是独立页面，不走浮层：由调用方负责跳转。 */
-  onOpenApps: () => void;
   /** 解锁更多的能力：进入当前 Agent 详情设置的「技能」分区，由调用方负责跳转。 */
   onOpenAgentSkills: () => void;
   /** 点击能力卡片展示该技能的只读详情，由调用方作为兄弟节点挂载弹层，避免嵌套 Modal。 */
@@ -334,16 +331,11 @@ function AgentMoreSheet({
   onInspectSkill?: (skillId: string) => void;
 }) {
   const { t } = useTranslation();
-  const { navigate } = useWorkspace();
   return (
     <Sheet botLayout title={t("agentSpace.more")} onClose={onClose} wide>
       <AgentMoreContent
         onPanel={onPanel}
         onInspectSkill={onInspectSkill}
-        onOpenApps={() => {
-          onClose();
-          navigate("apps");
-        }}
         onOpenAgentSkills={() => {
           onClose();
           onOpenAgentSkills();
