@@ -63,7 +63,7 @@ export default function PdfReader({ url, token, pageCount }: PdfReaderProps) {
       <ErrorNotice error={error} />
       <Pdf
         ref={ref}
-        source={{ uri: url, headers: { Authorization: `Bearer ${token}` }, cache: false }}
+        source={{ uri: url, headers: { Authorization: `Bearer ${token}` }, cache: true }}
         trustAllCerts={false}
         scale={scale}
         onLoadComplete={(n) => setPages(n)}

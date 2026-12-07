@@ -13,6 +13,16 @@ interface Database {
 
 export class Store {
   constructor(private readonly db: Database) {}
+  /**
+   * `jsonb_build_object` 的投影表达式。字段名只接受仓库内写死的标识符，仍做白名单校验，
+   * 避免将来误把外部输入拼进 SQL。
+   */
+  private projection(fields: string[]) {
+    for (const field of fields)
+      if (!/^[A-Za-z][A-Za-z0-9_]*$/.test(field))
+        throw new Error(`Invalid projection field: ${field}`);
+    return fields.map((field) => `'${field}', data->'${field}'`).join(",");
+  }
   async get<T = Record<string, unknown>>(
     owner: string,
     kind: string,
@@ -178,6 +188,81 @@ export class Store {
     return result.rows.map((row) => row.data as T);
   }
   /**
+   * 取按某字段过滤的**最近 N 条**记录，并按 `orderBy` 升序返回，字段在 SQL 层投影。
+   *
+   * 用于模型上下文这类「只要最近几条小字段」的读取。频道每轮对话原本会把该频道
+   * 全部消息（含体积很大的 `tools` 轨迹）拉回来再 `slice(-12)`，消息表越长出网量
+   * 越大；这里把 LIMIT 与投影都下推到 SQL，单轮读取降到 KB 级。
+   */
+  async listRecentByField<T = Record<string, unknown>>(
+    owner: string,
+    kind: string,
+    field: string,
+    value: string,
+    options: { limit: number; fields: string[]; orderBy: string },
+  ): Promise<T[]> {
+    if (options.limit <= 0) return [];
+    for (const name of [field, options.orderBy])
+      if (!/^[A-Za-z][A-Za-z0-9_]*$/.test(name)) throw new Error(`Invalid field name: ${name}`);
+    const projection = this.projection(options.fields);
+    const result = await this.db.query(
+      `SELECT jsonb_build_object(${projection}) AS data FROM (
+         SELECT data FROM records
+         WHERE owner=$1 AND kind=$2 AND data->>$3=$4
+         ORDER BY data->>$5 DESC, id DESC
+         LIMIT $6
+       ) recent
+       ORDER BY data->>$5 ASC, data->>'id' ASC`,
+      [owner, kind, field, value, options.orderBy, options.limit],
+    );
+    return result.rows.map((row) => row.data as T);
+  }
+  /**
+   * 按字段过滤的倒序分页：取 `before` 之前（不含）的最新一页，返回时恢复升序。
+   *
+   * 频道历史接口原来先 `listByField` 取回整表再在 JS 里分页，消息越多每次打开越慢
+   * 且出网量随表增长；这里把 LIMIT 与游标条件下推到 SQL，单次只取一页。
+   */
+  async listPageByField<T extends { id?: string }>(
+    owner: string,
+    kind: string,
+    field: string,
+    value: string,
+    options: { limit: number; before?: string; orderBy: string },
+  ): Promise<{ rows: T[]; hasMore: boolean; before: string | null } | { missing: true }> {
+    if (options.limit <= 0) return { rows: [], hasMore: false, before: null };
+    for (const name of [field, options.orderBy])
+      if (!/^[A-Za-z][A-Za-z0-9_]*$/.test(name)) throw new Error(`Invalid field name: ${name}`);
+    const params: unknown[] = [owner, kind, field, value, options.orderBy];
+    let cursor = "";
+    if (options.before) {
+      const cursorRow = await this.db.query(
+        "SELECT data->>$3 AS ord FROM records WHERE owner=$1 AND kind=$2 AND id=$4 AND data->>$5=$6",
+        [owner, kind, options.orderBy, options.before, field, value],
+      );
+      const ord = (cursorRow.rows[0] as { ord?: unknown } | undefined)?.ord;
+      if (typeof ord !== "string") return { missing: true };
+      cursor = " AND (data->>$5, id) < ($6, $7)";
+      params.push(ord, options.before);
+    }
+    params.push(options.limit + 1);
+    const result = await this.db.query(
+      `SELECT data FROM records
+       WHERE owner=$1 AND kind=$2 AND data->>$3=$4${cursor}
+       ORDER BY data->>$5 DESC, id DESC
+       LIMIT $${params.length}`,
+      params,
+    );
+    const rows = result.rows.map((row) => row.data as T);
+    const hasMore = rows.length > options.limit;
+    const kept = rows.slice(0, options.limit).reverse();
+    return {
+      rows: kept,
+      hasMore,
+      before: hasMore ? (kept[0]?.id ?? null) : null,
+    };
+  }
+  /**
    * 记录库里出现过的所有 owner（records 主键第一列，跨所有 kind）。
    *
    * 与 `owners(kind)` 的区别：那个只在某个 kind 内去重，适合「按 kind 维护」；
@@ -252,9 +337,10 @@ export class Store {
     );
     return (result.rows[0]?.data as T | undefined) ?? null;
   }
-  async scan<T>(kind: string): Promise<{ owner: string; value: T }[]> {
+  async scan<T>(kind: string, fields?: string[]): Promise<{ owner: string; value: T }[]> {
+    const value = fields ? `jsonb_build_object(${this.projection(fields)})` : "data";
     const result = await this.db.query(
-      "SELECT jsonb_build_object('owner',owner,'value',data) AS data FROM records WHERE kind=$1 ORDER BY updated_at ASC",
+      `SELECT jsonb_build_object('owner',owner,'value',${value}) AS data FROM records WHERE kind=$1 ORDER BY updated_at ASC`,
       [kind],
     );
     return result.rows.map((row) => row.data as { owner: string; value: T });
@@ -273,11 +359,13 @@ export class Store {
   async scanByStatuses<T>(
     kind: string,
     statuses: string[],
+    fields?: string[],
   ): Promise<{ owner: string; value: T }[]> {
     if (statuses.length === 0) return [];
     const placeholders = statuses.map((_, i) => `$${i + 2}`).join(",");
+    const value = fields ? `jsonb_build_object(${this.projection(fields)})` : "data";
     const result = await this.db.query(
-      `SELECT jsonb_build_object('owner',owner,'value',data) AS data
+      `SELECT jsonb_build_object('owner',owner,'value',${value}) AS data
        FROM records
        WHERE kind=$1 AND data->>'status' IN (${placeholders})
        ORDER BY updated_at ASC`,

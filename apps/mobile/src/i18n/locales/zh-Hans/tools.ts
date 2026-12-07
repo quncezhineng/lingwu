@@ -189,6 +189,7 @@ const tools = {
   "tools.pdfZoomIn": "放大",
   "tools.pdfReaderTitle": "PDF 文档阅读器",
   "tools.pdfReaderHint": "使用阅读器工具栏下载或打印副本。",
+  "tools.pdfLoading": "正在加载文档…",
   // 对话内文件产物
   "tools.openPdf": "打开 PDF：{name}",
   "tools.fileTapSingle": "1 页 · 点击阅读文档",

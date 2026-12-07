@@ -1085,7 +1085,15 @@ export async function runChannelChat(
   const preferredConnectors = input.connectorSlugs?.length
     ? `The user prioritized these connectors for this turn: ${input.connectorSlugs.join(", ")}. Call use_connection with these slugs before any other connection.`
     : "";
-  const history = (await listChannelMessages(db, owner, channel.id))
+  // 只取最近几条消息并投影上下文需要的字段：该表整表可能带大量 `tools` 轨迹，
+  // 原来每轮全量拉回再 slice(-12)，消息越多出网量越大。
+  const history = (
+    await db.listRecentByField<ChannelMessage>(owner, "channel_messages", "channelId", channel.id, {
+      limit: HISTORY_LIMIT + 1,
+      fields: ["id", "role", "text", "title", "agentId", "artifactIds", "createdAt"],
+      orderBy: "createdAt",
+    })
+  )
     .filter((message) => message.id !== userMessage.id)
     .slice(-HISTORY_LIMIT);
   // 折叠过的长文在历史里只剩摘要；补一行卡片引用（id + 字数 + 章节），

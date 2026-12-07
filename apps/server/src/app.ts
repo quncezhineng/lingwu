@@ -11,7 +11,6 @@ import {
   type Channel,
   type ChannelMessage,
   calendarRangeSchema,
-  channelHistoryPage,
   channelInputSchema,
   channelMessageInputSchema,
   channelUpdateSchema,
@@ -1033,21 +1032,33 @@ export async function createApp(
     const id = c.req.param("id");
     if (!(await db.get<Channel>(owner, "channels", id)))
       throw new AppError("Channel not found", 404);
-    const messages = await listChannelMessages(db, owner, id);
     const limit = c.req.query("limit");
     const before = c.req.query("before");
-    if (limit === undefined && before === undefined) return c.json(messages);
+    // 不带分页参数时才需要整表（设置页汇总附件）；正常打开频道带 limit，走 SQL 分页，
+    // 避免每翻一页都把整张频道消息表（含大字段 tools）搬回来。
+    if (limit === undefined && before === undefined)
+      return c.json(await listChannelMessages(db, owner, id));
     const query = historyQuery.parse({
       ...(limit === undefined ? {} : { limit }),
       ...(before === undefined ? {} : { before }),
     });
-    const page = channelHistoryPage(messages, query);
+    const page = await db.listPageByField<ChannelMessage>(
+      owner,
+      "channel_messages",
+      "channelId",
+      id,
+      {
+        limit: query.limit,
+        ...(query.before === undefined ? {} : { before: query.before }),
+        orderBy: "createdAt",
+      },
+    );
     if ("missing" in page)
       throw new AppError(
         "The history position is no longer available. Reload the conversation.",
         409,
       );
-    return c.json(page);
+    return c.json({ messages: page.rows, hasMore: page.hasMore, before: page.before });
   });
   /**
    * 首页 / 侧栏的「最近消息」预览素材，一次请求返回所有频道与智能体。

@@ -358,7 +358,10 @@ export class AgentService {
       // 已发布的任务在 publishOutcome 里打了 publishedAt，因此不再被反复拉回。
       for (const { owner, id } of await this.db.scanPendingOutcomeTaskIds())
         await this.publishOutcome(owner, { id });
-      for (const { owner, value } of await this.db.scan<Monitor>("monitors"))
+      for (const { owner, value } of await this.db.scan<Pick<Monitor, "status" | "taskId">>(
+        "monitors",
+        ["status", "taskId"],
+      ))
         await this.activateMonitor(owner, value);
       for (const { owner, value } of await this.db.scan<PriceAlertRecord>("price_alerts")) {
         if (!PriceAlertsService.isDue(value)) continue;
@@ -370,9 +373,8 @@ export class AgentService {
       await this.briefings
         .runOnce()
         .catch((error) => backgroundFailure("briefing schedule", error));
-      const thesisOwners = new Set(
-        (await this.db.scan<{ id: string; type: string }>("notes")).map(({ owner }) => owner),
-      );
+      // 只取有笔记的 owner（DISTINCT owner），不再每分钟把所有笔记正文搬回来。
+      const thesisOwners = await this.db.owners("notes");
       for (const owner of thesisOwners)
         await this.notes
           .runThesisCheck(owner, {
@@ -411,12 +413,10 @@ export class AgentService {
             },
           })
           .catch((error) => backgroundFailure("thesis check", error));
-      for (const { owner, value } of await this.db.scan<Idea>("ideas"))
-        if (
-          value.status === "accepted" &&
-          value.taskId &&
-          !(await this.db.get(owner, "tasks", value.taskId))
-        )
+      for (const { owner, value } of await this.db.scanByStatuses<
+        Pick<Idea, "id" | "taskId" | "status">
+      >("ideas", ["accepted"], ["id", "taskId", "status"]))
+        if (value.taskId && !(await this.db.get(owner, "tasks", value.taskId)))
           await this.decideIdea(owner, value.id, "accept").catch(async (error) => {
             backgroundFailure("recover accepted idea", error);
             await this.notify(
@@ -429,6 +429,7 @@ export class AgentService {
           });
       for (const { owner, value } of await this.db.scan<{ id: string; lastIdeasAt?: string }>(
         "agent-settings",
+        ["id", "lastIdeasAt"],
       )) {
         if (value.id !== "identity") continue;
         if (!value.lastIdeasAt || Date.now() - Date.parse(value.lastIdeasAt) > 15 * 60000)
@@ -1294,7 +1295,7 @@ export class AgentService {
     return saved;
   }
 
-  private async activateMonitor(owner: string, monitor: Monitor) {
+  private async activateMonitor(owner: string, monitor: Pick<Monitor, "status" | "taskId">) {
     if (monitor.status !== "active") return null;
     const task = await this.getTask(owner, monitor.taskId);
     if (task.status !== "paused") return null;

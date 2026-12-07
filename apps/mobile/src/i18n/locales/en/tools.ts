@@ -190,6 +190,7 @@ const tools = {
   "tools.pdfZoomIn": "Zoom in",
   "tools.pdfReaderTitle": "PDF document reader",
   "tools.pdfReaderHint": "Use the reader toolbar to download or print a copy.",
+  "tools.pdfLoading": "Loading document…",
   // 对话内文件产物
   "tools.openPdf": "Open PDF: {name}",
   "tools.fileTapSingle": "1 page · Tap to read the document",

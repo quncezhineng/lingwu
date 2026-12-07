@@ -9,6 +9,36 @@ export class LostLeaseError extends Error {
     this.name = "LostLeaseError";
   }
 }
+/**
+ * 轮询只需要的调度字段。
+ *
+ * 任务正文里 `evidence` 等字段可能接近 1MB；每秒把整行搬回来，单条常驻的
+ * scheduled / waiting_approval 任务就能产生约 67GB/天的数据库出网量。轮询阶段
+ * 只投影这些字段，真正要执行时才按 id 取完整任务。
+ */
+type TaskQueueEntry = Pick<
+  AgentTask,
+  | "id"
+  | "status"
+  | "enqueuedAt"
+  | "createdAt"
+  | "nextRunAt"
+  | "leaseId"
+  | "leaseUntil"
+  | "actionId"
+  | "attempts"
+>;
+const QUEUE_FIELDS: (keyof TaskQueueEntry)[] = [
+  "id",
+  "status",
+  "enqueuedAt",
+  "createdAt",
+  "nextRunAt",
+  "leaseId",
+  "leaseUntil",
+  "actionId",
+  "attempts",
+];
 export interface TaskContext {
   signal: AbortSignal;
   guard(): Promise<void>;
@@ -92,14 +122,16 @@ export class TaskWorker {
     try {
       // 只拉取活跃状态的任务，避免每次轮询都把全量历史任务（含已完成/失败/暂停）
       // 从数据库传回——这是控制 Supabase Egress 的核心优化。
-      const records = await this.db.scanByStatuses<AgentTask>("tasks", [
-        ...TaskWorker.ACTIVE_STATUSES,
-      ]);
+      const records = await this.db.scanByStatuses<TaskQueueEntry>(
+        "tasks",
+        [...TaskWorker.ACTIVE_STATUSES],
+        QUEUE_FIELDS,
+      );
       // 严格 FIFO：按入队时间（enqueuedAt，缺省回退 createdAt）升序拾取。
       // 稳定排序保证入队时间相同的任务（老数据无 enqueuedAt）仍按 scan 的
       // updated_at ASC 保持原有相对顺序；暂停/恢复不修改 enqueuedAt，
       // 因此恢复后的任务仍守在原来的队列位置，不会被后来的任务插队。
-      const entryKey = (t: AgentTask) => t.enqueuedAt ?? t.createdAt;
+      const entryKey = (t: TaskQueueEntry) => t.enqueuedAt ?? t.createdAt;
       records.sort((a, b) => {
         const ka = entryKey(a.value),
           kb = entryKey(b.value);
@@ -142,8 +174,18 @@ export class TaskWorker {
       }
       // Runs outlive the tick, so a long task does not stop later ticks from starting queued work.
       for (const { owner, value } of eligible) {
-        this.inFlight.add(value.id);
-        started.push(this.run(owner, value).finally(() => this.inFlight.delete(value.id)));
+        // 轮询只带了调度字段，领取前再取一次完整任务；同时用租约校验排除扫描之后
+        // 已被其他 worker 领走或改状态的任务，避免把终态任务重新拉起。
+        const task = await this.db.get<AgentTask>(owner, "tasks", value.id);
+        if (!task) continue;
+        if (
+          task.status !== value.status ||
+          (task.leaseId ?? null) !== (value.leaseId ?? null) ||
+          (task.leaseUntil ?? null) !== (value.leaseUntil ?? null)
+        )
+          continue;
+        this.inFlight.add(task.id);
+        started.push(this.run(owner, task).finally(() => this.inFlight.delete(task.id)));
       }
     } finally {
       this.ticking = false;
