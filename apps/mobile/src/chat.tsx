@@ -88,6 +88,7 @@ import {
 import { ConversationQueue, type QueuedMessage } from "./conversation-queue";
 import {
   ConversationTurnError,
+  isTransportFailure,
   runConversationTurn,
   showsRunError,
   threadLocked,
@@ -492,6 +493,16 @@ function parseTaskResult(result: unknown, tasks?: AgentTask[]): AgentTask | unde
 
 const HANDOFF_TOOLS = new Set(["delegate_task", "research_stock"]);
 
+/**
+ * 传输层失败（请求没拿到任何响应）时的自动重试间隔。
+ *
+ * 常见场景：开发环境后端热重启、网络切换/代理抖动、长分析会话下云端读历史
+ * 耗时更长时连接被中途断开。浏览器对 POST 不会静默重试，不兜底就只能人工点
+ * 「重试回复」。每轮重试前先看实时镜像里有没有已在运行的 run，有就接管，
+ * 避免把同一轮对话重复开跑。
+ */
+const turnRetryDelays = [1_200, 3_000];
+
 function toolResultTaskId(result: unknown): string | undefined {
   let value = result;
   if (typeof value === "string") {
@@ -795,6 +806,7 @@ export function ChatScreen({
   // remains authoritative while attached; this channel repairs gaps and restores
   // an in-flight reply after a reload or a dropped connection.
   const stream = useConversationStream({ api, threadId, enabled: true });
+  const getStreamState = stream.getState;
   const { renameThread, threads: savedThreads } = useThreads({
     agentId: "default",
     enabled: richThreads,
@@ -1189,11 +1201,24 @@ export function ChatScreen({
         }
         contextReady = true;
         agent.setMessages(normalizeThreadMessages(agent.messages));
-        await runConversationTurn(
-          agentId,
-          () => copilotkit.runAgent({ agent }),
-          (onError) => copilotkit.subscribe({ onError }),
-        );
+        const executeTurn = () =>
+          runConversationTurn(
+            agentId,
+            () => copilotkit.runAgent({ agent }),
+            (onError) => copilotkit.subscribe({ onError }),
+          );
+        // 传输层失败只说明响应丢了，不代表服务端没开跑：先等一拍看实时镜像，
+        // 镜像里已有 run 在流式输出就直接接管（正文会经镜像补齐），否则重试。
+        for (let attempt = 0; ; attempt++) {
+          try {
+            await executeTurn();
+            break;
+          } catch (e) {
+            if (!isTransportFailure(e) || attempt >= turnRetryDelays.length) throw e;
+            await new Promise((resolve) => setTimeout(resolve, turnRetryDelays[attempt]));
+            if (getStreamState().activeRunId !== null) break;
+          }
+        }
         onThreadUsed?.();
         // 线程由 runAgent 在平台上创建后才可命名；命名失败不影响主流程。
         if (firstTitle) void renameThread(threadId, firstTitle).catch(() => {});
@@ -1225,6 +1250,7 @@ export function ChatScreen({
       agent,
       agentId,
       copilotkit,
+      getStreamState,
       isReady,
       loaded,
       syncing,

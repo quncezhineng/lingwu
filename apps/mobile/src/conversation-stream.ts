@@ -529,6 +529,8 @@ export interface UseConversationStreamOptions {
 
 export interface ConversationStreamControl {
   state: ConversationStreamState;
+  /** 读取最新状态：异步流程（如失败重试）里不能沿用渲染时的快照。 */
+  getState(): ConversationStreamState;
   retry(): void;
 }
 
@@ -722,5 +724,6 @@ export function useConversationStream({
   }, [api, commit, enabled, nonce, threadId]);
 
   const retry = useCallback(() => setNonce((value) => value + 1), []);
-  return { state, retry };
+  const getState = useCallback(() => stateRef.current, []);
+  return { state, retry, getState };
 }

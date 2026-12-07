@@ -25,6 +25,35 @@ export class ConversationTurnError extends Error {
   }
 }
 
+/**
+ * 浏览器的 `fetch` 在拿不到任何 HTTP 响应时只抛出笼统的 TypeError（如
+ * `Failed to fetch`、`Network request failed`、`Load failed`）——连接被拒、
+ * 被重置、网络切换、服务重启都会这样。它与「服务端返回了错误状态码」不同：
+ * 后者一定带着服务端自己的文案，可以据原文判断业务原因。
+ */
+const transportFailureText = [
+  "failed to fetch",
+  "network request failed",
+  "networkerror",
+  "load failed",
+  "fetch failed",
+  "connection reset",
+  "err_connection",
+  "err_network",
+  "internet connection appears to be offline",
+];
+
+/** 该错误是否表示「请求根本没拿到响应」的传输层失败（可安全重试）。 */
+export function isTransportFailure(error: unknown) {
+  for (let item: unknown = error; item instanceof Error; item = item.cause) {
+    const text = item.message.toLowerCase();
+    // CopilotKit 会在原始 fetch 错误前加一层 `REST run request failed: `，
+    // 这里按子串匹配，包装过与没包装过的错误都能识别。
+    if (transportFailureText.some((pattern) => text.includes(pattern))) return true;
+  }
+  return false;
+}
+
 /** Whether the chat's error banner shows an error reported while these are in progress. */
 export function showsRunError(
   event: Pick<RunError, "error" | "code">,

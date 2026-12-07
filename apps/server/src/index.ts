@@ -52,6 +52,13 @@ void getPdfHealth()
 const server = serve({ fetch: app.fetch, port: config.port, hostname: config.host }, () =>
   console.log(`LingWu ${config.mode} API ready at ${config.publicUrl}`),
 );
+// Node 默认 5 秒就关闭空闲的 keep-alive 连接，而浏览器会把连接在池里留更久。
+// 复用一条刚被服务端关闭的 socket 发送 POST 时，浏览器不会像 GET 那样静默重试，
+// 而是直接抛 “Failed to fetch”（对话里的 run 请求就是这样偶发失败的）。
+// 把空闲窗口放到常见代理 60 秒超时之上，socket 复用才安全。
+const sockets = server as unknown as { keepAliveTimeout: number; headersTimeout: number };
+sockets.keepAliveTimeout = 65_000;
+sockets.headersTimeout = 66_000;
 const shutdown = () => {
   server.close(() => {
     void agent
