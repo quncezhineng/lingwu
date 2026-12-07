@@ -38,7 +38,7 @@
     },
     "web": {
       "bundler": "metro",
-      "name": "LingWu — Your personal investment research agent",
+      "name": "LingWu · Your personal investment research agent",
       "lang": "zh",
       "themeColor": "#3a83f7",
       "favicon": "./public/favicon.png"

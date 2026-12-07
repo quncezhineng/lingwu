@@ -90,6 +90,14 @@ import { WorkspaceService } from "./workspace.ts";
  */
 const PREVIEW_SCAN = 30;
 
+/** `If-None-Match` 可能带多个标签与弱校验前缀 `W/`，逐项与当前 ETag 比对。 */
+function etagMatches(header: string, etag: string) {
+  return header.split(",").some((value) => {
+    const tag = value.trim().replace(/^W\//, "");
+    return tag === "*" || tag === etag;
+  });
+}
+
 /** 频道消息裁剪：只留预览文案用得到的字段，工具过程、附件等大字段不回传。 */
 function previewChannelMessage(
   message: Pick<ChannelMessage, "id" | "role" | "text" | "createdAt">,
@@ -1539,6 +1547,12 @@ export async function createApp(
   });
   app.get("/api/files/:id/content", async (c) => {
     const file = await files.get(c.get("owner"), c.req.param("id"));
+    // 文件内容按 id 不可变：配合稳定签名 URL 允许浏览器缓存一天，重复打开不再回源。
+    const etag = `"${file.id}-${file.size}"`;
+    c.header("Cache-Control", "private, max-age=86400, immutable");
+    c.header("ETag", etag);
+    const ifNoneMatch = c.req.header("if-none-match");
+    if (ifNoneMatch && etagMatches(ifNoneMatch, etag)) return c.body(null, 304);
     c.header("Content-Type", file.mimeType);
     c.header("X-Content-Type-Options", "nosniff");
     if (file.mimeType === "text/html") c.header("Content-Security-Policy", "sandbox");

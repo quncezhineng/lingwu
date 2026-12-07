@@ -707,7 +707,9 @@ export class ComputerService {
           // 截图本体存进对象存储（配置 Supabase 时）或本地磁盘（未配置时），
           // 元数据仍写数据库；对象键与改造前的磁盘相对路径一致，便于回退读取。
           const blob = `${hash(owner)}.jpg`;
-          await this.blobs.put(`desktop-screens/${blob}`, shot.image);
+          await this.blobs.put(`desktop-screens/${blob}`, shot.image, {
+            cacheControl: "no-store",
+          });
           await this.db.put<Screen>(owner, "computer-desktop-screens", {
             id: "latest",
             receiptId: saved.id,

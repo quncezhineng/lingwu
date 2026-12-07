@@ -159,6 +159,22 @@ test("file operation identity isolates owners, inputs and independent requests",
   );
 });
 
+test("file content responses are cacheable and revalidate with their ETag", async () => {
+  const owner = "local-user";
+  const file = await agent.files.import(owner, "cached.txt", Buffer.from("cached body"), "test");
+  const first = await app.request(`/api/files/${file.id}/content`, { headers: headers() });
+  assert.equal(first.status, 200);
+  assert.equal(first.headers.get("cache-control"), "private, max-age=86400, immutable");
+  const etag = first.headers.get("etag");
+  assert.ok(etag, "the response carries an ETag");
+  const revalidated = await app.request(`/api/files/${file.id}/content`, {
+    headers: { ...headers(), "If-None-Match": etag },
+  });
+  assert.equal(revalidated.status, 304);
+  assert.equal(revalidated.headers.get("etag"), etag);
+  assert.equal(await revalidated.text(), "");
+});
+
 test("keyed file IDs are UUIDs that work through lookup, content reads and attachments", async () => {
   const owner = "local-user";
   const sample = await createSamplePdf();

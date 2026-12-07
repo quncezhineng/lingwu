@@ -263,7 +263,7 @@ export class Files {
     return this.signed(owner, persisted ?? (await this.get(owner, id)));
   }
   signed(owner: string, file: Artifact): Artifact {
-    return { ...file, url: this.auth.sign(owner, `/api/files/${file.id}/content`) };
+    return { ...file, url: this.auth.signCacheable(owner, `/api/files/${file.id}/content`) };
   }
   async list(owner: string) {
     return (await this.db.list<Artifact>(owner, "files")).map((file) => this.signed(owner, file));

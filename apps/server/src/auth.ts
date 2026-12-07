@@ -8,6 +8,14 @@ import { signJwt, verifyJwt } from "./jwt.ts";
 
 const digest = (value: string) => createHash("sha256").update(value).digest();
 
+/**
+ * 签名链接的稳定窗口。
+ *
+ * 同一窗口内对同一路径重复签名会得到完全相同的 URL，浏览器与 RN Image 才能按 URL
+ * 命中缓存；窗口末尾再往后留一个窗口，保证任何时刻签出的链接至少还有 7 天有效期。
+ */
+const SIGNED_URL_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+
 /** 一条登录会话。id 即 JWT 的 jti，与令牌一一对应。 */
 export interface SessionRecord {
   id: string;
@@ -130,8 +138,23 @@ export class Auth {
     const session = await this.db.get<SessionRecord>("system", "sessions", claims.jti);
     if (session) await this.db.put("system", "sessions", { ...session, revokedAt: Date.now() });
   }
+  /** 短链：浏览器控制台这类能操作会话的入口，泄漏风险高，保持 15 分钟。 */
   sign(owner: string, path: string) {
-    const expires = String(Date.now() + 15 * 60 * 1000);
+    return this.signUntil(owner, path, Date.now() + 15 * 60 * 1000);
+  }
+  /**
+   * 稳定链接：同一窗口内对同一路径重复签名得到完全相同的 URL，文件内容才能按 URL
+   * 命中浏览器 / RN Image 缓存；签名结果至少保留 7 天。
+   */
+  signCacheable(owner: string, path: string) {
+    return this.signUntil(
+      owner,
+      path,
+      (Math.floor(Date.now() / SIGNED_URL_WINDOW_MS) + 2) * SIGNED_URL_WINDOW_MS,
+    );
+  }
+  private signUntil(owner: string, path: string, expiresAt: number) {
+    const expires = String(expiresAt);
     const signature = createHmac("sha256", this.signingKey)
       .update(`${owner}\n${path}\n${expires}`)
       .digest("hex");

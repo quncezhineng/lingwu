@@ -48,6 +48,21 @@ test("startup preserves an existing signing key and its links", async (t) => {
   assert.deepEqual(await readdir(directory), ["session-signing-key"]);
 });
 
+test("signed links stay identical within their window so clients can cache them", async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), "lingwu-auth-stable-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const signer = await createAuth({} as Store, config(directory));
+  const path = "/api/files/example/content";
+  const first = signer.signCacheable("owner", path);
+  const second = signer.signCacheable("owner", path);
+  assert.equal(first, second, "repeated signing yields the same cacheable URL");
+  const expires = Number(new URL(first).searchParams.get("expires"));
+  assert.ok(
+    expires - Date.now() >= 7 * 24 * 60 * 60 * 1000 - 60_000,
+    "signed links keep at least a week of validity",
+  );
+});
+
 test("an injected signing key replaces the on-disk file", async (t) => {
   const directory = await mkdtemp(join(tmpdir(), "lingwu-auth-injected-"));
   t.after(() => rm(directory, { recursive: true, force: true }));

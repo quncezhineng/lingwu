@@ -20,6 +20,13 @@ import type { Config } from "./config.ts";
 
 /** 对象桶名；迁移脚本与读取回填都认它。 */
 export const BUCKET = "lingwu-files";
+/**
+ * 文件对象按 id 不可变，允许浏览器/CDN 长期缓存。
+ *
+ * 该值会作为对象元数据写进 Supabase Storage；会被覆盖的键（如桌面截图）必须
+ * 显式传 `no-store`，否则更新后 CDN 可能继续返回旧图。
+ */
+const FILE_CACHE_CONTROL = "max-age=31536000";
 /** 上传超时。文件上限 10 MB，跨区上传给足时间。 */
 const PUT_TIMEOUT_MS = 30_000;
 /** 下载/删除的硬超时，避免请求卡住整个上传/查看流程。 */
@@ -27,10 +34,10 @@ const GET_TIMEOUT_MS = 15_000;
 
 /** 文件字节的读写接口：调用方只依赖它，不关心最终落在磁盘还是对象存储。 */
 export interface BlobStore {
-  /** 覆盖写入一个对象。 */
-  put(key: string, bytes: Uint8Array): Promise<void>;
+  /** 覆盖写入一个对象；`cacheControl` 作为对象缓存元数据（默认长期缓存）。 */
+  put(key: string, bytes: Uint8Array, options?: { cacheControl?: string }): Promise<void>;
   /** 仅当对象不存在时写入；已存在则返回 false（用于按操作键去重）。 */
-  create(key: string, bytes: Uint8Array): Promise<boolean>;
+  create(key: string, bytes: Uint8Array, options?: { cacheControl?: string }): Promise<boolean>;
   /**
    * 读取对象；不存在返回 null。
    * 返回类型定为 `Uint8Array<ArrayBuffer>`：字节可直接喂给 fetch 请求体或 Hono 响应体
@@ -132,14 +139,19 @@ export class SupabaseBlobStore implements BlobStore {
     return this.bucketReady;
   }
 
-  private async upload(key: string, bytes: Uint8Array, upsert: boolean): Promise<Response> {
+  private async upload(
+    key: string,
+    bytes: Uint8Array,
+    upsert: boolean,
+    cacheControl = FILE_CACHE_CONTROL,
+  ): Promise<Response> {
     await this.ensureBucket();
     return fetch(this.endpoint(`/storage/v1/object/${BUCKET}/${key}`), {
       method: "POST",
       headers: {
         ...this.authHeaders,
         "Content-Type": "application/octet-stream",
-        "Cache-Control": "no-store",
+        "Cache-Control": cacheControl,
         "x-upsert": upsert ? "true" : "false",
       },
       // Uint8Array 在 fetch 的 BodyInit 里要求 ArrayBuffer 支撑；用 Blob 包一层最稳妥
@@ -149,15 +161,19 @@ export class SupabaseBlobStore implements BlobStore {
     });
   }
 
-  async put(key: string, bytes: Uint8Array): Promise<void> {
-    const response = await this.upload(key, bytes, true);
+  async put(key: string, bytes: Uint8Array, options?: { cacheControl?: string }): Promise<void> {
+    const response = await this.upload(key, bytes, true, options?.cacheControl);
     if (response.ok) return;
     const detail = await response.text().catch(() => "");
     throw new Error(`supabase storage put ${key}: ${response.status} ${detail}`);
   }
 
-  async create(key: string, bytes: Uint8Array): Promise<boolean> {
-    const response = await this.upload(key, bytes, false);
+  async create(
+    key: string,
+    bytes: Uint8Array,
+    options?: { cacheControl?: string },
+  ): Promise<boolean> {
+    const response = await this.upload(key, bytes, false, options?.cacheControl);
     if (response.ok) return true;
     const detail = await response.text().catch(() => "");
     // Supabase 对「对象已存在」返回 400/409，正文含 Duplicate / already exists。
