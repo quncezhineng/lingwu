@@ -67,11 +67,13 @@ export type ConnectorOption = {
  * 「能力与市场 · 连接器」、对话底部的「选择连接器」弹层、Agent / 频道详情的「连接库」
  * 共用这一份名单：名单之外的连接器一律隐藏。隐藏只作用于展示层，不改动连接器数据，
  * 已建立的连接也不受影响，日后需要时把 slug 加回名单即可恢复。
- * 保留：智能体电脑、Tushare、Tavily、FMP、盈米基金、同花顺、钉钉办公、钉钉文档、
+ * 保留：Tushare、Tavily、FMP、盈米基金、同花顺、钉钉办公、钉钉文档、
  * 钉钉 AI 表格、用户文件、持仓台账、GitHub。
+ *
+ * 智能体电脑不是连接器：它由悬浮顶栏的「智能体电脑」入口统一承载，因此不在本名单内，
+ * 上述三处连接器入口都不再展示它；其工具集由服务端对话 / 频道对话无条件挂载，功能不受影响。
  */
 export const VISIBLE_CONNECTOR_IDS: readonly string[] = [
-  "browser",
   "tushare",
   "tavily",
   "fmp",
@@ -103,9 +105,10 @@ export function visibleConnectorOptions(options: readonly ConnectorOption[]): Co
 /**
  * 工作区内置的连接器（不来自账户级「应用连接器」目录）。
  *
- * 智能体电脑是官方默认常开的能力，固定视为已连接；Gmail / Calendar / OpenBot
- * 的状态取自服务端快照。未连接的连接器在选择弹层里显示为不可勾选并给出「去连接」，
- * 保证带进对话的始终是真正可用的能力。
+ * Gmail / Calendar / OpenBot 的状态取自服务端快照；未连接的连接器在选择弹层里
+ * 显示为不可勾选并给出「去连接」，保证带进对话的始终是真正可用的能力。
+ * 智能体电脑（browser）保留在此仅用于市场详情等处按 id 解析名称与简介；
+ * 它不在 VISIBLE_CONNECTOR_IDS 内，因此不会出现在任何连接器选择入口。
  */
 export function connectorOptions(workspace: Workspace): ConnectorOption[] {
   const googleConnected = workspace.connections.some(
@@ -116,8 +119,7 @@ export function connectorOptions(workspace: Workspace): ConnectorOption[] {
   const options: ConnectorOption[] = [
     {
       // 智能体电脑是系统官方默认常开的能力：服务端的对话与频道对话都无条件挂载它的
-      // 工具集，所以这里固定视为已连接，与「能力与市场」里同名卡片的口径一致，
-      // 让用户在选连接器时可以直接勾选它。
+      // 工具集。它不再作为可选连接器展示，这里保留只为按 id 解析名称 / 简介。
       id: "browser",
       name: tr("threads.agentComputer"),
       detail: tr("agent.hubBrowserDetail"),

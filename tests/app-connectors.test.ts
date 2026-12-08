@@ -10,6 +10,7 @@ import {
   disconnectConnector,
   invokeConnection,
   listConnectors,
+  selectedConnectorGuidance,
 } from "../apps/server/src/connectors/service.ts";
 import type { Store } from "../apps/server/src/db.ts";
 import { decryptSecret } from "../packages/integrations/src/vault.ts";
@@ -111,6 +112,8 @@ test("a connected MCP key is encrypted, callable, and absent from the catalog re
   const listed = await listConnectors(deps, "owner-1");
   assert.equal(JSON.stringify(listed).includes(token), false);
   assert.equal(listed.find((item) => item.slug === "tushare")?.connected, true);
+  // 已连接的 Key 只回传前后几位，弹窗据此回显；整串明文不外发。
+  assert.equal(listed.find((item) => item.slug === "tushare")?.maskedKey, "abcd••••abcd");
   const called = await invokeConnection(deps, "owner-1", "tushare", "income", {
     code: "000001.SZ",
   });
@@ -347,4 +350,28 @@ test("a tool list carries its required arguments and a missing one comes back as
     { thscode: "000333.SZ", report: "2025-1" },
   );
   assert.match(JSON.stringify(called), /code/);
+});
+
+/**
+ * 主对话把勾选的连接器写成隐藏标记行。服务端据此生成硬性要求，让本轮明确选中的连接器
+ * 覆盖「某连接器只补缺」的默认优先级——否则模型会直接改用内置数据、连接器从不被调用计数。
+ */
+test("a connector selected in the composer becomes a hard requirement for the turn", () => {
+  const guide = selectedConnectorGuidance({
+    messages: [
+      {
+        role: "user",
+        content: "查一下 518880 的行情\n\nSelected connectors: 同花顺 (connector ID: hithink)",
+      },
+    ],
+  });
+  assert.match(guide, /hithink/);
+  assert.match(guide, /use_connection/);
+  assert.match(guide, /overrides any general preference/);
+  // 没选连接器时不追加任何要求。
+  assert.equal(
+    selectedConnectorGuidance({ messages: [{ role: "user", content: "普通问题" }] }),
+    "",
+  );
+  assert.equal(selectedConnectorGuidance({}), "");
 });

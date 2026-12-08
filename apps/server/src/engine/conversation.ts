@@ -23,13 +23,18 @@ import type { BatchQuoteItem } from "../../../../packages/integrations/src/marke
 import { agentIdForThread, agentModelForThread } from "../agent-space.ts";
 import { computerInstructions, computerTools } from "../computer-tools.ts";
 import type { Config } from "../config.ts";
-import { connectionGuidance, invokeConnection } from "../connectors/service.ts";
+import {
+  connectionGuidance,
+  invokeConnection,
+  selectedConnectorGuidance,
+} from "../connectors/service.ts";
 import { createJevAdapter, type JevAdapter } from "../jev/adapter.ts";
 import { JevService } from "../jev/service.ts";
 import { presentChoicesTool } from "../jev/tools.ts";
 import { backgroundFailure } from "../log.ts";
 import type { ResolvedModel } from "../model-settings.ts";
 import { searchDescription, searchInputSchema, searchInstructions } from "../search.ts";
+import { recordSkillUsage } from "../usage.ts";
 import { agentIdentityGuidance } from "./agent-persona.ts";
 import {
   readInstalledSkill,
@@ -745,7 +750,11 @@ export class ConversationAgent extends AbstractAgent {
             input.threadId,
             skillId,
           );
-          if (!("error" in installed)) return installed;
+          if (!("error" in installed)) {
+            // 真正读到方法才算「使用」一次（全局累计，供技能市场卡片展示）。
+            await recordSkillUsage(this.service.db, skillId);
+            return installed;
+          }
           // 弹窗「仅临时选用」：技能还没装到 Agent 上，但用户本轮明确勾选（消息里的
           // `Selected skills:` 标记行），从技能库 / 目录读完整方法，让临时选用真正生效。
           if (selectedSkillMatches(selectedSkillsFromRun(input), skillId)) {
@@ -755,8 +764,10 @@ export class ConversationAgent extends AbstractAgent {
               "space",
             );
             const fallback = resolveAnySkill(space, skillId);
-            if (!("error" in fallback))
+            if (!("error" in fallback)) {
+              await recordSkillUsage(this.service.db, skillId);
               return { id: fallback.id, name: fallback.name, body: fallback.body };
+            }
           }
           return installed;
         },
@@ -806,6 +817,9 @@ export class ConversationAgent extends AbstractAgent {
           ", ",
         )}. To use one, call use_skill with its id or display name and follow the returned method.`;
     })();
+    // 连接器与技能同理：本轮勾选的连接器要显式点明并升级为硬性要求，否则模型会按通用
+    // 优先级直接改用内置数据作答——既没真正用到连接器，也永远不会计数。
+    const selectedConnectorGuide = selectedConnectorGuidance(input);
     const agent = tanstackAgent({
       model: model?.model ?? this.config.model ?? "openai/unconfigured",
       connection: model?.connection,
@@ -843,7 +857,8 @@ export class ConversationAgent extends AbstractAgent {
         longformGuide +
         skillGuide +
         selectedSkillGuide +
-        connectionGuide,
+        connectionGuide +
+        selectedConnectorGuide,
     });
     return this.expireOnUserTurn(
       new Observable((subscriber) => {

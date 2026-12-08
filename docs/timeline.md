@@ -5,6 +5,259 @@
 
 ## 变更记录
 
+### 2026-12-08 · 灵感页：投研模板卡片按行等分、贴右、末行占位补齐
+
+**背景**
+
+灵感页的投研模板卡片此前用 `flexWrap` 平铺，卡片宽度按百分比（三列 31.5% / 两列 47%）设置，导致整行右侧留出空隙、没有贴到容器最右侧；而末行卡片的宽度与整行也不一致，用户希望每行卡片都靠到容器最右侧，且多余卡片保持与整行卡片相同的宽度。
+
+**处理**
+
+- [agent-ui.tsx](../apps/mobile/src/agent-ui.tsx)：`IdeasScreen` 改为按列数（三列 / 两列）把 `RESEARCH_TEMPLATES` 切成整行后逐行渲染：
+  - 每行固定 `templateColumns` 个单元格，卡片与占位块统一用 `flex: 1`，整行等分填满并贴到容器最右侧。
+  - 末行不足整行的列用不可见占位块补齐，末尾真实卡片因此仍与整行卡片等宽，不会占满整行。
+  - 关键点：占位块必须带上与卡片一致的 `padding` 与 `borderWidth`。卡片在 flex 布局里的基尺寸会额外包含内边距与边框（三列时 2×14 padding + 2×1 border = 30px），若占位块没有这些盒模型尺寸，末行卡片会比整行卡片宽出这个差值（实测 384px vs 364px）；补齐 padding / border 后实测两者均为 363.7px。
+  - 为满足 biome `lint/suspicious/noArrayIndexKey`，行、占位块与真实卡片分别使用稳定字符串 key（`template-row-${i}` / `template-placeholder-${i}-${cells.length}` / `template.titleKey`），并用 `"titleKey" in cell` 做类型收窄。
+  - 卡片内的全局序号继续用 `RESEARCH_TEMPLATES.indexOf(template)` 计算，保证连续。
+
+**说明**
+
+- 仅调整渲染布局，不改模板数据与点击行为（点击仍只预填输入框）。
+- 验证：`pnpm typecheck`、`pnpm lint` 通过；`pnpm test` 1391/1391 通过。
+
+### 2026-12-08 · 智能体对话输入框：发送后清空本轮所选的连接器
+
+**背景**
+
+在智能体对话（频道对话已具备该行为）的输入框里选中连接器并发送后，输入框仍默认勾着上一轮用过的连接器，用户下一轮若不手动取消，会继续把同一连接器带进新的提问。
+
+**处理**
+
+- [chat.tsx](../apps/mobile/src/chat.tsx)：`send()` 在发送后除清空附件、技能与预填状态外，新增 `setSelectedConnectorIds([])`，让连接器与技能一样是「本轮」选择——发送即清空，不再默认勾选上一轮用过的连接器。
+- 频道对话（[channel-chat.tsx](../apps/mobile/src/channel-chat.tsx)）发送路径此前已在发送后清空 `selectedConnectorIds`，无需改动。
+
+**说明**
+
+- 只清空输入框的选择态；本轮已发出的请求（`promptWithConnectors` 写入的隐藏标记行、频道请求体的 `connectorSlugs`）不受影响，历史气泡仍可回看本轮用了什么。
+- 验证：`pnpm typecheck`、`pnpm lint` 通过；`pnpm test` 1390/1390 通过。
+
+### 2026-12-08 · 能力与市场：技能 / 智能体卡片默认按使用（导入）次数排序
+
+**背景**
+
+「能力与市场」页的技能列表与智能体市场列表此前按目录原始顺序排列，用户看不出哪些技能被用得多、哪些智能体被导入得多。
+
+**处理**
+
+- [capability-hub.tsx](../apps/mobile/src/capability-hub.tsx)：卡片列表默认按次数从高到低排序，次数相同或计数缺省（视为 0）时保持原有目录顺序（`Array.prototype.sort` 稳定）：
+  - 技能 / 连接器 / 工具列表：`scopedItems` 按卡片上的 `usageCount`（技能＝被使用次数、连接器＝被调用次数）降序。
+  - 智能体市场：`marketByTab` 按 `counters.agents[key]`（被导入次数）降序；排序在来源数组的副本上进行，不改动内置/远程/自建条目的原始顺序。
+
+**说明**
+
+- 只改默认展示顺序，不引入新的排序开关；分类计数、关键词过滤、分页等逻辑不变（均在排序后的结果上过滤，仅顺序受影响）。
+- 验证：`pnpm typecheck`、`pnpm lint` 通过；`pnpm test` 1390/1390 通过。
+
+### 2026-12-08 · 全网信源阅读器：扩充中外社媒社区与财经资讯渠道
+
+**背景**
+
+`web-sources-reader` 技能的渠道速查表只列了少量站点（中文社媒 7 个、中文财经约 10 个、海外社交 9 个），用户希望补充更多**中外社媒社区**与**中外财经资讯**网站，让「读某个渠道的热点/讨论/资讯」时更容易命中目标站点。
+
+**处理**
+
+- [skills/web-sources-reader/SKILL.md](../skills/web-sources-reader/SKILL.md)：保留原有结构（工具表、通用三步、受限渠道原则、只读与安全、输出规范），大幅扩写渠道速查表，并同步扩写 frontmatter 的中英文 `description`：
+  - 中文社媒与社区：7 → 20 条（新增快手、微信公众号、今日头条、豆瓣、百度贴吧、虎扑、掘金、少数派、即刻、CSDN、博客园、懂车帝、汽车之家）。
+  - 中文财经资讯：约 10 → 29 条（新增证券时报/证券日报/中国证券报/上海证券报/每日经济新闻/经济观察报/同花顺/腾讯财经/网易财经/凤凰财经/和讯网/金融界/智通财经/格隆汇/淘股吧/集思录/韭研公社/富途牛牛/老虎社区等）。
+  - 新增小节「中文官方披露与交易所」：巨潮资讯、上交所、深交所、北交所、港交所披露易、证监会、央行、国家统计局、国家外汇管理局，并提示做标的一手依据时优先读原始公告。
+  - 海外社交与社区：9 → 25 条（新增 Threads、Bluesky、Mastodon、TikTok、Instagram、Discord、Pinterest、Tumblr、VK、Rumble、Twitch、Quora、Medium、Substack、Hacker News、Stack Overflow、Product Hunt、Lemmy、4chan）。
+  - 新增小节「海外财经资讯」：彭博、路透、FT、WSJ、巴伦周刊、CNBC、MarketWatch、Yahoo Finance、福布斯、财富、经济学人、商业内幕、日经、Seeking Alpha、Investing.com、TradingView、晨星、Motley Fool、StockTwits、ZeroHedge、Finviz、Barchart、Trading Economics、FRED、SEC EDGAR、CoinDesk、Cointelegraph、The Block、Decrypt。
+  - 求职招聘新增前程无忧、脉脉；代码与技术新增 GitLab、开源中国、SegmentFault。
+  - 受限渠道原则补充：登录墙渠道加入快手、Discord；付费墙渠道加入 FT、WSJ、巴伦、经济学人。
+- [skill-catalog.ts](../apps/mobile/src/skill-catalog.ts)：同步 `web-sources-reader` 条目的 `descriptionZh` / `descriptionEn`，使其与 SKILL.md frontmatter 的渠道列举保持一致。
+
+**说明**
+
+- 本技能仍为**只读**：只用 `search_web` / `browse_web` 两个平台工具，不登录、不做任何写操作；新增站点同样按登录墙/付费墙/公开可读分别处理。
+- 验证：`pnpm typecheck`、`pnpm lint` 通过；`apps/mobile/test/skill-catalog.test.ts`（目录总数 249、标识唯一、每条技能都有本地 `SKILL.md`）通过。
+
+### 2026-12-08 · 连接器弹窗：已连接时回显脱敏 API key，点击即可替换
+
+**背景**
+
+连接器弹窗 `AppConnectorSheet` 里的 API key / MCP key 输入框此前始终是空框：即便连接器已经连上，用户也看不到自己填过的 Key，想核对或更换时无从下手（且已连接状态下没有可提交的按钮）。用户希望：已连接时输入框应显示用户的 API key，但为隐私只展示**前几位 + 后几位**；用户点击输入框后仍可修改。
+
+**处理**
+
+服务端（回传脱敏凭据）：
+
+- [connectors/service.ts](../apps/server/src/connectors/service.ts)：`PublicConnector` 新增可选字段 `maskedKey`；新增 `maskSecret()`（保留前 4 位与后 4 位，中间以 `••••` 占位；长度不足 8 位时整串打点）与 `maskedKeyOf()`（仅对 `auth` 为 `token` / `api_key` 的**已连接**连接，从加密存储里解密取 token 再掩码；解密失败或未配置密钥时返回 `undefined`，不影响列表）。`listConnectors()` 改为按 slug 关联已连接记录后逐条计算 `maskedKey`。明文 token 仍只存在于加密存储，绝不出网。
+
+前端（回显与替换）：
+
+- [app-connectors.tsx](../apps/mobile/src/app-connectors.tsx)：`AppConnectorView` 增加 `maskedKey?`。`AppConnectorSheet` 已连接且拿到 `maskedKey` 时，把它作为输入框的 **placeholder** 展示——既能看到前后几位，又不会把掩码当成真实凭据回传；用户直接在框内输入新的 Key（`secureTextEntry`，新值始终隐藏）即替换。新增 `canUpdate`：已连接时只有框内敲入新 Key 才出现「更新连接」按钮（复用既有 `connect` 接口覆盖连接）；未输入时只保留「断开连接」。新增「更新连接」与占位说明的 i18n 文案。
+
+**说明**
+
+- 隐私：回显的是脱敏串（如 `abcd••••wxyz`），`tests/app-connectors.test.ts` 既有断言「目录响应不含完整 token」继续成立，并新增一条 `maskedKey` 断言。
+- 交互：未修改时不会把掩码发回服务端（`token` 状态始终为空、掩码只作占位），因此不会触发 `requireToken` 的格式校验报错。
+- 验证：`pnpm typecheck`、`pnpm lint` 通过；`pnpm test` 1390/1390、`apps/mobile/test/*.test.ts` 432/432、`tests/app-connectors.test.ts` 8/8 通过。
+
+### 2026-12-08 · 「选择连接器」弹层：「管理连接器」直达「能力与市场 · 连接器」页
+
+**背景**
+
+智能体对话 / 频道对话输入框左侧的「选择连接器」弹层底部有一个「管理连接器」按钮，此前点击只做 `navigate("connections")`。该路由落到「能力与市场」页，但页面默认停在**技能**页签，用户还得再手动切到连接器页签。用户要求：点击「管理连接器」应直接跳到「显示能力与市场」里的**连接器页面**。
+
+**处理**
+
+- [workspace.tsx](../apps/mobile/src/workspace.tsx)：新增跨页意图 `CapabilityHubIntent`（`{ id, tab }`）与 `CapabilityHubTab`（`plugins` / `skills` / `connectors` / `market`），上下文新增 `capabilityHubIntent` / `requestCapabilityHub` / `clearCapabilityHubIntent`。做法对齐已有的 `reminderIntent` 模式。
+- [App.tsx](../apps/mobile/App.tsx)：新增 `capabilityHubIntent` 状态；`requestCapabilityHub(tab)` 关掉详情浮层、记录意图并 `navigate("connections")`；把三项注入 `WorkspaceContext`。
+- [capability-hub.tsx](../apps/mobile/src/capability-hub.tsx)：`CapabilityHubScreen` 读取 `capabilityHubIntent`，进入时按意图切换页签（同时重置分类与关键词，与点页签行为一致），随后 `clearCapabilityHubIntent()` 清掉意图，避免下次进入仍然生效。
+- [chat.tsx](../apps/mobile/src/chat.tsx) 与 [channel-chat.tsx](../apps/mobile/src/channel-chat.tsx)：`ConnectorPickerSheet` 的 `onManage` 由 `navigate("connections")` 改为 `requestCapabilityHub("connectors")`。
+
+**说明**
+
+- 复用现有导航，不新增路由；连接器页签内容与手动切换完全一致（同样只列出 `VISIBLE_CONNECTOR_IDS` 保留名单）。
+- 意图是一次性的：只影响当次进入，之后从其他入口进「能力与市场」仍默认落在技能页签。
+- 验证：`pnpm --dir apps/mobile typecheck`、`pnpm lint` 通过；`apps/mobile/test/*.test.ts` 432/432 通过。
+
+### 2026-12-08 · 连接器入口：移除「智能体电脑」（功能保留）
+
+**背景**
+
+「智能体电脑」是系统官方默认常开的能力，由悬浮顶栏的「智能体电脑」入口统一承载，并非连接器。但它此前作为一张连接器卡片出现在多个连接器入口里（「能力与市场 · 连接器」网格、对话底部的「选择连接器」弹层、Agent / 频道详情的「连接库」），容易让用户误以为它是一个需要单独连接的第三方连接器。用户要求把它从这些连接器入口一并移除，同时明确**不要删除智能体电脑功能**。
+
+**处理**
+
+- [capability-picker.tsx](../apps/mobile/src/capability-picker.tsx)：从共享名单 `VISIBLE_CONNECTOR_IDS` 移除 `"browser"`。这份名单被「能力与市场 · 连接器」「选择连接器」弹层、「连接库」共用，故一处改动即可让三个入口都不再展示智能体电脑。`connectorOptions()` 仍保留 `browser` 条目，仅供市场详情按 id 解析名称 / 简介。
+- [capability-hub.tsx](../apps/mobile/src/capability-hub.tsx)：市场页连接器网格本就走该共享名单，故恢复为直接调用 `isVisibleConnectorId`，不再需要单独的特例。
+
+**说明**
+
+- 隐藏范围：能力与市场连接器网格、对话 / 频道「选择连接器」弹层、Agent / 频道「连接库」——共 4 处连接器选择入口。
+- 智能体电脑功能本身（悬浮顶栏入口、电脑浮层、服务端工具集）完全未改动：其工具集由服务端对话 / 频道对话无条件挂载，与连接器选择无关。
+- 已把智能体电脑挂到某 Agent / 频道的历史配置不受影响，只增删展示。
+
+### 2026-12-08 · 能力市场卡片：右上角改为展示「使用次数 / 导入次数」（全局真实累计）
+
+**背景**
+
+技能、连接器、智能体三类市场卡片右上角原本只是一个跳转箭头图标（`arrow-up-right`），没有信息量。用户希望把它改成有价值的数据：技能卡片显示「该技能被使用的次数」、连接器卡片显示「该连接器的使用次数」、智能体卡片显示「该智能体被导入的次数」。经确认三项口径：来源＝「真实累计」（系统真实记录，非静态假数据）、样式＝「文字 + 数字」（如「128 次使用」）、范围＝「所有用户合计」（跨所有账号的全局累计）。
+
+**处理**
+
+服务端（计数与接口）：
+
+- [db.ts](../apps/server/src/db.ts)：新增 `usage_counters` 表（主键 `id`，`count bigint`，`updated_at`），以及 `bumpCounter()`（`INSERT ... ON CONFLICT(id) DO UPDATE SET count=count+1` 原子自增，避免「读-改-写」在并发下丢计数）与 `readCounters()`（读全量）。
+- 新建 [usage.ts](../apps/server/src/usage.ts)：计数逻辑收敛点，计数键按「类别:标识」约定拼前缀（`skill:` / `connector:` / `agent:`）隔离命名空间；对外暴露 `recordSkillUsage` / `recordConnectorUsage` / `recordAgentImport` 与 `readUsageCounters`。
+- 新建 [usage-routes.ts](../apps/server/src/usage-routes.ts)：`GET /api/usage-counters`（读三类计数）、`POST /api/usage/agent-import`（上报一次智能体导入）。
+- [app.ts](../apps/server/src/app.ts)：注册 `usageRoutes`。
+- 埋点（成功使用才 +1，失败用 `backgroundFailure` 记日志，绝不影响主流程）：
+  - 技能：[conversation.ts](../apps/server/src/engine/conversation.ts) / [model.ts](../apps/server/src/engine/model.ts) / [channel-chat.ts](../apps/server/src/engine/channel-chat.ts) 三处 `use_skill`，真正读到方法时才计一次。
+  - 连接器：[connectors/service.ts](../apps/server/src/connectors/service.ts) 的 `invokeConnection` dispatch 成功后计一次。
+
+前端（拉取与展示）：
+
+- 新建 [usage.ts](../apps/mobile/src/usage.ts)：`useUsageCounters(api)` hook，拉取 `/api/usage-counters` 并暴露 `recordAgentImport`（先本地乐观 +1，再上报服务端）。
+- [capability-hub.tsx](../apps/mobile/src/capability-hub.tsx)：`CapabilityCard` / `MarketAgentCard` 右上角改为显示统计文字（技能与连接器用「{count} 次使用」，智能体用「{count} 次导入」）；技能卡片带 `usageCount`，连接器卡片 `appConnectorCard` 增加第 4 参 `usageCount`，智能体卡片按 `entry.key` 取导入次数；导入智能体时调用 `recordAgentImport` 上报。
+- i18n：`zh-Hans/agent.ts` 与 `en/agent.ts` 各新增 `agent.cardUsageCount`（「{count} 次使用」/「{count} uses」）与 `agent.cardImportCount`（「{count} 次导入」/「{count} imports」）。
+
+**说明**
+
+- 计数为**跨账号全局累计**，语义与 `records` 的「按 owner 隔离」不同，故单独建 `usage_counters` 表，不复用 `records`。
+- 计数读取失败时前端静默保持空表、卡片退化为显示 0，不影响页面可用性。
+
+### 2026-12-08 · 修复：服务端技能加载器支持嵌套技能（`parent--child`）
+
+**背景**
+
+上一项变更中发现：服务端 `loadBuiltinSkills()` 只用 `readdirSync` 扫描 `skills/` 顶层目录，再读取每个顶层目录下的 `SKILL.md`，导致放在分组目录里的嵌套技能（如 `social-readers/*`、`data-providers/*`、`market-analysis/*`、`r9hub/*` 等）在服务端读不到，只在 App 技能目录（[skill-catalog.ts](../apps/mobile/src/skill-catalog.ts)）中可见。用户在对话中确认修复此加载器。
+
+**处理**
+
+- 修改 [bot-skills.ts](../apps/server/src/engine/bot-skills.ts) 的 `loadBuiltinSkills()`：顶层目录若含 `SKILL.md` 即按目录名作为 id；否则下探一层，对每个含 `SKILL.md` 的子目录按 `parent--child` 生成 id——与 App 目录里嵌套技能的 id 规则保持一致。
+- 抽出 `readSkillFile()` / `subfolders()` 两个小工具，保留原有「目录没有可读 `SKILL.md` 即跳过」的容错语义。
+- 新增回归测试 [bot-skills.test.ts](../tests/bot-skills.test.ts)：断言 `social-readers--opencli-reader` 可被服务端加载。
+
+**结论**
+
+- 服务端可加载技能数由 134 增为 249，与 App 技能目录总数（249）一致；嵌套技能（opencli/twitter 阅读器、data-providers、market-analysis、r9hub、wealth-management 等）在服务端已可用。
+- `tests/bot-skills.test.ts`（9 项）、`apps/mobile/test/skill-catalog.test.ts`（3 项）全部通过。
+
+### 2026-12-08 · 技能市场：新增「全网信源阅读器」（Agent Reach 渠道复用平台联网能力）
+
+**背景**
+
+用户希望把 GitHub 项目 `Panniantong/agent-reach`（Python CLI，只读抓取社媒/财经/招聘等渠道，依赖本地浏览器登录态）接入灵悟。经分析：Agent Reach 非 MCP 服务、依赖本地浏览器会话，云端运行不可行；灵悟已有 `search_web`（搜索发现）与 `browse_web`（读取网页）两个联网工具，可覆盖同类渠道。用户确认采用「路线 C：复用平台已有能力」，并列出目标渠道（中文平台、通用搜索兜底、海外社交、求职招聘、微博/财新/抖音/v2ex/github/facebook/jin10 及国内外主流财经网站）。
+
+**处理**
+
+- 新增顶层技能 `skills/web-sources-reader/`（`SKILL.md`）：以 `search_web` 定位 + `browse_web` 读页的方式，给出各渠道的 `site:` 检索配方、受限/登录/付费墙说明与输出规范；只读、不登录、不做写操作。
+- 于 [skill-catalog.ts](../apps/mobile/src/skill-catalog.ts) 补入 `web-sources-reader` 目录项（分类 `research-tools`），技能市场可展示并安装到智能体/频道。
+- 同步更新 [skill-catalog.test.ts](../apps/mobile/test/skill-catalog.test.ts) 目录总数断言 248 → 249；[WIKI.md](./WIKI.md) 的「技能包」数量同步更新为 249。
+
+**说明**
+
+- 顶层命名是硬性要求：服务端 `loadBuiltinSkills()` 只扫描 `skills/` 顶层含 `SKILL.md` 的目录，嵌套技能（如 `social-readers/*`、`data-providers/*`）服务端当前读不到，仅前端目录可见。
+- 现有 `social-readers/*` 阅读器依赖外部 `opencli` CLI（本地浏览器登录态），与本技能的纯平台工具方案不同，保留不动、不影响。
+
+**结论**
+
+- 技能目录由 248 增为 249；`apps/mobile/test/skill-catalog.test.ts`（3 项）与 `tests/bot-skills.test.ts`（8 项）全部通过；服务端可加载 `web-sources-reader`（loadBuiltinSkills count 135）。
+
+### 2026-12-08 · 技能市场：下架「上海预初家教（语数英）」
+
+**背景**
+
+用户要求删除技能市场中的「上海预初家教（语数英）」技能，并清理项目代码库中相关的技能文件。
+
+**处理**
+
+- 从 [skill-catalog.ts](../apps/mobile/src/skill-catalog.ts) 移除 `shanghai-g6-tutor` 目录项（id/titleZh/titleEn/描述/分类/归属）。
+- 删除技能包目录 `skills/r9hub/shanghai-g6-tutor/`（含 `SKILL.md`、`assets/`、`references/` 全部文件及空目录）。
+- 同步修正 [skill-catalog.test.ts](../apps/mobile/test/skill-catalog.test.ts) 中已过期的目录总数断言（原写死 185，与真实目录数不符）为当前正确值 248；[WIKI.md](./WIKI.md) 的「技能包」数量同步更新为 248。
+
+**结论**
+
+- 技能市场不再展示该技能，代码库中已无任何引用（`shanghai-g6-tutor` / 「上海预初」检索为空）。
+- 技能目录总数由 249 减为 248，其中 `skills/r9hub` 由 64 减为 63；相关测试 3 项全部通过。
+
+### 2026-12-08 · 产品文档：新增《PRD-R9AIHub 场景智能体》
+
+**背景**
+
+承接同日《R9AIHub 对比分析与借鉴建议》：分析结论已与用户确认落地范围（新增 6 个零重叠内置智能体、平行宇宙走免登录分享页、重叠 5 项本轮跳过）。用户明确「先不做，整理出 PRD 文档」。
+
+**处理**
+
+- 新增 [PRD-R9AIHub场景智能体.md](./PRD-R9AIHub场景智能体.md)：把确认范围收敛为可执行 PRD（背景/目标、目标用户与场景、6 个智能体定义明细、统一指令模板、平行宇宙分享页、技术落点、验收标准、风险）。
+- 核对技能引用：3.2 引用的 12 个技能 id 均已在 [skill-catalog.ts](../apps/mobile/src/skill-catalog.ts) 中存在；**修正**一处——目录中不存在裸 `china-financial-plan`，正确 id 为 `wealth-management--china-financial-plan`。
+- 核实 i18n：现有内置智能体名称/人设均为源码硬编码中文，分类名才走 i18n；6 个新智能体复用现有分类，**本轮无需新增 i18n key**。
+
+**结论**
+
+- 第一期：新增 6 个内置智能体 + 对应 instructions（只改 `agent-market.ts` 与 `agent-market-instructions.ts`，不动市场机制）。
+- 第二期：平行宇宙免登录分享页（需扩展分享内容类型，单独排期）。
+- 本文档为产品文档，未改动任何业务代码。
+
+### 2026-12-08 · 分析：新增《R9AIHub 对比分析与借鉴建议》
+
+**背景**
+
+用户提供参考网站 `r9aihub.com`，希望评估其左侧功能是否有值得借鉴的产品功能，例如把各功能做成一个个智能体放进灵悟的公开智能体广场。
+
+**处理**
+
+- 抓取 `r9aihub.com` 及其 `/universe`、`/holder-sense`、`/dushu`、`/licai` 公开页面，梳理出 8 个场景 + 4 个免登录「星链」工具 + 市场情绪温度计；登录后另有面向投顾/老用户的「完整工具地图（94 模块）」。
+- 对照灵悟的智能体广场机制（[agent-market.ts](../apps/mobile/src/agent-market.ts) `BUILTIN_MARKET_AGENTS`）与技能市场（[skill-catalog.ts](../apps/mobile/src/skill-catalog.ts)，已接入 `skills/r9hub` 64 技能、署名 `@R9Hub`）。
+- 产出 [R9AIHub-对比分析与借鉴建议.md](./R9AIHub-对比分析与借鉴建议.md)：给出「场景 → 内置智能体」的 12 条映射，并提出统一的「读数型输出契约」与 R9 三条站规。
+
+**结论（待用户确认后再实施）**
+
+- 不建议照搬功能页；建议将 8 场景 + 4 星链工具做成 **新增内置智能体**（一场景一智能体，沿用 R9 三条站规人设基线）。
+- 本文档为分析型文档，未改动任何业务代码。
+
 ### 2026-12-06 · 增强：智能体空间「备份 + 一键还原」（防整行覆盖丢失）
 
 **背景**
@@ -7989,4 +8242,47 @@ Render Blueprint 部署时若 `TOKEN_ENCRYPTION_KEY` 使用 `generateValue: true
 - 归档是纯旁路：落库失败只记 `conversation.history.archive` 日志，绝不影响正在进行的对话；本地副本读取失败降级为「没有可补的」，不让打开会话整体失败。
 - 测试：新增 [conversation-archive.test.ts](../tests/conversation-archive.test.ts)（CHUNK 落库 / `finalize` 兜底 / `forThread` 隔离）、[conversation-stream.test.ts](../tests/conversation-stream.test.ts)（`rebuiltMessages` 重建）、[conversation-history.test.ts](../tests/conversation-history.test.ts)（`mergeRecoveredMessages` 纯函数 + 端到端恢复）。
 - 验证：`pnpm typecheck`、`pnpm lint`、`pnpm test` 1373/1373 通过。
+
+### 2026-12-08 · 连接器使用次数不更新修复（主对话勾选连接器升级为硬性要求）
+
+**背景**
+
+用户反馈「连接器卡片右上角的使用次数好像没有更新」：主对话里勾选了「同花顺」连接器、也发了问，但卡片仍显示 0 次。直连线上权威库核实：`usage_counters` 中确有 `connector:ledger=1`（计数机制本身正常），却**没有任何 `connector:hithink`**；`records`（app-connectors）显示 `hithink` 已连接；`conversation_messages` 里确实存在带隐藏标记行 `Selected connectors: 同花顺 (connector ID: hithink)` 的用户提问。这些问题的助手回复正文标注数据 `source yahoo`（内置数据源），坐实**模型从未真正调用 `use_connection(hithink …)`**。
+
+根因是主对话与频道对话的机制差异：
+
+- 计数只在 `use_connection` **成功执行（`dispatch` 成功）后**触发（[service.ts](../apps/server/src/connectors/service.ts#L402-L436)），模型没调就不计数。
+- **频道对话**把选中连接器作为结构化 `connectorSlugs` 下传，服务端生成硬性提示「You MUST call use_connection …」（[channel-chat.ts](../apps/server/src/engine/channel-chat.ts#L1086-L1087)）；**研究子任务**同样有 `scopedConnectors` 硬性要求（[model.ts](../apps/server/src/engine/model.ts#L363-L370)）。而**主对话**只把选择拼成一行隐藏文本标记（[chat-content.ts](../apps/mobile/src/chat-content.ts#L54-L70)），服务端未据此生成任何硬性要求 —— 就像 `use_skill` 有 `selectedSkillGuide` 兜底、`use_connection` 却没有对应兜底（[conversation.ts](../apps/server/src/engine/conversation.ts)）。
+- 叠加因素：全局连接器提示明确写着「Tushare、Yingmi、PandaData、Hithink 只补缺；**不要用于 A 股行情**、日线与基金净值」（[service.ts](../apps/server/src/connectors/service.ts#L394-L399)）。用户问的是 A 股 ETF 行情，模型按此规则主动避开同花顺、改用内置数据，连接器形同虚设、也永远不计数。
+
+**处理**
+
+- [service.ts](../apps/server/src/connectors/service.ts#L402-L454)：新增 `SelectedConnector` 类型、`selectedConnectorsFromRun()`（从最新用户消息的 `Selected connectors: 名称 (connector ID: slug), …` 隐藏标记行解析本轮选中的连接器，按 slug 去重）与 `selectedConnectorGuidance()`（生成本轮硬性要求文本：点名选中连接器、要求先调用 `use_connection` 取真实数据再作答，并让这次显式选择**覆盖**「某连接器只补缺、不改用」的默认优先级）。纯函数，便于单测。
+- [conversation.ts](../apps/server/src/engine/conversation.ts#L820-L822)：`runInternal` 组装 system prompt 时追加 `selectedConnectorGuide = selectedConnectorGuidance(input)`，位置放在 `connectionGuide` **之后**（最高就近权重），与既有 `selectedSkillGuide` 完全对称。
+
+**注意事项**
+
+- 只改主对话（`conversation.ts`）：频道对话 / 研究子任务本就各有硬性要求，保持不动；主对话委派出的研究子任务暂不继承本轮勾选，留待后续按需扩展。
+- 计数语义不变：仍是「一次成功调用 = 一次使用」，显式勾选让连接器**真的被调用**，次数随之自然 +1，而非「选中即计数」。
+- 测试：在 [app-connectors.test.ts](../tests/app-connectors.test.ts) 新增「主对话勾选连接器 → 生成硬性要求」用例（解析 + 命中 `hithink` / `use_connection` / `overrides any general preference`，未勾选时为空串）。
+- 验证：`pnpm typecheck`、`pnpm lint`、`pnpm test` 1391/1391 通过。
+
+### 2026-12-08 · 灵感页投研模板从 30 个扩充到 100 个
+
+**背景**
+
+用户反馈灵感页的弹窗（研究模板区）可选方向太少，希望「多加几十个投研灵感模板，起码加到 100 个」。原 [RESEARCH_TEMPLATES](../apps/mobile/src/agent-ui.tsx) 共 30 条，覆盖走势、财报、估值、组合等基础场景，缺少财务质量、治理、行业周期、固收/基金、因子与风险管理等更细的投研视角。
+
+**处理**
+
+- [agent-ui.tsx](../apps/mobile/src/agent-ui.tsx)：在 `RESEARCH_TEMPLATES` 末尾追加 70 条模板（总数 **30 → 100**），沿用 `{ titleKey, descriptionKey, promptKey, icon }` 结构；同步扩充 `./icons` 的 import（新增 `Archive/ArrowDown/ArrowDownToLine/ArrowUp/Bot/Box/CircleAlert/CircleCheck/CircleMinus/CirclePlus/CircleUserRound/CircleX/Cpu/Grip/Hand/Home/Inbox/Languages/MapPin/MessageCircle/Monitor/MousePointerClick/PanelRight/Power/Puzzle/RotateCw/Save/Shapes/Share2/SquareCheck/Terminal/ThumbsDown/ThumbsUp/UserRound` 等）。因主文件已从领域层导入 `Monitor` 类型，图标侧改为 `Monitor as MonitorIcon` 以免重名。
+- [zh-Hans/agent.ts](../apps/mobile/src/i18n/locales/zh-Hans/agent.ts)、[en/agent.ts](../apps/mobile/src/i18n/locales/en/agent.ts)：按同一顺序补齐 70 套 `agent.template<Topic>{Title,Description,Prompt}`，中英一一对应。新增主题覆盖：内部人交易、回购与股东回报、供应链与产能、客户集中度、商誉减值、存货质量、营运资金与现金周期、资本开支、分部拆解、公司治理、管理层执行力、关联交易、税负、租赁与表外负债、养老金负担、并购、分拆、空头与融券、期权预期、ESG、监管合规、反垄断、地缘政治、出口管制与制裁、大宗商品传导、能源成本、运价与物流、信用利差、债务违约、流动性、再融资、REITs、基金折溢价、QDII 配置、黄金、加密资产、AI 产业链、半导体周期、新能源供需、医药管线、银行资产质量、保险浮存金、券商弹性、消费趋势、电商、订阅留存、单位经济、定价权、市场份额、市场空间与渗透率、竞争格局、第二曲线、困境反转、小盘股流动性、股息增长、价值陷阱、高质量成长、动量、因子暴露、业绩归因、再平衡、回撤控制、汇率对冲、税负优化、舆情情绪、财报前瞻、管理层指引、策略回测、指数纳入、仓位与风险预算。
+
+**注意事项**
+
+- 英文是 i18n 事实来源、`TranslationKey` 由 `en` 派生，中英 key 集合必须完全一致（[i18n.test.ts](../apps/mobile/test/i18n.test.ts) 会强制校验），因此三处需同步新增。
+- 每条 prompt 末尾保留「先问清标的/持仓/偏好」的引导语（中文「请先询问…/请先让我提供…」；英文 "Ask me for … first."），延续原有 30 条模板的交互约定。
+- 图标 key 必须已在 [icons](../apps/mobile/src/icons/index.tsx) 注册（未注册会直接抛错），本次新增模板所用图标均为既有图标名。
+- 卡片宽度对齐：三列布局下末尾行的卡片原先 `flexGrow: 1` 会拉伸至整行宽度（第 100 张会占满一行），已改为 `flexGrow: 0`，与前面卡片的 31.5%（三列）/ 47%（两列）宽度保持一致。
+- 验证：`pnpm typecheck`、`pnpm lint`、`pnpm test` 1391/1391 通过（`computer-e2b-desktop.test.ts` 偶发 1 例失败，单独重跑 42/42 通过，与本次改动无关）。
 

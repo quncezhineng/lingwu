@@ -159,7 +159,7 @@ export const APP_CONNECTORS: readonly CatalogEntry[] = [
       "https://fuyao.aicubes.cn/mcp/hk-share",
       "https://fuyao.aicubes.cn/mcp/news",
     ],
-    hint: "打开 fuyao.aicubes.cn/admin/ 创建 API Key 后粘贴。八个数据域共用这一个 Key，只放在请求头里。",
+    hint: "打开 fuyao.aicubes.cn/admin 创建 API Key 后粘贴。八个数据域共用这一个 Key，只放在请求头里。",
     docsUrl: "https://github.com/Hithink-Tech-Org/Financial-API",
     sort: 19,
   },

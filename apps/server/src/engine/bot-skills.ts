@@ -58,23 +58,41 @@ export function parseSkillMarkdown(id: string, markdown: string): BuiltinSkill {
   return { id, name, description, body: body.slice(0, BODY_LIMIT) };
 }
 
-export function loadBuiltinSkills(root = SKILLS_ROOT): Map<string, BuiltinSkill> {
-  if (builtinLoaded && root === SKILLS_ROOT) return builtinCache;
-  const index = root === SKILLS_ROOT ? builtinCache : new Map<string, BuiltinSkill>();
-  let folders: string[] = [];
+/** 读取某个 SKILL.md；文件缺失或不可读时返回 undefined。 */
+function readSkillFile(id: string, path: string): BuiltinSkill | undefined {
   try {
-    folders = readdirSync(root, { withFileTypes: true })
+    return parseSkillMarkdown(id, readFileSync(path, "utf8"));
+  } catch {
+    return undefined;
+  }
+}
+
+/** 列出目录下的子目录名；不可读时返回空数组。 */
+function subfolders(path: string): string[] {
+  try {
+    return readdirSync(path, { withFileTypes: true })
       .filter((entry) => entry.isDirectory())
       .map((entry) => entry.name);
   } catch {
-    folders = [];
+    return [];
   }
-  for (const folder of folders) {
-    try {
-      const markdown = readFileSync(join(root, folder, "SKILL.md"), "utf8");
-      index.set(folder, parseSkillMarkdown(folder, markdown));
-    } catch {
-      // A folder without a readable SKILL.md is not an installed method.
+}
+
+export function loadBuiltinSkills(root = SKILLS_ROOT): Map<string, BuiltinSkill> {
+  if (builtinLoaded && root === SKILLS_ROOT) return builtinCache;
+  const index = root === SKILLS_ROOT ? builtinCache : new Map<string, BuiltinSkill>();
+  for (const folder of subfolders(root)) {
+    // 顶层技能：目录自身含 SKILL.md，id 即目录名。
+    const top = readSkillFile(folder, join(root, folder, "SKILL.md"));
+    if (top) {
+      index.set(folder, top);
+      continue;
+    }
+    // 分组目录：下探一层，嵌套技能 id 用 `parent--child` 与 App 技能目录对齐。
+    for (const child of subfolders(join(root, folder))) {
+      const id = `${folder}--${child}`;
+      const skill = readSkillFile(id, join(root, folder, child, "SKILL.md"));
+      if (skill) index.set(id, skill);
     }
   }
   if (root === SKILLS_ROOT) builtinLoaded = true;

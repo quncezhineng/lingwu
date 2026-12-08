@@ -61,6 +61,18 @@ export interface ComposerPrompt {
   draft?: boolean;
 }
 
+/** 「能力与市场」页的页签：插件 / 技能 / 连接器 / 智能体市场。 */
+export type CapabilityHubTab = "plugins" | "skills" | "connectors" | "market";
+
+/**
+ * 从其他页面送进「能力与市场」页的意图：进入后直接切到指定页签。
+ * 例如对话输入框里「选择连接器」弹层的「管理连接器」，会带着 connectors 意图跳过去。
+ */
+export interface CapabilityHubIntent {
+  id: number;
+  tab: CapabilityHubTab;
+}
+
 export interface WorkspaceContextValue {
   workspace: Workspace;
   api: LingWuApi;
@@ -74,6 +86,10 @@ export interface WorkspaceContextValue {
   close: () => void;
   requestPriceReminder: (symbol: SymbolMeta, quote?: Quote) => void;
   clearReminderIntent: () => void;
+  /** 从其他页面送进「能力与市场」页的意图：进入后直接切到指定页签。 */
+  capabilityHubIntent?: CapabilityHubIntent;
+  requestCapabilityHub: (tab: CapabilityHubTab) => void;
+  clearCapabilityHubIntent: () => void;
   notify: (message: string, action?: { label: string; onPress: () => void }) => void;
   ask: (prompt: string, attachmentIds?: readonly string[]) => void;
   /** 只把内容、附件与技能预选填进输入框、不自动发送，由用户确认后再发送。 */

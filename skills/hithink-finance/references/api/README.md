@@ -24,7 +24,7 @@
 
 响应记录中的同花顺代码（如 `thscode`）无法确定时可为 `null`。调用方应保留代码字段、原记录、业务值、顺序与分页信息。
 
-获取统一 API Key：<https://fuyao.aicubes.cn/admin/>。用户可以把 Key 提供给 Agent 上下文以便代配；Agent 不复述，并提示聊天平台可能保留消息记录。Key 不得写入代码、日志、公开配置或 Git 提交。
+获取统一 API Key：<https://fuyao.aicubes.cn/admin>。用户可以把 Key 提供给 Agent 上下文以便代配；Agent 不复述，并提示聊天平台可能保留消息记录。Key 不得写入代码、日志、公开配置或 Git 提交。
 
 最小请求：
 

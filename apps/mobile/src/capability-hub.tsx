@@ -67,6 +67,7 @@ import { deleteSkillEverywhere, skillHolderAgentIds, toggleSkillShare } from "./
 import { StatusBadge, type StatusTone } from "./status-badge";
 import { breakpoints, radius, space, textScale, typography } from "./theme";
 import { appBrands, Button, Chip, colors, Empty, fonts, Sheet, s, serviceBrands } from "./ui";
+import { useUsageCounters } from "./usage";
 import { useWorkspace } from "./workspace";
 
 /**
@@ -88,6 +89,8 @@ type MarketImportTarget = {
   connectors?: string[];
   /** 来自其他用户公开的智能体：只导入基本内容，资料/记忆/模型/任务不导入（弹窗文案用「导入」）。 */
   remote?: boolean;
+  /** 市场条目 key：导入成功后据此累计该智能体的「被导入次数」。 */
+  usageId?: string;
 };
 
 type CapabilityType = "plugins" | "skills" | "connectors" | "market";
@@ -128,6 +131,8 @@ type CatalogItem = {
   /** 第三方官方技能标：作者名前打绿色认证标（等同官方灵悟的外观）。 */
   official?: boolean;
   searchText?: string;
+  /** 卡片右上角的全局使用次数（技能被使用 / 连接器被调用）；无该字段时沿用原来的箭头图标。 */
+  usageCount?: number;
   onPress: () => void;
   /** 技能卡片右下角的快捷动作：把技能带入对话输入区，不经过详情弹层。 */
   onUse?: () => void;
@@ -500,7 +505,22 @@ function CapabilityCard({ item }: { item: CatalogItem }) {
           >
             {item.title}
           </Text>
-          <ArrowUpRight size={14} strokeWidth={1.7} color={colors.disabled} />
+          {/* 右上角：有使用计数时展示「N 次使用」，否则沿用原来的跳转箭头。 */}
+          {item.usageCount !== undefined ? (
+            <Text
+              numberOfLines={1}
+              style={{
+                color: colors.faint,
+                fontSize: 11,
+                lineHeight: 16,
+                fontFamily: fonts.sans,
+              }}
+            >
+              {t("agent.cardUsageCount", { count: item.usageCount })}
+            </Text>
+          ) : (
+            <ArrowUpRight size={14} strokeWidth={1.7} color={colors.disabled} />
+          )}
         </View>
         <Text
           numberOfLines={3}
@@ -1163,11 +1183,14 @@ function MarketAgentDetailSheet({
 /** 市场里的智能体卡片：内置可导入，用户公开的展示详情 / 撤回入口。 */
 function MarketAgentCard({
   entry,
+  usageCount,
   onImport,
   onUnpublish,
   onOpen,
 }: {
   entry: MarketAgentEntry;
+  /** 该智能体被导入（复制）的全局累计次数，展示在卡片右上角。 */
+  usageCount?: number;
   /** 内置 / 其他用户公开智能体的「导入（复制）」动作；自己的公开智能体不传。 */
   onImport?: () => void;
   /** 自己公开的智能体：取消公开，撤回后该卡片不再出现在市场。 */
@@ -1226,9 +1249,18 @@ function MarketAgentCard({
               {entry.name}
             </Text>
           </View>
-          {!entry.builtin && !entry.remote && (
-            <ArrowUpRight size={14} strokeWidth={1.7} color={colors.disabled} />
-          )}
+          {/* 右上角展示该智能体被导入的全局累计次数。 */}
+          <Text
+            numberOfLines={1}
+            style={{
+              color: colors.faint,
+              fontSize: 11,
+              lineHeight: 16,
+              fontFamily: fonts.sans,
+            }}
+          >
+            {t("agent.cardImportCount", { count: usageCount ?? 0 })}
+          </Text>
         </View>
         {/* 用户公开 / 他用户公开的智能体：卡片补一行「核心职责」（取自该智能体的职责），
             与详情弹窗的「核心职责」一一对应；内置智能体正文已经是市场简介，不再重复。 */}
@@ -2169,6 +2201,7 @@ function appConnectorCard(
   item: AppConnectorView,
   onPress: () => void,
   labels: { connected: string; idle: string; official: string },
+  usageCount: number,
 ): CatalogItem {
   const icon =
     item.category === "search"
@@ -2199,6 +2232,7 @@ function appConnectorCard(
       : (APP_CONNECTOR_SOURCE[item.slug] ?? (item.connected ? labels.connected : labels.idle)),
     official: APP_CONNECTOR_OFFICIAL.has(item.slug) || undefined,
     state: item.connected ? "connected" : "available",
+    usageCount,
     onPress,
   };
 }
@@ -2206,8 +2240,20 @@ function appConnectorCard(
 export function CapabilityHubScreen() {
   const { t, locale } = useTranslation();
   const { width } = useWindowDimensions();
-  const { navigate, workspace, api, refresh, notify, open, prefillPrompt } = useWorkspace();
+  const {
+    navigate,
+    workspace,
+    api,
+    refresh,
+    notify,
+    open,
+    prefillPrompt,
+    capabilityHubIntent,
+    clearCapabilityHubIntent,
+  } = useWorkspace();
   const appConnectors = useAppConnectors(api);
+  // 全局使用计数：技能被使用 / 连接器被调用 / 智能体被导入，展示在对应卡片右上角。
+  const { counters, recordAgentImport } = useUsageCounters(api);
   // 连接器 id → 展示名 / 简介 的映射（内置工作区连接器 + 账户级应用连接器），
   // 供市场详情弹窗把发布方公开的连接器 id 引用渲染成可读名称与说明。
   const marketConnectorMeta = useMemo(() => {
@@ -2274,6 +2320,15 @@ export function CapabilityHubScreen() {
       cancelled = true;
     };
   }, [api]);
+  // 带着页签意图进入（如对话 / 频道的「管理连接器」跳连接器页）：直接把页签切过去，
+  // 并重置分类与关键词，与点页签时的行为一致，随后清掉意图避免下次进入仍然生效。
+  useEffect(() => {
+    if (!capabilityHubIntent) return;
+    setCategory("all");
+    setQuery("");
+    setTypeFilter(capabilityHubIntent.tab);
+    clearCapabilityHubIntent();
+  }, [capabilityHubIntent, clearCapabilityHubIntent]);
 
   const desktop = width >= breakpoints.desktop;
   const railWidth = desktop ? 232 : 0;
@@ -2309,6 +2364,8 @@ export function CapabilityHubScreen() {
       // 同花顺等第三方官方技能也打绿色认证标。
       official: skill.official,
       state: "ready",
+      // 该技能被模型读取（use_skill）的全局累计次数，展示在卡片右上角。
+      usageCount: counters.skills[skill.id] ?? 0,
       searchText: [
         skill.id,
         skill.titleZh,
@@ -2545,11 +2602,16 @@ export function CapabilityHubScreen() {
       onPress: () => setConfigSheet("openbot"),
     },
     ...appConnectors.items.map((item) =>
-      appConnectorCard(item, () => setAppSlug(item.slug), {
-        connected: t("agent.hubConnectorStateConnected"),
-        idle: t("agent.hubCategoryConnections"),
-        official: t("agent.hubSourceLingwu"),
-      }),
+      appConnectorCard(
+        item,
+        () => setAppSlug(item.slug),
+        {
+          connected: t("agent.hubConnectorStateConnected"),
+          idle: t("agent.hubCategoryConnections"),
+          official: t("agent.hubSourceLingwu"),
+        },
+        counters.connectors[item.slug] ?? 0,
+      ),
     ),
   ];
 
@@ -2582,7 +2644,10 @@ export function CapabilityHubScreen() {
   ];
   const marketMineEntries: MarketAgentEntry[] = userEntries;
   // 市场条目过滤：先按「市场公开 / 我的智能体」切视角，再按分类与关键词过滤。
-  const marketByTab = marketTab === "mine" ? marketMineEntries : marketAllEntries;
+  // 默认按「被导入次数」从高到低排序；次数相同的保持原有顺序（复制一份避免改动来源数组）。
+  const marketByTab = (marketTab === "mine" ? marketMineEntries : marketAllEntries)
+    .slice()
+    .sort((a, b) => (counters.agents[b.key] ?? 0) - (counters.agents[a.key] ?? 0));
   const marketByCategory =
     category === "all" ? marketByTab : marketByTab.filter((entry) => entry.category === category);
   const marketNormalizedQuery = query.trim().toLowerCase();
@@ -2625,6 +2690,8 @@ export function CapabilityHubScreen() {
       ...(target.connectors?.length ? { installedConnectors: [...target.connectors] } : {}),
       ...(target.instructions?.trim() ? { instructions: target.instructions.trim() } : {}),
     });
+    // 累计该智能体「被导入次数」（全局），卡片右上角据此展示。
+    if (target.usageId) recordAgentImport(target.usageId);
     selectAgent(agent.id);
     notify(t("agent.marketImportedToast", { name: agent.name }));
   }
@@ -2653,6 +2720,7 @@ export function CapabilityHubScreen() {
         detail: builtin.detail,
         installedSkills: builtin.skills,
         instructions: builtin.instructions,
+        usageId: entry.key,
       };
     }
     if (entry.remote) {
@@ -2669,6 +2737,7 @@ export function CapabilityHubScreen() {
         customSkills: entry.customSkills,
         connectors: entry.connectors,
         instructions: entry.instructions || undefined,
+        usageId: entry.key,
       };
     }
     return undefined;
@@ -2709,17 +2778,21 @@ export function CapabilityHubScreen() {
 
   // 按类型隐藏部分条目（只从「能力与市场」页隐藏，不改动 items 本身，其他入口仍可见）。
   // - 邮件是工作区页面快捷入口，不属于连接器，隐藏。
-  // - 连接器统一走 capability-picker 的保留名单（智能体电脑、Tushare、Tavily、FMP、盈米基金、
+  // - 连接器统一走 capability-picker 的保留名单（Tushare、Tavily、FMP、盈米基金、
   //   同花顺、钉钉办公、钉钉文档、钉钉 AI 表格、用户文件、持仓台账、GitHub）；名单之外的连接器
-  //   （含 Gmail、Google Calendar、OpenBot 等）一律不在本页展示，与对话底部的
-  //   「选择连接器」弹层保持同一口径。
+  //   （含 Gmail、Google Calendar、OpenBot 以及非连接器的智能体电脑等）一律不在本页展示，
+  //   与对话底部的「选择连接器」弹层、「连接库」保持同一口径。
   const hiddenPluginIds: readonly string[] = ["mail"];
-  const scopedItems = items.filter((item) => {
-    if (item.type !== typeFilter) return false;
-    if (typeFilter === "plugins") return !hiddenPluginIds.includes(item.id);
-    if (typeFilter === "connectors") return isVisibleConnectorId(item.id);
-    return true;
-  });
+  // 卡片列表默认按使用次数从高到低排序（技能＝被使用次数、连接器＝被调用次数）；
+  // 次数相同或计数缺省（视为 0）的保持原有目录顺序（Array.prototype.sort 稳定）。
+  const scopedItems = items
+    .filter((item) => {
+      if (item.type !== typeFilter) return false;
+      if (typeFilter === "plugins") return !hiddenPluginIds.includes(item.id);
+      if (typeFilter === "connectors") return isVisibleConnectorId(item.id);
+      return true;
+    })
+    .sort((a, b) => (b.usageCount ?? 0) - (a.usageCount ?? 0));
   const cardsForCategory = (item: CatalogItem, nextCategory: CategoryId) =>
     nextCategory === "all" || item.tags.includes(nextCategory as CatalogTag);
   const baseCategoryOptions = CATEGORY_OPTIONS_BY_TYPE[typeFilter];
@@ -2921,6 +2994,7 @@ export function CapabilityHubScreen() {
                             <MarketAgentCard
                               key={entry.key}
                               entry={entry}
+                              usageCount={counters.agents[entry.key] ?? 0}
                               onImport={
                                 entry.builtin || entry.remote
                                   ? () => {

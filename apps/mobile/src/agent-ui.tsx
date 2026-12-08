@@ -36,44 +36,78 @@ import { artifactTitle, runtimeLabelBilingual, statusLabel, tr } from "./i18n/tr
 import {
   Activity,
   AlertTriangle,
+  Archive,
+  ArrowDown,
+  ArrowDownToLine,
   ArrowRight,
+  ArrowUp,
   ArrowUpRight,
   Bell,
+  Bot,
+  Box,
   Brain,
   CalendarClock,
   CalendarDays,
   Check,
   ChevronRight,
+  CircleAlert,
+  CircleCheck,
   CircleDollarSign,
+  CircleMinus,
+  CirclePlus,
+  CircleUserRound,
+  CircleX,
   Clock3,
+  Cpu,
   FilePlus2,
   FileText,
   Funnel,
   Globe2,
+  Grip,
+  Hand,
   Heart,
+  Home,
   type IconComponent,
   IdCard,
+  Inbox,
+  Languages,
   Lightbulb,
   Link2,
   ListChecks,
+  MapPin,
+  MessageCircle,
   MessageCircleQuestion,
+  Monitor as MonitorIcon,
+  MousePointerClick,
   Newspaper,
+  PanelRight,
   PanelsTopLeft,
   Pause,
   Pencil,
   Play,
   Plus,
+  Power,
+  Puzzle,
   RefreshCw,
   RotateCcw,
+  RotateCw,
+  Save,
   Search,
   Send,
+  Shapes,
+  Share2,
   ShieldAlert,
   ShieldCheck,
   Sparkles,
   Square,
+  SquareCheck,
   Star,
   Tag,
   Target,
+  Terminal,
+  ThumbsDown,
+  ThumbsUp,
+  UserRound,
   Users,
   X,
 } from "./icons";
@@ -1673,6 +1707,426 @@ const RESEARCH_TEMPLATES: ResearchTemplate[] = [
     promptKey: "agent.templateWeeklyMoversPrompt",
     icon: Search,
   },
+  {
+    titleKey: "agent.templateInsiderTradesTitle",
+    descriptionKey: "agent.templateInsiderTradesDescription",
+    promptKey: "agent.templateInsiderTradesPrompt",
+    icon: UserRound,
+  },
+  {
+    titleKey: "agent.templateBuybackTitle",
+    descriptionKey: "agent.templateBuybackDescription",
+    promptKey: "agent.templateBuybackPrompt",
+    icon: CirclePlus,
+  },
+  {
+    titleKey: "agent.templateSupplyChainTitle",
+    descriptionKey: "agent.templateSupplyChainDescription",
+    promptKey: "agent.templateSupplyChainPrompt",
+    icon: Box,
+  },
+  {
+    titleKey: "agent.templateCustomerConcentrationTitle",
+    descriptionKey: "agent.templateCustomerConcentrationDescription",
+    promptKey: "agent.templateCustomerConcentrationPrompt",
+    icon: CircleUserRound,
+  },
+  {
+    titleKey: "agent.templateGoodwillTitle",
+    descriptionKey: "agent.templateGoodwillDescription",
+    promptKey: "agent.templateGoodwillPrompt",
+    icon: Archive,
+  },
+  {
+    titleKey: "agent.templateInventoryTitle",
+    descriptionKey: "agent.templateInventoryDescription",
+    promptKey: "agent.templateInventoryPrompt",
+    icon: Inbox,
+  },
+  {
+    titleKey: "agent.templateWorkingCapitalTitle",
+    descriptionKey: "agent.templateWorkingCapitalDescription",
+    promptKey: "agent.templateWorkingCapitalPrompt",
+    icon: Grip,
+  },
+  {
+    titleKey: "agent.templateCapexTitle",
+    descriptionKey: "agent.templateCapexDescription",
+    promptKey: "agent.templateCapexPrompt",
+    icon: CircleMinus,
+  },
+  {
+    titleKey: "agent.templateSegmentTitle",
+    descriptionKey: "agent.templateSegmentDescription",
+    promptKey: "agent.templateSegmentPrompt",
+    icon: Puzzle,
+  },
+  {
+    titleKey: "agent.templateGovernanceTitle",
+    descriptionKey: "agent.templateGovernanceDescription",
+    promptKey: "agent.templateGovernancePrompt",
+    icon: Hand,
+  },
+  {
+    titleKey: "agent.templateManagementTitle",
+    descriptionKey: "agent.templateManagementDescription",
+    promptKey: "agent.templateManagementPrompt",
+    icon: ThumbsUp,
+  },
+  {
+    titleKey: "agent.templateRelatedPartyTitle",
+    descriptionKey: "agent.templateRelatedPartyDescription",
+    promptKey: "agent.templateRelatedPartyPrompt",
+    icon: Link2,
+  },
+  {
+    titleKey: "agent.templateTaxTitle",
+    descriptionKey: "agent.templateTaxDescription",
+    promptKey: "agent.templateTaxPrompt",
+    icon: IdCard,
+  },
+  {
+    titleKey: "agent.templateLeaseTitle",
+    descriptionKey: "agent.templateLeaseDescription",
+    promptKey: "agent.templateLeasePrompt",
+    icon: FileText,
+  },
+  {
+    titleKey: "agent.templatePensionTitle",
+    descriptionKey: "agent.templatePensionDescription",
+    promptKey: "agent.templatePensionPrompt",
+    icon: Heart,
+  },
+  {
+    titleKey: "agent.templateMergerTitle",
+    descriptionKey: "agent.templateMergerDescription",
+    promptKey: "agent.templateMergerPrompt",
+    icon: Share2,
+  },
+  {
+    titleKey: "agent.templateSpinoffTitle",
+    descriptionKey: "agent.templateSpinoffDescription",
+    promptKey: "agent.templateSpinoffPrompt",
+    icon: PanelRight,
+  },
+  {
+    titleKey: "agent.templateShortInterestTitle",
+    descriptionKey: "agent.templateShortInterestDescription",
+    promptKey: "agent.templateShortInterestPrompt",
+    icon: ThumbsDown,
+  },
+  {
+    titleKey: "agent.templateOptionsTitle",
+    descriptionKey: "agent.templateOptionsDescription",
+    promptKey: "agent.templateOptionsPrompt",
+    icon: Activity,
+  },
+  {
+    titleKey: "agent.templateEsgTitle",
+    descriptionKey: "agent.templateEsgDescription",
+    promptKey: "agent.templateEsgPrompt",
+    icon: Globe2,
+  },
+  {
+    titleKey: "agent.templateRegulationTitle",
+    descriptionKey: "agent.templateRegulationDescription",
+    promptKey: "agent.templateRegulationPrompt",
+    icon: ShieldAlert,
+  },
+  {
+    titleKey: "agent.templateAntitrustTitle",
+    descriptionKey: "agent.templateAntitrustDescription",
+    promptKey: "agent.templateAntitrustPrompt",
+    icon: ShieldCheck,
+  },
+  {
+    titleKey: "agent.templateGeoRiskTitle",
+    descriptionKey: "agent.templateGeoRiskDescription",
+    promptKey: "agent.templateGeoRiskPrompt",
+    icon: MapPin,
+  },
+  {
+    titleKey: "agent.templateSanctionsTitle",
+    descriptionKey: "agent.templateSanctionsDescription",
+    promptKey: "agent.templateSanctionsPrompt",
+    icon: CircleAlert,
+  },
+  {
+    titleKey: "agent.templateCommodityTitle",
+    descriptionKey: "agent.templateCommodityDescription",
+    promptKey: "agent.templateCommodityPrompt",
+    icon: Box,
+  },
+  {
+    titleKey: "agent.templateEnergyCostTitle",
+    descriptionKey: "agent.templateEnergyCostDescription",
+    promptKey: "agent.templateEnergyCostPrompt",
+    icon: Power,
+  },
+  {
+    titleKey: "agent.templateFreightTitle",
+    descriptionKey: "agent.templateFreightDescription",
+    promptKey: "agent.templateFreightPrompt",
+    icon: Send,
+  },
+  {
+    titleKey: "agent.templateCreditSpreadTitle",
+    descriptionKey: "agent.templateCreditSpreadDescription",
+    promptKey: "agent.templateCreditSpreadPrompt",
+    icon: ArrowDown,
+  },
+  {
+    titleKey: "agent.templateDefaultTitle",
+    descriptionKey: "agent.templateDefaultDescription",
+    promptKey: "agent.templateDefaultPrompt",
+    icon: AlertTriangle,
+  },
+  {
+    titleKey: "agent.templateLiquidityRiskTitle",
+    descriptionKey: "agent.templateLiquidityRiskDescription",
+    promptKey: "agent.templateLiquidityRiskPrompt",
+    icon: ArrowDownToLine,
+  },
+  {
+    titleKey: "agent.templateRefinancingTitle",
+    descriptionKey: "agent.templateRefinancingDescription",
+    promptKey: "agent.templateRefinancingPrompt",
+    icon: RotateCw,
+  },
+  {
+    titleKey: "agent.templateReitTitle",
+    descriptionKey: "agent.templateReitDescription",
+    promptKey: "agent.templateReitPrompt",
+    icon: Home,
+  },
+  {
+    titleKey: "agent.templateFundDiscountTitle",
+    descriptionKey: "agent.templateFundDiscountDescription",
+    promptKey: "agent.templateFundDiscountPrompt",
+    icon: Tag,
+  },
+  {
+    titleKey: "agent.templateQdiiTitle",
+    descriptionKey: "agent.templateQdiiDescription",
+    promptKey: "agent.templateQdiiPrompt",
+    icon: Languages,
+  },
+  {
+    titleKey: "agent.templateGoldTitle",
+    descriptionKey: "agent.templateGoldDescription",
+    promptKey: "agent.templateGoldPrompt",
+    icon: Star,
+  },
+  {
+    titleKey: "agent.templateCryptoTitle",
+    descriptionKey: "agent.templateCryptoDescription",
+    promptKey: "agent.templateCryptoPrompt",
+    icon: Cpu,
+  },
+  {
+    titleKey: "agent.templateAiChainTitle",
+    descriptionKey: "agent.templateAiChainDescription",
+    promptKey: "agent.templateAiChainPrompt",
+    icon: Bot,
+  },
+  {
+    titleKey: "agent.templateSemiconductorTitle",
+    descriptionKey: "agent.templateSemiconductorDescription",
+    promptKey: "agent.templateSemiconductorPrompt",
+    icon: Terminal,
+  },
+  {
+    titleKey: "agent.templateNewEnergyTitle",
+    descriptionKey: "agent.templateNewEnergyDescription",
+    promptKey: "agent.templateNewEnergyPrompt",
+    icon: RefreshCw,
+  },
+  {
+    titleKey: "agent.templatePharmaTitle",
+    descriptionKey: "agent.templatePharmaDescription",
+    promptKey: "agent.templatePharmaPrompt",
+    icon: Plus,
+  },
+  {
+    titleKey: "agent.templateBankQualityTitle",
+    descriptionKey: "agent.templateBankQualityDescription",
+    promptKey: "agent.templateBankQualityPrompt",
+    icon: CircleCheck,
+  },
+  {
+    titleKey: "agent.templateInsuranceTitle",
+    descriptionKey: "agent.templateInsuranceDescription",
+    promptKey: "agent.templateInsurancePrompt",
+    icon: Save,
+  },
+  {
+    titleKey: "agent.templateBrokerTitle",
+    descriptionKey: "agent.templateBrokerDescription",
+    promptKey: "agent.templateBrokerPrompt",
+    icon: MonitorIcon,
+  },
+  {
+    titleKey: "agent.templateConsumerTrendTitle",
+    descriptionKey: "agent.templateConsumerTrendDescription",
+    promptKey: "agent.templateConsumerTrendPrompt",
+    icon: MessageCircle,
+  },
+  {
+    titleKey: "agent.templateEcommerceTitle",
+    descriptionKey: "agent.templateEcommerceDescription",
+    promptKey: "agent.templateEcommercePrompt",
+    icon: MousePointerClick,
+  },
+  {
+    titleKey: "agent.templateSubscriptionTitle",
+    descriptionKey: "agent.templateSubscriptionDescription",
+    promptKey: "agent.templateSubscriptionPrompt",
+    icon: RotateCcw,
+  },
+  {
+    titleKey: "agent.templateUnitEconomicsTitle",
+    descriptionKey: "agent.templateUnitEconomicsDescription",
+    promptKey: "agent.templateUnitEconomicsPrompt",
+    icon: Funnel,
+  },
+  {
+    titleKey: "agent.templatePricingPowerTitle",
+    descriptionKey: "agent.templatePricingPowerDescription",
+    promptKey: "agent.templatePricingPowerPrompt",
+    icon: Tag,
+  },
+  {
+    titleKey: "agent.templateMarketShareTitle",
+    descriptionKey: "agent.templateMarketShareDescription",
+    promptKey: "agent.templateMarketSharePrompt",
+    icon: ListChecks,
+  },
+  {
+    titleKey: "agent.templateTamTitle",
+    descriptionKey: "agent.templateTamDescription",
+    promptKey: "agent.templateTamPrompt",
+    icon: Search,
+  },
+  {
+    titleKey: "agent.templateCompetitionTitle",
+    descriptionKey: "agent.templateCompetitionDescription",
+    promptKey: "agent.templateCompetitionPrompt",
+    icon: Users,
+  },
+  {
+    titleKey: "agent.templateSecondCurveTitle",
+    descriptionKey: "agent.templateSecondCurveDescription",
+    promptKey: "agent.templateSecondCurvePrompt",
+    icon: ArrowUpRight,
+  },
+  {
+    titleKey: "agent.templateTurnaroundTitle",
+    descriptionKey: "agent.templateTurnaroundDescription",
+    promptKey: "agent.templateTurnaroundPrompt",
+    icon: RotateCw,
+  },
+  {
+    titleKey: "agent.templateSmallCapTitle",
+    descriptionKey: "agent.templateSmallCapDescription",
+    promptKey: "agent.templateSmallCapPrompt",
+    icon: MousePointerClick,
+  },
+  {
+    titleKey: "agent.templateDividendGrowthTitle",
+    descriptionKey: "agent.templateDividendGrowthDescription",
+    promptKey: "agent.templateDividendGrowthPrompt",
+    icon: CalendarDays,
+  },
+  {
+    titleKey: "agent.templateValueTrapTitle",
+    descriptionKey: "agent.templateValueTrapDescription",
+    promptKey: "agent.templateValueTrapPrompt",
+    icon: CircleX,
+  },
+  {
+    titleKey: "agent.templateQualityGrowthTitle",
+    descriptionKey: "agent.templateQualityGrowthDescription",
+    promptKey: "agent.templateQualityGrowthPrompt",
+    icon: Sparkles,
+  },
+  {
+    titleKey: "agent.templateMomentumTitle",
+    descriptionKey: "agent.templateMomentumDescription",
+    promptKey: "agent.templateMomentumPrompt",
+    icon: ArrowUp,
+  },
+  {
+    titleKey: "agent.templateFactorExposureTitle",
+    descriptionKey: "agent.templateFactorExposureDescription",
+    promptKey: "agent.templateFactorExposurePrompt",
+    icon: Shapes,
+  },
+  {
+    titleKey: "agent.templateAttributionTitle",
+    descriptionKey: "agent.templateAttributionDescription",
+    promptKey: "agent.templateAttributionPrompt",
+    icon: ListChecks,
+  },
+  {
+    titleKey: "agent.templateRebalanceTitle",
+    descriptionKey: "agent.templateRebalanceDescription",
+    promptKey: "agent.templateRebalancePrompt",
+    icon: RotateCw,
+  },
+  {
+    titleKey: "agent.templateDrawdownControlTitle",
+    descriptionKey: "agent.templateDrawdownControlDescription",
+    promptKey: "agent.templateDrawdownControlPrompt",
+    icon: ShieldAlert,
+  },
+  {
+    titleKey: "agent.templateCurrencyHedgeTitle",
+    descriptionKey: "agent.templateCurrencyHedgeDescription",
+    promptKey: "agent.templateCurrencyHedgePrompt",
+    icon: Languages,
+  },
+  {
+    titleKey: "agent.templateTaxEfficiencyTitle",
+    descriptionKey: "agent.templateTaxEfficiencyDescription",
+    promptKey: "agent.templateTaxEfficiencyPrompt",
+    icon: Tag,
+  },
+  {
+    titleKey: "agent.templateSentimentTitle",
+    descriptionKey: "agent.templateSentimentDescription",
+    promptKey: "agent.templateSentimentPrompt",
+    icon: ThumbsUp,
+  },
+  {
+    titleKey: "agent.templateEarningsPreviewTitle",
+    descriptionKey: "agent.templateEarningsPreviewDescription",
+    promptKey: "agent.templateEarningsPreviewPrompt",
+    icon: CalendarClock,
+  },
+  {
+    titleKey: "agent.templateGuidanceTitle",
+    descriptionKey: "agent.templateGuidanceDescription",
+    promptKey: "agent.templateGuidancePrompt",
+    icon: MessageCircleQuestion,
+  },
+  {
+    titleKey: "agent.templateBacktestTitle",
+    descriptionKey: "agent.templateBacktestDescription",
+    promptKey: "agent.templateBacktestPrompt",
+    icon: Terminal,
+  },
+  {
+    titleKey: "agent.templateIndexInclusionTitle",
+    descriptionKey: "agent.templateIndexInclusionDescription",
+    promptKey: "agent.templateIndexInclusionPrompt",
+    icon: Plus,
+  },
+  {
+    titleKey: "agent.templatePositionSizingTitle",
+    descriptionKey: "agent.templatePositionSizingDescription",
+    promptKey: "agent.templatePositionSizingPrompt",
+    icon: SquareCheck,
+  },
 ] as const;
 
 export function IdeasScreen({
@@ -1710,6 +2164,20 @@ export function IdeasScreen({
   );
   const ideas = visibleIdeas.filter((idea) => idea.status === "new");
   const threeColumns = width >= 720;
+  // 按列数把模板切成整行：整行卡片等分填满（贴到容器最右侧），
+  // 末行不足时用不可见的占位块补齐，使末尾卡片保持与整行卡片相同的宽度。
+  const templateColumns = threeColumns ? 3 : 2;
+  const templateRows: { id: string; cells: (ResearchTemplate | { key: string })[] }[] = [];
+  for (let i = 0; i < RESEARCH_TEMPLATES.length; i += templateColumns) {
+    const cells: (ResearchTemplate | { key: string })[] = RESEARCH_TEMPLATES.slice(
+      i,
+      i + templateColumns,
+    );
+    while (cells.length < templateColumns) {
+      cells.push({ key: `template-placeholder-${i}-${cells.length}` });
+    }
+    templateRows.push({ id: `template-row-${i}`, cells });
+  }
   return (
     <View style={{ gap: 18 }}>
       <AgentStatus />
@@ -1717,88 +2185,111 @@ export function IdeasScreen({
         <View style={{ gap: 4 }}>
           <Text style={s.muted}>{subtitle ?? t("agent.researchTemplatesDetail")}</Text>
         </View>
-        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 10 }}>
-          {RESEARCH_TEMPLATES.map((template, index) => {
-            const Icon = template.icon;
-            return (
-              <Pressable
-                key={template.titleKey}
-                accessibilityRole="button"
-                accessibilityLabel={t("agent.useResearchTemplate", {
-                  title: t(template.titleKey),
-                })}
-                onPress={() => {
-                  fillPromptForAgent(t(template.promptKey));
-                }}
-                style={({ pressed }) => ({
-                  flexBasis: threeColumns ? "31.5%" : "47%",
-                  flexGrow: threeColumns ? 1 : 0,
-                  minHeight: threeColumns ? 152 : 196,
-                  gap: threeColumns ? 10 : 12,
-                  padding: threeColumns ? 14 : 12,
-                  borderRadius: radius.card,
-                  borderWidth: 1,
-                  borderColor: colors.line,
-                  backgroundColor: pressed ? colors.surfaceRaised : colors.paper,
-                })}
-              >
-                <View style={[s.between, { alignItems: "center" }]}>
-                  <View
-                    style={{
-                      width: threeColumns ? 36 : 34,
-                      height: threeColumns ? 36 : 34,
-                      alignItems: "center",
-                      justifyContent: "center",
-                      borderRadius: radius.control,
-                      backgroundColor: colors.sky,
+        <View style={{ gap: 10 }}>
+          {templateRows.map((row) => (
+            <View key={row.id} style={{ flexDirection: "row", gap: 10 }}>
+              {row.cells.map((cell) => {
+                // 末行不足的列用不可见占位块补齐，整行因此等分填满并贴到容器最右侧。
+                // 占位块必须带上与卡片一致的 padding / border：卡片在 flex 布局里的
+                // 基尺寸会额外包含内边距与边框，若占位块没有这些盒模型尺寸，末行卡片
+                // 就会比整行卡片宽出（padding + border）的差值。
+                if (!("titleKey" in cell)) {
+                  return (
+                    <View
+                      key={cell.key}
+                      style={{
+                        flex: 1,
+                        padding: threeColumns ? 14 : 12,
+                        borderWidth: 1,
+                        borderColor: "transparent",
+                        borderRadius: radius.card,
+                      }}
+                    />
+                  );
+                }
+                const template = cell;
+                const Icon = template.icon;
+                const index = RESEARCH_TEMPLATES.indexOf(template);
+                return (
+                  <Pressable
+                    key={template.titleKey}
+                    accessibilityRole="button"
+                    accessibilityLabel={t("agent.useResearchTemplate", {
+                      title: t(template.titleKey),
+                    })}
+                    onPress={() => {
+                      fillPromptForAgent(t(template.promptKey));
                     }}
+                    style={({ pressed }) => ({
+                      flex: 1,
+                      minHeight: threeColumns ? 152 : 196,
+                      gap: threeColumns ? 10 : 12,
+                      padding: threeColumns ? 14 : 12,
+                      borderRadius: radius.card,
+                      borderWidth: 1,
+                      borderColor: colors.line,
+                      backgroundColor: pressed ? colors.surfaceRaised : colors.paper,
+                    })}
                   >
-                    <Icon size={threeColumns ? 18 : 17} color={colors.primary} />
-                  </View>
-                  <Text style={[s.metric, { color: colors.faint, fontSize: 10 }]}>
-                    {String(index + 1).padStart(2, "0")}
-                  </Text>
-                </View>
-                <View style={{ flex: 1, gap: 5 }}>
-                  <Text
-                    style={[
-                      s.heading,
-                      {
-                        fontSize: threeColumns ? 14 : 13,
-                        lineHeight: threeColumns ? 20 : 18,
-                      },
-                    ]}
-                  >
-                    {t(template.titleKey)}
-                  </Text>
-                  <Text
-                    style={[
-                      s.muted,
-                      {
-                        fontSize: threeColumns ? 12 : 11,
-                        lineHeight: threeColumns ? 18 : 17,
-                      },
-                    ]}
-                  >
-                    {t(template.descriptionKey)}
-                  </Text>
-                </View>
-                <View style={[s.row, { justifyContent: "flex-end", gap: 5 }]}>
-                  <Text
-                    style={{
-                      color: colors.primaryStrong,
-                      fontSize: 11,
-                      fontWeight: "600",
-                      lineHeight: 17,
-                    }}
-                  >
-                    {t("agent.useTemplateAction")}
-                  </Text>
-                  <ArrowUpRight size={12} color={colors.primaryStrong} />
-                </View>
-              </Pressable>
-            );
-          })}
+                    <View style={[s.between, { alignItems: "center" }]}>
+                      <View
+                        style={{
+                          width: threeColumns ? 36 : 34,
+                          height: threeColumns ? 36 : 34,
+                          alignItems: "center",
+                          justifyContent: "center",
+                          borderRadius: radius.control,
+                          backgroundColor: colors.sky,
+                        }}
+                      >
+                        <Icon size={threeColumns ? 18 : 17} color={colors.primary} />
+                      </View>
+                      <Text style={[s.metric, { color: colors.faint, fontSize: 10 }]}>
+                        {String(index + 1).padStart(2, "0")}
+                      </Text>
+                    </View>
+                    <View style={{ flex: 1, gap: 5 }}>
+                      <Text
+                        style={[
+                          s.heading,
+                          {
+                            fontSize: threeColumns ? 14 : 13,
+                            lineHeight: threeColumns ? 20 : 18,
+                          },
+                        ]}
+                      >
+                        {t(template.titleKey)}
+                      </Text>
+                      <Text
+                        style={[
+                          s.muted,
+                          {
+                            fontSize: threeColumns ? 12 : 11,
+                            lineHeight: threeColumns ? 18 : 17,
+                          },
+                        ]}
+                      >
+                        {t(template.descriptionKey)}
+                      </Text>
+                    </View>
+                    <View style={[s.row, { justifyContent: "flex-end", gap: 5 }]}>
+                      <Text
+                        style={{
+                          color: colors.primaryStrong,
+                          fontSize: 11,
+                          fontWeight: "600",
+                          lineHeight: 17,
+                        }}
+                      >
+                        {t("agent.useTemplateAction")}
+                      </Text>
+                      <ArrowUpRight size={12} color={colors.primaryStrong} />
+                    </View>
+                  </Pressable>
+                );
+              })}
+            </View>
+          ))}
         </View>
       </View>
       {!!ideas.length && (

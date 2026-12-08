@@ -2867,20 +2867,6 @@ export const skillCatalog: readonly SkillCatalogEntry[] = [
     homepage: "https://r9aihub.com",
   },
   {
-    id: "shanghai-g6-tutor",
-    titleZh: "上海预初家教（语数英）",
-    titleEn: "Shanghai Grade-6 Tutor",
-    descriptionZh:
-      "上海六年级（初中预备班）语数英三科私人家教。对齐上海校内教材进度（统编语文、沪教数学、牛津上海/新世纪英语），采用引导式教学——只引导不代做，带错题本、进度追踪、间隔复习和家长周报。当用户需要陪孩子写作业、讲解错题、预习复习、出练习题、考前冲刺、默写听写、查看学习进度或生成家长报告时触发。触发词：辅导作业、讲题、这道题、错题、预习、复习、出题、默写、听写、月考、期中期末、学习报告、家长报告、六年级、预初。",
-    descriptionEn:
-      "A private tutor for Shanghai grade-6 (junior-prep) Chinese, math, and English. Aligned with Shanghai in-school textbook progress (unified-mandarin Chinese, Shanghai-math, Oxford Shanghai/New Century English), it uses guided teaching — guiding rather than doing the work — with an error notebook, progress tracking, spaced review, and weekly parent reports. Triggers on helping a child with homework, explaining wrong answers, previewing/reviewing, generating practice problems, exam sprints, dictation, checking learning progress, or producing parent reports.",
-    categories: ["research-tools"],
-    sourceFolder: "skills/r9hub/shanghai-g6-tutor",
-    authorZh: "@R9Hub",
-    authorEn: "@R9Hub",
-    homepage: "https://r9aihub.com",
-  },
-  {
     id: "skill-reviewer-v2",
     titleZh: "技能审查器 v2",
     titleEn: "Skill Reviewer v2",
@@ -2963,5 +2949,16 @@ export const skillCatalog: readonly SkillCatalogEntry[] = [
     authorZh: "@R9Hub",
     authorEn: "@R9Hub",
     homepage: "https://r9aihub.com",
+  },
+  {
+    id: "web-sources-reader",
+    titleZh: "全网信源阅读器",
+    titleEn: "Web Sources Reader",
+    descriptionZh:
+      "用灵悟自带的联网工具（search_web 搜索发现、browse_web 读取网页）读取公开信源：中文社媒与社区（小红书、雪球、B站、微博、抖音、快手、知乎、微信公众号、今日头条、豆瓣、百度贴吧、V2EX、掘金等）、中文财经媒体（财新、财联社、金十数据、东方财富、同花顺、证券时报、每日经济新闻、第一财经等）与官方披露（巨潮资讯、沪深北交易所、港交所披露易、证监会等）、海外社交（X/Twitter、Reddit、Threads、Bluesky、YouTube、Quora、Medium、Hacker News 等）、海外财经（彭博、路透、FT、WSJ、Seeking Alpha、StockTwits 等）、求职招聘（Boss直聘、猎聘、智联招聘、前程无忧、脉脉、LinkedIn 职位）、代码（GitHub、GitLab）以及任意公开网页。当用户想读取上述任一渠道的内容、热点、讨论或资讯时使用。只读——绝不登录、绝不做写操作。",
+    descriptionEn:
+      "Read public web sources with the platform own networking tools — search_web to discover, browse_web to read a page. Covers Chinese social/community sites (Xiaohongshu, Xueqiu, Bilibili, Weibo, Douyin, Kuaishou, Zhihu, WeChat articles, Toutiao, Douban, Baidu Tieba, V2EX, Juejin and more), Chinese finance media (Caixin, Cailianshe, Jin10, Eastmoney, Hithink, Securities Times, National Business Daily, Yicai and more) plus official disclosures (Cninfo, the stock exchanges, HKEXnews, CSRC), overseas social (X/Twitter, Reddit, Threads, Bluesky, YouTube, Quora, Medium, Hacker News and more), overseas finance (Bloomberg, Reuters, FT, WSJ, Seeking Alpha, StockTwits and more), jobs (Boss Zhipin, Liepin, Zhilian, 51job, Maimai, LinkedIn Jobs), code (GitHub, GitLab) and any public page. Use when the user wants to read content, trends, discussion or news from any of these channels. Read-only — no login, no write actions.",
+    categories: ["research-tools"],
+    sourceFolder: "skills/web-sources-reader",
   },
 ];

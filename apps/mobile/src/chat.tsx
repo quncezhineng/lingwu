@@ -772,7 +772,15 @@ export function ChatScreen({
   };
   onThreadUsed?: () => void;
 }) {
-  const { api, workspace: w, refresh, navigate, open, notify } = useWorkspace();
+  const {
+    api,
+    workspace: w,
+    refresh,
+    navigate,
+    open,
+    notify,
+    requestCapabilityHub,
+  } = useWorkspace();
   const openReferencedFile = useCallback(
     (file: Artifact) => {
       open({ type: "file", file });
@@ -1461,6 +1469,8 @@ export function ChatScreen({
     composerRef.current?.clear();
     setAttachments([]);
     setSelectedSkillIds([]);
+    // 连接器与技能一样是「本轮」选择，发送后清空，避免默认勾着上一轮用过的连接器。
+    setSelectedConnectorIds([]);
     setPicking(false);
   }
   const messages = loaded ? visibleHistoryWindow(agent.messages || [], firstHistoryId) : [];
@@ -2674,7 +2684,8 @@ export function ChatScreen({
             onClose={() => setConnectorPickerOpen(false)}
             onManage={() => {
               setConnectorPickerOpen(false);
-              navigate("connections");
+              // 跳转到「能力与市场」的连接器页签，而不是停在默认的技能页签。
+              requestCapabilityHub("connectors");
             }}
             onConnect={handleConnectorConnect}
           />

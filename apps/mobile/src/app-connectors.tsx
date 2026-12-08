@@ -16,6 +16,8 @@ export type AppConnectorView = {
   docsUrl?: string;
   connected: boolean;
   toolCount: number;
+  /** 已连接的 token / api_key 型连接，服务端回传的脱敏 Key（只留前后几位）。 */
+  maskedKey?: string;
   missing: string[];
 };
 
@@ -56,6 +58,15 @@ export function AppConnectorSheet({
   const blocked =
     item.auth === "oauth" ||
     (item.auth === "platform" && item.missing.length > 0 && !item.connected);
+  const isKeyAuth = item.auth === "token" || item.auth === "api_key";
+  /**
+   * 已连接且服务端回传了脱敏 Key 时，把它当成输入框的占位提示：既能看到前后几位，
+   * 又能直接输入新的 Key 覆盖。未输入新值时 token 仍为空，不会把脱敏串当凭据回传。
+   */
+  const maskedKey = item.connected ? item.maskedKey : undefined;
+  /** 已连接时，只有用户真的在框里敲了新 Key，才允许「更新连接」。 */
+  const canUpdate = item.connected && token.trim().length > 0;
+  const canConnect = !item.connected && !blocked;
   const submit = async () => {
     if (busy) return;
     setBusy(true);
@@ -100,15 +111,23 @@ export function AppConnectorSheet({
             {line}
           </Text>
         ))}
-        {item.auth === "token" || item.auth === "api_key" ? (
-          <Field
-            label={item.auth === "token" ? "MCP key" : "API key"}
-            value={token}
-            onChangeText={setToken}
-            secureTextEntry
-            autoCapitalize="none"
-            autoCorrect={false}
-          />
+        {isKeyAuth ? (
+          <>
+            <Field
+              label={item.auth === "token" ? "MCP key" : "API key"}
+              value={token}
+              onChangeText={setToken}
+              placeholder={maskedKey}
+              secureTextEntry
+              autoCapitalize="none"
+              autoCorrect={false}
+            />
+            {maskedKey ? (
+              <Text style={{ color: colors.muted, fontSize: 12, lineHeight: 18, marginTop: -6 }}>
+                {t("agent.hubConnectorKeyHint")}
+              </Text>
+            ) : null}
+          </>
         ) : null}
         {item.auth === "authcode" ? (
           <>
@@ -150,11 +169,11 @@ export function AppConnectorSheet({
               {t("agent.hubConnectorDisconnect")}
             </Button>
           ) : null}
-          {blocked || item.connected ? null : (
+          {canUpdate || canConnect ? (
             <Button style={{ flex: 1 }} disabled={busy} onPress={() => void submit()}>
-              {t("agent.hubConnectorConnect")}
+              {item.connected ? t("agent.hubConnectorUpdate") : t("agent.hubConnectorConnect")}
             </Button>
-          )}
+          ) : null}
         </View>
       </View>
     </Sheet>

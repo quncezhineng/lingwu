@@ -50,6 +50,14 @@ test("the real catalog includes earnings-analysis", () => {
   assert.ok(loadBuiltinSkills().has("earnings-analysis"));
 });
 
+test("nested skills are loaded with their parent--child id", () => {
+  const skills = loadBuiltinSkills();
+  const nested = skills.get("social-readers--opencli-reader");
+  assert.ok(nested, "嵌套技能应可被服务端加载");
+  assert.equal(nested.id, "social-readers--opencli-reader");
+  assert.ok(nested.body.length > 0);
+});
+
 test("a skill file splits into a short summary and the method", () => {
   const skill = parseSkillMarkdown(
     "earnings-analysis",

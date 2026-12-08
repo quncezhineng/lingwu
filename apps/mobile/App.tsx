@@ -69,6 +69,7 @@ import {
 import { WatchlistHubScreen } from "./src/watchlist-hub";
 import { WorkbenchScreen } from "./src/workbench";
 import {
+  type CapabilityHubIntent,
   type ComposerPrompt,
   type Detail,
   type PriceReminderIntent,
@@ -543,6 +544,7 @@ function WorkspaceApp({ token, onSignOut }: { token: string; onSignOut: () => vo
   const [{ section }, setNavigation] = useState<SectionNavigation>(ROOT_NAVIGATION);
   const [detail, setDetail] = useState<Detail>();
   const [reminderIntent, setReminderIntent] = useState<PriceReminderIntent>();
+  const [capabilityHubIntent, setCapabilityHubIntent] = useState<CapabilityHubIntent>();
   const [toast, setToast] = useState<ToastState>();
   const [error, setError] = useState("");
   const [prompt, setPrompt] = useState<ComposerPrompt>();
@@ -620,6 +622,16 @@ function WorkspaceApp({ token, onSignOut }: { token: string; onSignOut: () => vo
     },
     [navigate],
   );
+  const clearCapabilityHubIntent = useCallback(() => setCapabilityHubIntent(undefined), []);
+  /** 从对话 / 频道的「管理连接器」等处跳转到「能力与市场」，并指定要打开的页签。 */
+  const requestCapabilityHub = useCallback(
+    (tab: CapabilityHubIntent["tab"]) => {
+      setDetail(undefined);
+      setCapabilityHubIntent({ id: Date.now(), tab });
+      navigate("connections");
+    },
+    [navigate],
+  );
   /** 退出登录：先让服务端作废令牌，再清空本地会话回到登录页。 */
   const signOut = useCallback(() => {
     void api.request("/api/auth/signout", {}).catch(() => undefined);
@@ -682,6 +694,9 @@ function WorkspaceApp({ token, onSignOut }: { token: string; onSignOut: () => vo
         close,
         requestPriceReminder,
         clearReminderIntent,
+        capabilityHubIntent,
+        requestCapabilityHub,
+        clearCapabilityHubIntent,
         notify,
         ask,
         prefillPrompt,

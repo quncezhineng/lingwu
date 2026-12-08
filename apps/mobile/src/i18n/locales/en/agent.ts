@@ -341,6 +341,356 @@ const agent = {
     "Attribute each move to sector beta, company news or flows, and flag what to keep tracking.",
   "agent.templateWeeklyMoversPrompt":
     "Summarize this week's moves across my watchlist: explain why each name moved, separate sector-wide moves from company news and flow-driven trading, flag the ones to keep tracking with key price levels, and finish with a one-page review. Ask me for the watchlist first.",
+  "agent.templateInsiderTradesTitle": "Track insider and executive trades",
+  "agent.templateInsiderTradesDescription":
+    "Watch insider and major-holder buys and sells to gauge how confident insiders are in their own stock.",
+  "agent.templateInsiderTradesPrompt":
+    "Track insider and executive trades at the target company: summarize recent buys and sells by executives and major holders, including price and size, weigh their signal value against the company's results and share price, and flag the moments that matter most. Ask me for the company name or ticker first.",
+  "agent.templateBuybackTitle": "Assess buybacks and shareholder returns",
+  "agent.templateBuybackDescription":
+    "Compare buyback scale, dividends and share count to judge whether shareholder returns are sustainable.",
+  "agent.templateBuybackPrompt":
+    "Assess the target company's shareholder returns: compare buyback spend with dividends, review buyback prices and progress, and check dilution or cancellation of shares. Use free cash flow to judge whether the returns are sustainable and whether buybacks genuinely lift per-share value. Ask me for the company name or ticker first.",
+  "agent.templateSupplyChainTitle": "Map supply-chain and capacity bottlenecks",
+  "agent.templateSupplyChainDescription":
+    "Follow upstream supply, utilization and lead times to locate bottlenecks and the segments that benefit.",
+  "agent.templateSupplyChainPrompt":
+    "Map the target company's supply chain and capacity: review supply of key materials and components, utilization rates, inventory and lead times, identify possible bottlenecks and alternatives, and judge which upstream and downstream segments benefit most or face the most pressure. Ask me for the company name or the supply-chain scope first.",
+  "agent.templateCustomerConcentrationTitle": "Analyze customer concentration risk",
+  "agent.templateCustomerConcentrationDescription":
+    "Check top-five customer share and contract terms to size the impact of losing a key client.",
+  "agent.templateCustomerConcentrationPrompt":
+    "Analyze the target company's customer base: calculate the revenue share of the top five customers, contract terms and renewals, size the impact on revenue and profit if a single customer leaves, and compare customer diversity with peers. Ask me for the company name or ticker first.",
+  "agent.templateGoodwillTitle": "Check goodwill and impairment risk",
+  "agent.templateGoodwillDescription":
+    "Review goodwill as a share of equity and acquisition targets' performance promises to flag impairment pressure.",
+  "agent.templateGoodwillPrompt":
+    "Check the target company's goodwill and impairment risk: review the goodwill built up from past acquisitions, its share of net assets, and whether acquired units met their performance promises, judge whether impairment pressure exists, and list the items most worth verifying. Ask me for the company name or ticker first.",
+  "agent.templateInventoryTitle": "Review inventory and turnover efficiency",
+  "agent.templateInventoryDescription":
+    "Look at inventory mix, days on hand and write-downs to spot slow-moving goods and impairment risk.",
+  "agent.templateInventoryPrompt":
+    "Review the target company's inventory quality: analyze its mix and growth, changes in inventory days, and whether write-downs are adequate, judge whether slow-moving goods or impairment risk exist, and explain the changes against industry conditions. Ask me for the company name or ticker first.",
+  "agent.templateWorkingCapitalTitle": "Break down working capital and the cash cycle",
+  "agent.templateWorkingCapitalDescription":
+    "Rebuild the cash cycle from receivable, payable and inventory days to see if profit turns into real cash.",
+  "agent.templateWorkingCapitalPrompt":
+    "Break down the target company's working capital: calculate receivable, payable and inventory days, rebuild the cash conversion cycle, judge whether profit turns into operating cash flow, and point out the items that tie up the most cash and where there is room to improve. Ask me for the company name or ticker first.",
+  "agent.templateCapexTitle": "Assess capital spending and returns",
+  "agent.templateCapexDescription":
+    "Track capex pace, construction in progress and ramp plans, then work out the return on investment.",
+  "agent.templateCapexPrompt":
+    "Assess the target company's capital spending: review the pace of recent capex, progress on construction in progress and future ramp plans, calculate return on capital and the depreciation impact, judge whether expansion delivers matching returns, and flag the risk of overinvestment. Ask me for the company name or ticker first.",
+  "agent.templateSegmentTitle": "Break down revenue and profit by segment",
+  "agent.templateSegmentDescription":
+    "Review each business's revenue, margin and growth to find the part that truly drives profit.",
+  "agent.templateSegmentPrompt":
+    "Break down the target company's operations by segment: analyze each business's revenue, gross margin, growth and profitability, identify the core business that truly drives profit and the drags, and judge where resources should shift. Ask me for the company name or ticker first.",
+  "agent.templateGovernanceTitle": "Assess corporate governance",
+  "agent.templateGovernanceDescription":
+    "Review ownership, board independence and incentives to judge whether governance is reliable.",
+  "agent.templateGovernancePrompt":
+    "Assess the target company's governance: analyze ownership concentration, board independence and expertise, incentives and disclosure quality, identify risks around related-party deals and internal controls, and give the governance points to watch. Ask me for the company name or ticker first.",
+  "agent.templateManagementTitle": "Assess management and execution",
+  "agent.templateManagementDescription":
+    "Compare past promises with actual delivery to judge whether management is credible and can execute.",
+  "agent.templateManagementPrompt":
+    "Assess the target company's management: compare past guidance and promises with what was actually delivered, review the clarity of strategy, execution ability and capital-allocation record, and point out the management signals to keep watching. Ask me for the company name or ticker first.",
+  "agent.templateRelatedPartyTitle": "Screen related-party deals and profit shifting",
+  "agent.templateRelatedPartyDescription":
+    "Review related parties and deal pricing to spot possible profit shifting or earnings management.",
+  "agent.templateRelatedPartyPrompt":
+    "Screen the target company's related-party transactions: review the main related parties, deal types, pricing and scale, identify where profit shifting or earnings management may occur, and compare with peers to judge whether the deals are fair. Ask me for the company name or ticker first.",
+  "agent.templateTaxTitle": "Analyze tax burden and deferred tax",
+  "agent.templateTaxDescription":
+    "Review the effective tax rate, incentives and deferred tax assets to assess earnings quality.",
+  "agent.templateTaxPrompt":
+    "Analyze the target company's tax position: compare the statutory and effective tax rates, review tax incentives and deferred tax assets, judge how much of profit depends on policy benefits or one-off factors, and assess the tax risk. Ask me for the company name or ticker first.",
+  "agent.templateLeaseTitle": "Check leases and off-balance-sheet debt",
+  "agent.templateLeaseDescription":
+    "Bring operating leases, guarantees and contingencies back onto the statements to see true leverage.",
+  "agent.templateLeasePrompt":
+    "Check the target company's off-balance-sheet obligations: review lease liabilities, external guarantees, contingencies and commitments, restore an adjusted view of true leverage, and assess how these obligations affect future cash flow. Ask me for the company name or ticker first.",
+  "agent.templatePensionTitle": "Assess pension and employee-benefit burden",
+  "agent.templatePensionDescription":
+    "Review the pension gap, benefit promises and demographics to judge long-term cost pressure.",
+  "agent.templatePensionPrompt":
+    "Assess the target company's pension and employee benefits: review the pension asset-liability gap, discount-rate assumptions and future payment promises, judge the long-term cost pressure and possible profit impact, and compare the benefit burden with peers. Ask me for the company name or ticker first.",
+  "agent.templateMergerTitle": "Analyze a merger or acquisition",
+  "agent.templateMergerDescription":
+    "Review the price, synergy assumptions and integration risk to judge whether a deal adds or dilutes value.",
+  "agent.templateMergerPrompt":
+    "Analyze a merger or acquisition: review the consideration and payment method, the key synergy assumptions, goodwill and integration risk, judge whether the deal adds to or dilutes earnings per share and shareholder value, and list the integration metrics to track. Ask me for the deal details first.",
+  "agent.templateSpinoffTitle": "Assess a spin-off or divestiture",
+  "agent.templateSpinoffDescription":
+    "Look at the spun-off unit's valuation, standalone prospects and the parent's remaining assets for mispricing.",
+  "agent.templateSpinoffPrompt":
+    "Assess a spin-off or divestiture: analyze the standalone valuation and prospects of the spun-off unit, the parent's remaining assets and debt arrangements, judge whether a value mismatch or unlock exists after the split, and explain what would trigger the value to be realized. Ask me for the spin-off details first.",
+  "agent.templateShortInterestTitle": "Track short interest and securities lending",
+  "agent.templateShortInterestDescription":
+    "Review short positions, securities-lending balances and borrow costs to gauge the fight between bulls and bears.",
+  "agent.templateShortInterestPrompt":
+    "Track short interest in the target company: review the short-interest ratio, securities-lending balances and borrow-cost changes, weigh them against price, volume and institutional views to gauge the intensity of the bull-bear fight, and flag where a short squeeze could trigger risk. Ask me for the company name or ticker first.",
+  "agent.templateOptionsTitle": "Read market expectations from options",
+  "agent.templateOptionsDescription":
+    "Use implied volatility, open interest and put-call ratios to gauge the market's worries and expectations.",
+  "agent.templateOptionsPrompt":
+    "Use options data to read what the market expects for the target: analyze the gap between implied and historical volatility, the distribution of open interest, the put-call ratio and key strikes, judge the market's main worries and expected direction, and flag volatility risk around major events. Ask me for the ticker first.",
+  "agent.templateEsgTitle": "Assess ESG and sustainability risk",
+  "agent.templateEsgDescription":
+    "Screen risk across environmental, social and governance dimensions to spot long-term issues.",
+  "agent.templateEsgPrompt":
+    "Assess the target company's ESG performance: review key metrics and controversies across environmental, social and governance dimensions, identify issues that could affect long-term operations, and say which ESG risks deserve priority tracking. Ask me for the company name or ticker first.",
+  "agent.templateRegulationTitle": "Screen regulatory and compliance risk",
+  "agent.templateRegulationDescription":
+    "Map the industry's regulatory framework and investigations to assess the impact of policy change.",
+  "agent.templateRegulationPrompt":
+    "Screen the target company's regulatory and compliance risk: review the industry's regulatory framework, ongoing investigations or penalties, and licensing requirements, assess how policy changes affect the business and valuation, and list the regulatory signals to keep tracking. Ask me for the company name or ticker first.",
+  "agent.templateAntitrustTitle": "Assess antitrust and merger-review risk",
+  "agent.templateAntitrustDescription":
+    "Review market share, concentration and pending cases to size the antitrust risk.",
+  "agent.templateAntitrustPrompt":
+    "Assess the target company's antitrust risk: analyze its market share and industry concentration, any ongoing antitrust reviews or lawsuits, and possible remedies, judge the potential impact on results and valuation, and point out the milestones to track. Ask me for the company name or ticker first.",
+  "agent.templateGeoRiskTitle": "Assess geopolitical exposure",
+  "agent.templateGeoRiskDescription":
+    "Review revenue by region, supply chain and policy dependence to quantify geopolitical exposure.",
+  "agent.templateGeoRiskPrompt":
+    "Assess the target company's geopolitical exposure: review the geographic mix of revenue and capacity, its policy dependence in key markets and cross-border supply-chain exposure, quantify the impact of geopolitical conflict or policy change, and give trackable risk indicators. Ask me for the company name or ticker first.",
+  "agent.templateSanctionsTitle": "Screen export-control and sanctions exposure",
+  "agent.templateSanctionsDescription":
+    "Review exposure to export-control and sanctions lists to assess the risk of restricted business.",
+  "agent.templateSanctionsPrompt":
+    "Screen the target company's export-control and sanctions risk: review how far its products, technology and customers are exposed to relevant control and sanctions lists, assess the risk of restricted business, licensing requirements and alternatives, and describe the policy changes to track. Ask me for the company name or ticker first.",
+  "agent.templateCommodityTitle": "Analyze commodity price pass-through",
+  "agent.templateCommodityDescription":
+    "Run raw-material price sensitivity to find which names benefit and which are hurt.",
+  "agent.templateCommodityPrompt":
+    "Analyze how commodity prices pass through to related names: estimate the impact of moves in key raw materials or product prices on revenue, costs and gross margin, identify the directions that benefit and suffer, and give the price ranges and key assumptions to track. Ask me for the industry or name first.",
+  "agent.templateEnergyCostTitle": "Assess energy-cost impact",
+  "agent.templateEnergyCostDescription":
+    "Review power prices, oil and the energy mix to gauge how cost changes hit margins.",
+  "agent.templateEnergyCostPrompt":
+    "Assess how energy costs affect the target company: review its power, fuel and energy mix, estimate the impact of electricity or oil price moves on costs and margins, and compare with peers to judge relative competitiveness. Ask me for the company name or ticker first.",
+  "agent.templateFreightTitle": "Track freight rates and logistics costs",
+  "agent.templateFreightDescription":
+    "Review freight indices, routes and inventory placement to judge how logistics costs are trending.",
+  "agent.templateFreightPrompt":
+    "Track changes in freight rates and logistics costs: review key freight indices, route supply and demand, and inventory placement, assess the impact of logistics costs on related industries' profits, and identify the directions most sensitive to freight rates. Ask me for the industry or name first.",
+  "agent.templateCreditSpreadTitle": "Watch credit spreads and funding costs",
+  "agent.templateCreditSpreadDescription":
+    "Track credit spreads, ratings and funding costs to flag credit risk.",
+  "agent.templateCreditSpreadPrompt":
+    "Watch the credit market: review the credit spreads, rating changes and funding-cost trend for the target or its industry, assess refinancing pressure and credit risk, and point out the segments most exposed if spreads widen. Ask me for the name or industry first.",
+  "agent.templateDefaultTitle": "Screen default risk",
+  "agent.templateDefaultDescription":
+    "Review the debt maturity profile, cash coverage and guarantees to assess near-term repayment pressure.",
+  "agent.templateDefaultPrompt":
+    "Screen the target company's default risk: review its debt maturity profile, how well cash and operating cash flow cover interest and principal, and collateral arrangements, assess near-term repayment pressure, and list the thresholds that would trigger default. Ask me for the company name or ticker first.",
+  "agent.templateLiquidityRiskTitle": "Assess liquidity and funding runway",
+  "agent.templateLiquidityRiskDescription":
+    "Review cash, credit lines and tied-up funds to judge whether the funding chain is stretched.",
+  "agent.templateLiquidityRiskPrompt":
+    "Assess the target company's liquidity: analyze cash and equivalents, unused credit lines, tied-up funds and short-term liabilities, judge how stretched the funding chain is and any potential shortfall, and compare liquidity with peers. Ask me for the company name or ticker first.",
+  "agent.templateRefinancingTitle": "Assess refinancing pressure",
+  "agent.templateRefinancingDescription":
+    "Review maturing debt, funding channels and rate changes to judge how hard refinancing will be.",
+  "agent.templateRefinancingPrompt":
+    "Assess the target company's refinancing pressure: review the debt maturing over the coming period, available funding channels and cost changes, judge how hard refinancing will be as rates move, and give responses and indicators to watch. Ask me for the company name or ticker first.",
+  "agent.templateReitTitle": "Analyze REITs and rental income",
+  "agent.templateReitDescription":
+    "Review occupancy, rents and distribution yield to assess the cash-flow quality of property assets.",
+  "agent.templateReitPrompt":
+    "Analyze a REIT or property asset: review the property type, occupancy, rent levels and renewals, calculate the distribution yield and cash-flow quality, assess how rate changes affect valuation, and give a conclusion. Ask me for the ticker first.",
+  "agent.templateFundDiscountTitle": "Analyze fund premium and discount",
+  "agent.templateFundDiscountDescription":
+    "Review the premium/discount, liquidity and maturity of closed-end or exchange-traded funds for arbitrage.",
+  "agent.templateFundDiscountPrompt":
+    "Analyze the premium or discount on an exchange-traded or closed-end fund: calculate the current premium/discount, its historical range and maturity, assess liquidity and arbitrage costs, judge whether a discount-buying opportunity exists, and explain the risks. Ask me for the ticker first.",
+  "agent.templateQdiiTitle": "Plan QDII and cross-border allocation",
+  "agent.templateQdiiDescription":
+    "Review quota, fees, tracked index and FX to pick the better cross-border vehicle.",
+  "agent.templateQdiiPrompt":
+    "Help me plan cross-border allocation: compare available QDII products or cross-border ETFs on quota, fees, tracked index and FX impact, and given my allocation goal, recommend the better products and the points to note. Ask me for my allocation goal first.",
+  "agent.templateGoldTitle": "Analyze gold and safe-haven allocation",
+  "agent.templateGoldDescription":
+    "Review real rates, the dollar and haven demand to judge gold's allocation value.",
+  "agent.templateGoldPrompt":
+    "Analyze gold's allocation value: weigh real rates, the dollar trend, inflation expectations and haven demand to judge what gold is worth holding now, and compare gold ETFs, physical gold and related equities. Ask me for my allocation goal first.",
+  "agent.templateCryptoTitle": "Research crypto assets and related names",
+  "agent.templateCryptoDescription":
+    "Review on-chain data, fund flows and regulatory progress to assess crypto risk and return.",
+  "agent.templateCryptoPrompt":
+    "Research crypto assets or related listed companies: review on-chain activity, fund flows, regulatory progress and valuation methods, assess the risk-return profile, and note the regulatory and liquidity risks to watch. Ask me what I want to study first.",
+  "agent.templateAiChainTitle": "Map opportunities across the AI value chain",
+  "agent.templateAiChainDescription":
+    "Break down compute, models and applications by layer to find the segments that benefit and real demand.",
+  "agent.templateAiChainPrompt":
+    "Map the investment opportunities across the AI value chain: break it down by layer from compute and chips to models and applications, identify the competitive landscape and how much each segment benefits, separate real demand from hype, and shortlist companies worth deeper research. Ask me for the segment I want to focus on first.",
+  "agent.templateSemiconductorTitle": "Track the semiconductor cycle",
+  "agent.templateSemiconductorDescription":
+    "Review inventory, utilization, prices and capex to judge where the cycle stands.",
+  "agent.templateSemiconductorPrompt":
+    "Track where the semiconductor cycle stands: review inventory levels, fab utilization, chip prices and capex plans, use downstream demand to judge the current stage, and shortlist the segments likely to recover first. Ask me for the sub-segment I want to focus on first.",
+  "agent.templateNewEnergyTitle": "Analyze new-energy supply and demand",
+  "agent.templateNewEnergyDescription":
+    "Review capacity, prices, demand and policy to find oversupplied and tight segments.",
+  "agent.templateNewEnergyPrompt":
+    "Analyze supply and demand in the new-energy value chain: review capacity expansion, product prices, end demand and policy support across segments, judge which are oversupplied and which are tight, and find the directions where profits could improve. Ask me for the segment I want to focus on first.",
+  "agent.templatePharmaTitle": "Assess a pharma R&D pipeline",
+  "agent.templatePharmaDescription":
+    "Review pipeline progress, clinical data and patent life to judge R&D value and risk.",
+  "agent.templatePharmaPrompt":
+    "Assess a pharma company's R&D pipeline: review the clinical stage, key data, indications and competitive landscape of core programs, assess patent life and commercialization prospects, and point out key milestones such as data readouts and approvals. Ask me for the company name or ticker first.",
+  "agent.templateBankQualityTitle": "Analyze bank asset quality",
+  "agent.templateBankQualityDescription":
+    "Review NPLs, provisions and net interest margin to assess a bank's true risk exposure.",
+  "agent.templateBankQualityPrompt":
+    "Analyze a bank's asset quality: review the NPL ratio, special-mention loans, provision coverage and net interest margin, assess potential risk exposure against its lending mix, and compare with peers to judge how sound it is. Ask me for the bank name or ticker first.",
+  "agent.templateInsuranceTitle": "Assess insurers and float",
+  "agent.templateInsuranceDescription":
+    "Review premium growth, the investment side and float cost to judge underwriting and investment quality.",
+  "agent.templateInsurancePrompt":
+    "Assess an insurance company: analyze premium growth and underwriting profit, investment returns and asset allocation, and the scale and cost of float, judge the quality of both underwriting and investments, and point out how rate changes matter. Ask me for the company name or ticker first.",
+  "agent.templateBrokerTitle": "Analyze brokers and market activity",
+  "agent.templateBrokerDescription":
+    "Review turnover, margin balances and prop-trading income to judge brokers' earnings leverage.",
+  "agent.templateBrokerPrompt":
+    "Analyze the brokerage sector's operations and leverage: review market turnover, margin-financing balances, and investment-banking and prop-trading revenue, judge how sensitive brokers' results are to market activity, and find the directions with the most leverage. Ask me for the business line I want to focus on first.",
+  "agent.templateConsumerTrendTitle": "Track consumer trends and demand shifts",
+  "agent.templateConsumerTrendDescription":
+    "Review retail sales, foot traffic and ticket size to judge the recovery and structural shifts.",
+  "agent.templateConsumerTrendPrompt":
+    "Track consumer trends: review retail sales, foot traffic and average ticket size, and category-mix shifts, judge the strength of the consumer recovery and structural changes, and find the directions with the most certain demand and related names. Ask me for the category I want to focus on first.",
+  "agent.templateEcommerceTitle": "Analyze e-commerce growth and profitability",
+  "agent.templateEcommerceDescription":
+    "Review GMV, user growth and monetization to judge whether growth is sustainable.",
+  "agent.templateEcommercePrompt":
+    "Analyze an e-commerce platform: review GMV and order volume, active users and retention, monetization and subsidies, judge whether growth is sustainable and the profit quality, and compare its competitive position with peers. Ask me for the company name or ticker first.",
+  "agent.templateSubscriptionTitle": "Assess subscription retention",
+  "agent.templateSubscriptionDescription":
+    "Review renewal rates, acquisition cost and ARPU to judge whether the subscription model is healthy.",
+  "agent.templateSubscriptionPrompt":
+    "Assess a subscription business: analyze renewal and churn rates, customer-acquisition cost and payback period, and ARPU and upgrade paths, judge whether the subscription model is healthy and sustainable, and point out the most critical operating metrics. Ask me for the company name or ticker first.",
+  "agent.templateUnitEconomicsTitle": "Break down unit economics",
+  "agent.templateUnitEconomicsDescription":
+    "Work out per-order revenue, cost and payback to judge whether the model gets more profitable at scale.",
+  "agent.templateUnitEconomicsPrompt":
+    "Break down the target company's unit economics: calculate the revenue, variable cost, gross margin and acquisition cost per order or customer, assess the payback period, and judge whether the unit economics improve as it scales. Ask me for the company name or business first.",
+  "agent.templatePricingPowerTitle": "Test a company's pricing power",
+  "agent.templatePricingPowerDescription":
+    "Review past price hikes and margin trends to judge whether it can pass on cost pressure.",
+  "agent.templatePricingPowerPrompt":
+    "Test the target company's pricing power: review its history of price increases and gross-margin trend, and its bargaining power with customers and suppliers, judge whether it can pass on cost increases, and compare with peers to reach a conclusion. Ask me for the company name or ticker first.",
+  "agent.templateMarketShareTitle": "Track market-share changes",
+  "agent.templateMarketShareDescription":
+    "Review shipments, channels and competitor moves to judge whether share is rising or falling.",
+  "agent.templateMarketSharePrompt":
+    "Track the target company's market share: review its shipment volumes, revenue share and channel changes, compare with key competitors' moves, judge whether share is expanding or being lost, and explain the drivers. Ask me for the company name or industry first.",
+  "agent.templateTamTitle": "Estimate market size and penetration",
+  "agent.templateTamDescription":
+    "Build a bottom-up TAM and assess the elasticity and timing of rising penetration.",
+  "agent.templateTamPrompt":
+    "Estimate the market size for the target company's space: size the total addressable market with both bottom-up and top-down methods, assess current penetration and room to grow, and judge the time and key prerequisites for the growth to materialize. Ask me for the company name or industry first.",
+  "agent.templateCompetitionTitle": "Map the competitive landscape",
+  "agent.templateCompetitionDescription":
+    "Review concentration, entry barriers and competitor strategy to judge whether the landscape is improving or worsening.",
+  "agent.templateCompetitionPrompt":
+    "Map the target industry's competitive landscape: analyze industry concentration, entry and exit barriers, and the strategies and capacity moves of the main players, judge whether the landscape is improving or worsening, and identify the companies most likely to benefit or suffer. Ask me for the industry or name first.",
+  "agent.templateSecondCurveTitle": "Assess a second growth curve",
+  "agent.templateSecondCurveDescription":
+    "Review the new business's revenue share and growth to judge whether it can succeed the old one.",
+  "agent.templateSecondCurvePrompt":
+    "Assess the target company's second growth curve: review the new business's revenue share, growth and profitability, the investment it needs and its competitive position, judge whether it can become the next growth engine, and point out the key metrics to verify. Ask me for the company name or ticker first.",
+  "agent.templateTurnaroundTitle": "Judge a turnaround opportunity",
+  "agent.templateTurnaroundDescription":
+    "Review the fundamental inflection, cash flow and catalysts to judge whether a turnaround is real.",
+  "agent.templateTurnaroundPrompt":
+    "Judge a turnaround candidate: review why it ran into trouble, the latest marginal changes in its fundamentals, whether cash flow and balance sheet can carry it to the inflection, identify the catalysts, and separate a real turnaround from a false bounce. Ask me for the ticker first.",
+  "agent.templateSmallCapTitle": "Assess small-cap liquidity and risk",
+  "agent.templateSmallCapDescription":
+    "Review turnover, free float and ownership to judge liquidity and volatility risk.",
+  "agent.templateSmallCapPrompt":
+    "Assess a small-cap stock's liquidity and risk: analyze average daily turnover, free-float market cap, ownership structure and lock-up schedules, judge the market-impact cost of trading and volatility risk, and suggest position size and entry/exit pacing. Ask me for the ticker first.",
+  "agent.templateDividendGrowthTitle": "Screen for growing dividends",
+  "agent.templateDividendGrowthDescription":
+    "Review dividend continuity and growth to screen for steady companies that can keep raising payouts.",
+  "agent.templateDividendGrowthPrompt":
+    "Screen for names with growing dividends: compare the continuity and growth rate of payouts, payout ratios and free-cash-flow coverage, and earnings stability, exclude companies that borrow to pay dividends, and rank a shortlist with the trade-offs. Ask me for my screening preference first.",
+  "agent.templateValueTrapTitle": "Spot a value trap",
+  "agent.templateValueTrapDescription":
+    "Look at why a name is cheap to judge whether low valuation is an opportunity or a worsening signal.",
+  "agent.templateValueTrapPrompt":
+    "Help me spot a value trap: for a cheap name, analyze why it is cheap, check the earnings trend, industry structure and balance sheet, judge whether it is temporarily undervalued or deteriorating long term, and give the conditions to avoid or invest. Ask me for the names I'm watching first.",
+  "agent.templateQualityGrowthTitle": "Screen for high-quality growth",
+  "agent.templateQualityGrowthDescription":
+    "Use growth, earnings quality and reinvestment returns to find growth names that stand the test of time.",
+  "agent.templateQualityGrowthPrompt":
+    "Screen for high-quality growth stocks: run a combined screen on revenue and profit growth, ROE and cash-flow quality, return on reinvestment and balance-sheet structure, explain why each name made the cut, and point out the risks most worth verifying. Ask me for my screening preference first.",
+  "agent.templateMomentumTitle": "Analyze momentum and trend strength",
+  "agent.templateMomentumDescription":
+    "Review price and relative strength to find names in a trend that aren't yet overheated.",
+  "agent.templateMomentumPrompt":
+    "Analyze momentum and trend: calculate the target's absolute momentum and relative strength, its position versus moving averages and recent drawdown, identify the names in an uptrend that aren't yet overheated, and flag the risk of a momentum reversal. Ask me for the universe I want to analyze first.",
+  "agent.templateFactorExposureTitle": "Analyze portfolio factor exposure",
+  "agent.templateFactorExposureDescription":
+    "Review value, growth, quality and momentum factors to surface a portfolio's hidden bets.",
+  "agent.templateFactorExposurePrompt":
+    "Analyze my portfolio's factor exposure: assess exposure to value, growth, quality, momentum and size, surface hidden bets and concentration risk, and compare with a benchmark to explain the sources of deviation. Ask me for my holdings first.",
+  "agent.templateAttributionTitle": "Run a performance attribution",
+  "agent.templateAttributionDescription":
+    "Break down whether returns came from selection, sectors or timing to locate contributions and drags.",
+  "agent.templateAttributionPrompt":
+    "Run a performance attribution for my portfolio: break down the sources of return, separating the contributions of stock selection, sector allocation and timing, identify the main contributors and drags, and suggest how to improve. Ask me for my holdings and period returns first.",
+  "agent.templateRebalanceTitle": "Build a portfolio rebalancing plan",
+  "agent.templateRebalanceDescription":
+    "Review deviation, costs and taxes to give a plan that balances discipline and cost.",
+  "agent.templateRebalancePrompt":
+    "Help me build a rebalancing plan: analyze the deviation between current and target weights, transaction costs and potential taxes, give the rebalancing steps that balance discipline and cost, and explain the triggers and frequency. Ask me for my current holdings and target allocation first.",
+  "agent.templateDrawdownControlTitle": "Design a drawdown-control plan",
+  "agent.templateDrawdownControlDescription":
+    "Review historical drawdowns and correlations to design stop-loss, hedging and position discipline.",
+  "agent.templateDrawdownControlPrompt":
+    "Help me design a drawdown-control plan: analyze the portfolio's historical drawdowns, holdings correlations and risk concentrations, design stop-loss rules, hedging tools and position discipline, and describe the steps to take in extreme markets. Ask me for my holdings first.",
+  "agent.templateCurrencyHedgeTitle": "Plan a currency-hedging strategy",
+  "agent.templateCurrencyHedgeDescription":
+    "Review foreign-currency exposure and costs to judge whether and how to hedge.",
+  "agent.templateCurrencyHedgePrompt":
+    "Help me plan currency hedging: review my foreign-currency asset and liability exposure, hedging costs and available tools, assess whether to hedge and at what ratio, and explain how hedging changes the return and risk profile. Ask me for my holdings and currency exposure first.",
+  "agent.templateTaxEfficiencyTitle": "Optimize investment taxes",
+  "agent.templateTaxEfficiencyDescription":
+    "Review dividend tax, capital gains and account structures to lower long-term tax costs.",
+  "agent.templateTaxEfficiencyPrompt":
+    "Help me optimize my investment taxes within the rules: analyze the tax impact of dividend tax, capital gains and account structures on my current holdings, suggest ways to lower the tax burden and raise after-tax returns, and explain when each applies. Ask me for my holdings and market first.",
+  "agent.templateSentimentTitle": "Track sentiment and public opinion",
+  "agent.templateSentimentDescription":
+    "Review social media, discussion heat and fund sentiment to spot overheating and neglect.",
+  "agent.templateSentimentPrompt":
+    "Track sentiment and public opinion around the target: review social-media discussion heat, positive and negative leanings, and fund-sentiment indicators, judge whether sentiment is overheated or neglected, and flag the risk of a sentiment reversal. Ask me for the ticker first.",
+  "agent.templateEarningsPreviewTitle": "Write an earnings preview",
+  "agent.templateEarningsPreviewDescription":
+    "Gather expectations, key variables and historical patterns to set your focus in advance.",
+  "agent.templateEarningsPreviewPrompt":
+    "Write an earnings preview for the target company: gather market expectations for revenue and profit, the most critical variables and historical seasonality, list the items most worth watching this quarter and potential surprises, and explain the likely market reaction to different outcomes. Ask me for the company name or ticker first.",
+  "agent.templateGuidanceTitle": "Track changes in management guidance",
+  "agent.templateGuidanceDescription":
+    "Compare how guidance has been revised over time to judge conditions and management confidence.",
+  "agent.templateGuidancePrompt":
+    "Track changes in the target company's management guidance: compare the direction and size of each revision, use industry conditions to judge changes in business confidence, and explain which guidance matters most and what a cut would signal. Ask me for the company name or ticker first.",
+  "agent.templateBacktestTitle": "Backtest a trading idea",
+  "agent.templateBacktestDescription":
+    "Use historical data to test whether the rules work, being wary of overfitting and survivorship bias.",
+  "agent.templateBacktestPrompt":
+    "Help me backtest a trading idea: define the entry, exit and position-size rules, use historical data to test returns, drawdown and win rate, explain the test methodology and data sources, and warn about common traps like overfitting and survivorship bias. Ask me for the rules of the strategy first.",
+  "agent.templateIndexInclusionTitle": "Analyze index inclusion and rebalancing",
+  "agent.templateIndexInclusionDescription":
+    "Review the passive flows from index inclusion or removal to assess the near-term impact.",
+  "agent.templateIndexInclusionPrompt":
+    "Analyze the impact of an index change: review the likelihood and timeline for the target being added to or removed from an index, estimate the size of passive inflows or outflows and the liquidity impact, and assess the trading opportunities and risks around the event. Ask me for the name or index universe first.",
+  "agent.templatePositionSizingTitle": "Plan position size and risk budget",
+  "agent.templatePositionSizingDescription":
+    "Allocate positions by risk contribution to avoid over-concentration in a single name or sector.",
+  "agent.templatePositionSizingPrompt":
+    "Help me plan position sizing and risk budget: allocate weights to each holding by volatility and risk contribution, avoid over-concentration in a single name or sector, give the pacing for building and adjusting positions, and explain the maximum tolerable drawdown. Ask me for my holdings and risk preference first.",
   "agent.ideasForYou": "Signals you follow",
   "agent.ideaSuggestions": "Research ideas",
   "agent.tplIdeaStockTitle": "Deep-dive a stock",
@@ -635,6 +985,9 @@ const agent = {
   "agent.hubConnectorCode": "App password",
   "agent.hubConnectorUrl": "Personal URL",
   "agent.hubConnectorConnect": "Connect",
+  "agent.hubConnectorUpdate": "Update connection",
+  "agent.hubConnectorKeyHint":
+    "The saved key is shown masked. Type a new key in the field to replace it.",
   "agent.hubConnectorDisconnect": "Disconnect",
   "agent.hubSkillCategoryMarketMacro": "Market & Macro",
   "agent.hubSkillCategoryCompanyFundamentals": "Companies & Earnings",
@@ -716,6 +1069,8 @@ const agent = {
     "Tap “Publish” on an agent's detail page; published agents appear here.",
   "agent.hubSearchAgents": "Search agents",
   "agent.hubAgentCount": "{count} agents",
+  "agent.cardUsageCount": "{count} uses",
+  "agent.cardImportCount": "{count} imports",
   "agent.hubAgentNoMatchTitle": "No matching agents",
   "agent.marketCategoryMarketAnalysis": "Market analysis",
   "agent.marketCategoryValuationModeling": "Valuation & modeling",

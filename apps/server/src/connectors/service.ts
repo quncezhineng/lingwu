@@ -2,6 +2,7 @@ import { decryptSecret, encryptSecret } from "../../../../packages/integrations/
 import type { Config } from "../config.ts";
 import type { Store } from "../db.ts";
 import { AppError } from "../errors.ts";
+import { recordConnectorUsage } from "../usage.ts";
 import { APP_CONNECTORS, type CatalogEntry, connectorBySlug } from "./catalog.ts";
 import { type MailLogin, mailTransport } from "./mail.ts";
 import {
@@ -37,6 +38,11 @@ export type PublicConnector = {
   docsUrl?: string;
   connected: boolean;
   toolCount: number;
+  /**
+   * 已连接的 token / api_key 型连接，回传一段脱敏凭据（只留前 4 位与后 4 位），
+   * 让弹窗能把用户填过的 Key 回显出来；明文永不外发。
+   */
+  maskedKey?: string;
   missing: string[];
 };
 
@@ -185,23 +191,49 @@ async function remember(
 
 export async function listConnectors(deps: Deps, owner: string): Promise<PublicConnector[]> {
   const saved = await deps.db.list<Saved>(owner, KIND);
+  const bySlug = new Map(saved.map((item) => [item.id, item]));
   const connected = new Set(saved.map((item) => item.id));
   const counts = new Map(saved.map((item) => [item.id, item.tools.length]));
   return [...APP_CONNECTORS]
     .sort((a, b) => a.sort - b.sort)
-    .map((entry) => ({
-      slug: entry.slug,
-      name: entry.name,
-      summary: entry.summary,
-      category: entry.category,
-      featured: entry.featured,
-      auth: entry.auth,
-      hint: entry.hint,
-      docsUrl: entry.docsUrl,
-      connected: connected.has(entry.slug),
-      toolCount: counts.get(entry.slug) ?? localTools(entry).length,
-      missing: missingConfig(entry, deps.config),
-    }));
+    .map((entry) => {
+      const row = bySlug.get(entry.slug);
+      return {
+        slug: entry.slug,
+        name: entry.name,
+        summary: entry.summary,
+        category: entry.category,
+        featured: entry.featured,
+        auth: entry.auth,
+        hint: entry.hint,
+        docsUrl: entry.docsUrl,
+        connected: connected.has(entry.slug),
+        toolCount: counts.get(entry.slug) ?? localTools(entry).length,
+        maskedKey: row ? maskedKeyOf(deps.config, entry, row) : undefined,
+        missing: missingConfig(entry, deps.config),
+      };
+    });
+}
+
+/**
+ * 脱敏展示：保留凭据的前 4 位与后 4 位，中间用省略号占位。
+ * 长度不足以掩盖时整串打点，避免短 Key 被完整还原。
+ */
+function maskSecret(value: string): string {
+  const raw = value.trim();
+  if (!raw) return "";
+  if (raw.length <= 8) return "•".repeat(raw.length);
+  return `${raw.slice(0, 4)}••••${raw.slice(-4)}`;
+}
+
+/** 已连接的 token / api_key 型连接，取脱敏 Key 供弹窗回显；读不到就当作没有。 */
+function maskedKeyOf(config: Config, entry: CatalogEntry, saved: Saved): string | undefined {
+  if (entry.auth !== "token" && entry.auth !== "api_key") return undefined;
+  try {
+    return maskSecret(open(config, saved).token ?? "") || undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 function requireToken(entry: CatalogEntry, token: string) {
@@ -212,7 +244,7 @@ function requireToken(entry: CatalogEntry, token: string) {
   }
   if (entry.slug === "hithink") {
     if (!HITHINK_RE.test(token))
-      throw new AppError("API Key 格式不正确。请到 fuyao.aicubes.cn/admin/ 复制完整的 Key。");
+      throw new AppError("API Key 格式不正确。请到 fuyao.aicubes.cn/admin 复制完整的 Key。");
     return;
   }
   if (entry.auth === "token" && !TOKEN_RE.test(token))
@@ -367,6 +399,60 @@ export async function connectionGuidance(db: Store, owner: string): Promise<stri
   );
 }
 
+/** 主对话把本轮勾选的连接器写成隐藏标记行（`Selected connectors: 名称 (connector ID: slug), …`）
+ *  随提问一起落库。这里解析出本轮明确选中的连接器，用于生成硬性使用要求。 */
+type SelectedConnector = { id: string; name?: string };
+
+const CONNECTOR_LINE = /\n\nSelected connectors:\s*([^\n]*)/;
+const CONNECTOR_ENTRY = /(.+?)\s+\(connector ID:\s*([^)]+)\)(?:\s*,\s*|$)/g;
+
+/** 用户消息正文可能是纯文本，也可能是多段内容（其中夹着文本段）。 */
+function contentText(content: unknown): string {
+  if (typeof content === "string") return content;
+  if (!Array.isArray(content)) return "";
+  return content
+    .map((part) => {
+      if (typeof part === "string") return part;
+      if (part && typeof part === "object" && "text" in part && typeof part.text === "string")
+        return part.text;
+      return "";
+    })
+    .join("");
+}
+
+function selectedConnectorsFromRun(input: {
+  messages?: readonly { role?: string; content?: unknown }[];
+}): SelectedConnector[] {
+  const latest = [...(input.messages ?? [])].reverse().find((message) => message.role === "user");
+  const line = CONNECTOR_LINE.exec(contentText(latest?.content))?.[1] ?? "";
+  const found: SelectedConnector[] = [];
+  for (const match of line.matchAll(CONNECTOR_ENTRY)) {
+    const id = match[2]?.trim();
+    if (!id || found.some((item) => item.id === id)) continue;
+    const name = match[1]?.trim();
+    found.push({ id, name: name || undefined });
+  }
+  return found;
+}
+
+/**
+ * 把本轮明确勾选的连接器升级为硬性要求，并让这次显式选择覆盖「某连接器只补缺、不改用」
+ * 的默认优先级——否则主对话会像没勾一样直接改用内置数据作答，连接器形同虚设、也从不计数。
+ */
+export function selectedConnectorGuidance(input: {
+  messages?: readonly { role?: string; content?: unknown }[];
+}): string {
+  const selected = selectedConnectorsFromRun(input);
+  if (!selected.length) return "";
+  return (
+    " The user explicitly selected these connectors for this turn: " +
+    selected.map((connector) => `${connector.name || connector.id} (${connector.id})`).join(", ") +
+    ". This explicit selection overrides any general preference about which connectors to use for this turn: " +
+    "call use_connection with these slugs (omit the tool argument to list a connector's tools first) and " +
+    "answer from the returned data before falling back to built-in data."
+  );
+}
+
 export async function invokeConnection(
   deps: Deps,
   owner: string,
@@ -389,6 +475,8 @@ export async function invokeConnection(
     };
   try {
     const text = await dispatch(scoped, entry, open(deps.config, saved), tool, clean, saved.routes);
+    // 成功调用一次即计入「连接器使用次数」（全局累计，供市场卡片展示）。
+    await recordConnectorUsage(deps.db, slug);
     return { slug, tool, result: text.slice(0, 6000) };
   } catch (error) {
     const secret = open(deps.config, saved);

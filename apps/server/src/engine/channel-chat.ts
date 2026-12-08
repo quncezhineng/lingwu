@@ -34,6 +34,7 @@ import { JevService } from "../jev/service.ts";
 import { presentChoicesTool } from "../jev/tools.ts";
 import type { ModelSettingsService } from "../model-settings.ts";
 import { type SearchService, searchDescription, searchInputSchema } from "../search.ts";
+import { recordSkillUsage } from "../usage.ts";
 import type { WorkspaceService } from "../workspace.ts";
 import {
   channelSkillViews,
@@ -1261,16 +1262,23 @@ export async function runChannelChat(
                 // 成员自己没有这份技能时，再看频道共享的技能（频道里添加的）。
                 if ("error" in own) {
                   const shared = readChannelSkill(space, channel, skillId);
-                  if (!("error" in shared)) return shared;
+                  if (!("error" in shared)) {
+                    await recordSkillUsage(db, skillId);
+                    return shared;
+                  }
                   // 弹窗「仅临时选用」：本轮用户勾选了但还没装到频道的技能，
                   // 从技能库 / 目录读完整方法，让临时选用真正生效。
                   if (pickedIds.includes(skillId)) {
                     const fallback = resolveAnySkill(space, skillId);
-                    if (!("error" in fallback))
+                    if (!("error" in fallback)) {
+                      await recordSkillUsage(db, skillId);
                       return { id: fallback.id, name: fallback.name, body: fallback.body };
+                    }
                   }
                   return shared;
                 }
+                // 真正读到方法才算「使用」一次（全局累计，供技能市场卡片展示）。
+                await recordSkillUsage(db, skillId);
                 return own;
               },
             }),

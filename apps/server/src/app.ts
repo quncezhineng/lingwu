@@ -80,6 +80,7 @@ import { shareApiRoutes, sharePageRoutes } from "./share-routes.ts";
 import { createShareStore } from "./share-store.ts";
 import { createSupabaseAuth, type SupabaseAuth } from "./supabase-auth.ts";
 import { createSupabaseData } from "./supabase-data.ts";
+import { usageRoutes } from "./usage-routes.ts";
 import { WorkspaceService } from "./workspace.ts";
 
 /**
@@ -800,6 +801,7 @@ export async function createApp(
     await next();
   });
   appConnectorRoutes(app, { db, config, files });
+  usageRoutes(app, { db });
   /**
    * 当前登录用户；账号模式下 owner 就是 Supabase 用户 uuid。
    * 供 App 的「我的」页面展示昵称、邮箱等个人信息。

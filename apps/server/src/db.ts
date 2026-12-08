@@ -280,6 +280,33 @@ export class Store {
     );
     return value;
   }
+  /**
+   * 全局使用计数 +1（跨所有用户共享同一个计数键）。
+   *
+   * 为什么单独一张表：这是跨账号的全局累计（市场卡片「N 次使用 / N 次导入」），
+   * 与 records 的「按 owner 隔离」语义不同。用一条 SQL 的
+   * `ON CONFLICT ... count = count + 1` 原子自增，避免「读-改-写」在并发下丢计数。
+   * 计数键由调用方按「类别:标识」约定（如 `skill:xxx`），前缀在 usage.ts 里统一拼。
+   */
+  async bumpCounter(id: string): Promise<number> {
+    const result = await this.db.query(
+      "INSERT INTO usage_counters(id,count) VALUES($1,1) ON CONFLICT(id) DO UPDATE SET count=usage_counters.count+1,updated_at=now() RETURNING count",
+      [id],
+    );
+    return Number(
+      (result.rows[0] as unknown as { count?: number | string } | undefined)?.count ?? 0,
+    );
+  }
+  /** 读取全部使用计数（计数键 → 次数），供市场卡片统一展示。 */
+  async readCounters(): Promise<Record<string, number>> {
+    const result = await this.db.query("SELECT id,count FROM usage_counters");
+    const counters: Record<string, number> = {};
+    for (const row of result.rows) {
+      const { id, count } = row as unknown as { id: string; count: number | string };
+      counters[id] = Number(count);
+    }
+    return counters;
+  }
   async remove(owner: string, kind: string, id: string): Promise<void> {
     await this.db.query("DELETE FROM records WHERE owner=$1 AND kind=$2 AND id=$3", [
       owner,
@@ -828,6 +855,7 @@ async function openEmbedded(dataDir: string | undefined): Promise<PGlite> {
 export const SCHEMA_STATEMENTS = [
   "CREATE TABLE IF NOT EXISTS records(owner text NOT NULL,kind text NOT NULL,id text NOT NULL,data jsonb NOT NULL,updated_at timestamptz NOT NULL DEFAULT now(),PRIMARY KEY(owner,kind,id))",
   "CREATE TABLE IF NOT EXISTS events(seq BIGSERIAL PRIMARY KEY,owner text NOT NULL,stream_kind text NOT NULL,stream_id text NOT NULL,version integer NOT NULL,event_type text NOT NULL,payload jsonb NOT NULL,occurred_at timestamptz NOT NULL DEFAULT now(),UNIQUE(stream_kind,stream_id,version))",
+  "CREATE TABLE IF NOT EXISTS usage_counters(id text PRIMARY KEY,count bigint NOT NULL DEFAULT 0,updated_at timestamptz NOT NULL DEFAULT now())",
 ] as const;
 
 export async function createStore(

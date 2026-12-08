@@ -295,7 +295,7 @@ flowchart TB
 | `packages/domain` | Agent、任务、投研、频道、编排等领域类型与校验 |
 | `packages/integrations` | 行情、权威金融库、标的名录、Google、PDF、凭据加密 |
 | `packages/backends` | OpenBot 适配器 |
-| `skills` | 185 个技能包，运行时只读取 Markdown 方法，不执行脚本 |
+| `skills` | 249 个技能包，运行时只读取 Markdown 方法，不执行脚本 |
 | `tests` | 1,348+ 单元、工作流、持久化、授权和 provider 契约测试 |
 | `supabase` | 账户、分享、资源索引与审计迁移 |
 | `infra` | Compose 与 Hindsight 编排 |

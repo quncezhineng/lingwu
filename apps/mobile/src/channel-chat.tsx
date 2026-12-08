@@ -142,7 +142,7 @@ export function ChannelChatScreen({
   const artifactById = new Map(
     (agentWorkspace?.artifacts ?? []).map((artifact) => [artifact.id, artifact]),
   );
-  const { notify, api, refresh, workspace, navigate, open } = useWorkspace();
+  const { notify, api, refresh, workspace, navigate, open, requestCapabilityHub } = useWorkspace();
   const { noteLeader } = useChannels();
   const [draft, setDraft] = useState("");
   const [messages, setMessages] = useState<ChannelMessage[]>([]);
@@ -1177,7 +1177,8 @@ export function ChannelChatScreen({
             onClose={() => setConnectorPickerOpen(false)}
             onManage={() => {
               setConnectorPickerOpen(false);
-              navigate("connections");
+              // 跳转到「能力与市场」的连接器页签，而不是停在默认的技能页签。
+              requestCapabilityHub("connectors");
             }}
             onConnect={handleConnectorConnect}
           />

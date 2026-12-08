@@ -14,6 +14,7 @@ import { agentModelForThread } from "../agent-space.ts";
 import { computerInstructions, computerTools } from "../computer-tools.ts";
 import { connectionGuidance, invokeConnection } from "../connectors/service.ts";
 import { searchDescription, searchInputSchema, searchInstructions } from "../search.ts";
+import { recordSkillUsage } from "../usage.ts";
 import { agentIdentityGuidance } from "./agent-persona.ts";
 import { readInstalledSkill, skillGuidanceForThread } from "./bot-skills.ts";
 import { filterMemoriesForScope, memoryScopeForTask } from "./memory-scope.ts";
@@ -372,7 +373,12 @@ export async function executeModelTask(
       "use_skill",
       "Read the full method of one skill installed on the agent that started this task. Call it before following a skill.",
       z.object({ skillId: z.string().trim().min(1).max(128) }),
-      async ({ skillId }) => readInstalledSkill(service.db, owner, task.threadId, skillId),
+      async ({ skillId }) => {
+        const result = await readInstalledSkill(service.db, owner, task.threadId, skillId);
+        // 真正读到方法才算「使用」一次（全局累计，供技能市场卡片展示）。
+        if (!("error" in result)) await recordSkillUsage(service.db, skillId);
+        return result;
+      },
     ),
     tool(
       "use_connection",

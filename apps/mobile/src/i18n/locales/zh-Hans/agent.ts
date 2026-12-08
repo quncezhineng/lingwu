@@ -305,6 +305,292 @@ const agent = {
   "agent.templateWeeklyMoversDescription": "逐只解释涨跌归因，区分行业共振、公司事件与资金行为。",
   "agent.templateWeeklyMoversPrompt":
     "整理我自选股的本周异动：逐只解释涨跌原因，区分行业共振、公司事件和资金行为，标出需要继续跟踪的标的与关键价位，最后给出一页复盘小结。请先让我提供自选列表。",
+  "agent.templateInsiderTradesTitle": "追踪内部人与高管交易",
+  "agent.templateInsiderTradesDescription":
+    "看高管与主要股东的增减持，判断内部人对自家股票的信心。",
+  "agent.templateInsiderTradesPrompt":
+    "追踪目标公司内部人与高管的交易：整理近期高管与主要股东的增减持记录、成交价格与规模，结合公司业绩与股价位置判断这些交易的信号意义，并标注最值得关注的时点。请先询问公司名称或代码。",
+  "agent.templateBuybackTitle": "评估回购与股东回报",
+  "agent.templateBuybackDescription": "比较回购力度、分红与股本变化，判断股东回报是否可持续。",
+  "agent.templateBuybackPrompt":
+    "评估目标公司的股东回报：比较回购金额与分红规模、回购价格与执行进度、股本摊薄与注销情况，结合自由现金流判断回报的可持续性，并说明回购是否真正增厚每股价值。请先询问公司名称或代码。",
+  "agent.templateSupplyChainTitle": "排查供应链与产能瓶颈",
+  "agent.templateSupplyChainDescription":
+    "追踪上游供给、产能利用率与交付周期，定位瓶颈和受益环节。",
+  "agent.templateSupplyChainPrompt":
+    "排查目标公司的供应链与产能：梳理关键原材料与零部件供给、产能利用率、库存与交付周期，识别可能的瓶颈与替代方案，并判断哪些上下游环节最受益或最承压。请先询问公司名称或产业链范围。",
+  "agent.templateCustomerConcentrationTitle": "分析客户集中度风险",
+  "agent.templateCustomerConcentrationDescription":
+    "看前五大客户占比与合同期限，评估大客户流失的冲击。",
+  "agent.templateCustomerConcentrationPrompt":
+    "分析目标公司的客户结构：计算前五大客户的收入占比、合同期限与续约情况，评估单一客户流失对营收和利润的冲击，并对比同业的客户分散程度。请先询问公司名称或代码。",
+  "agent.templateGoodwillTitle": "检查商誉与减值风险",
+  "agent.templateGoodwillDescription": "看商誉占净资产比重、并购标的业绩承诺，预警减值压力。",
+  "agent.templateGoodwillPrompt":
+    "检查目标公司的商誉与减值风险：梳理历史并购形成的商誉规模、占净资产比重、被并购标的的业绩承诺完成情况与经营现状，判断是否存在减值压力，并列出需要重点核实的科目。请先询问公司名称或代码。",
+  "agent.templateInventoryTitle": "审视存货与周转效率",
+  "agent.templateInventoryDescription": "看存货结构、周转天数与跌价准备，识别滞销与减值隐患。",
+  "agent.templateInventoryPrompt":
+    "审视目标公司的存货质量：分析存货结构与增速、存货周转天数变化、跌价准备计提是否充分，判断是否存在滞销或减值隐患，并结合行业景气度解释变化原因。请先询问公司名称或代码。",
+  "agent.templateWorkingCapitalTitle": "拆解营运资金与现金周期",
+  "agent.templateWorkingCapitalDescription":
+    "用应收、应付和存货天数还原现金周期，看利润是否变成真金白银。",
+  "agent.templateWorkingCapitalPrompt":
+    "拆解目标公司的营运资金：计算应收账款、应付账款与存货周转天数，还原现金转换周期，判断利润能否转化为经营现金流，并指出占用资金最多的环节与改善空间。请先询问公司名称或代码。",
+  "agent.templateCapexTitle": "评估资本开支与回报",
+  "agent.templateCapexDescription": "追踪资本开支节奏、在建工程与投产计划，算清投入产出。",
+  "agent.templateCapexPrompt":
+    "评估目标公司的资本开支：梳理近年资本开支节奏、在建工程进度与未来投产计划，计算资本回报率与折旧影响，判断扩张是否带来相匹配的收益，并提示过度投资的风险。请先询问公司名称或代码。",
+  "agent.templateSegmentTitle": "按分部拆解营收与利润",
+  "agent.templateSegmentDescription": "分业务看收入、毛利与增速，找到真正贡献利润的那块。",
+  "agent.templateSegmentPrompt":
+    "按分部拆解目标公司的经营：分别分析各业务板块的收入、毛利率、增速与利润率，识别真正贡献利润的核心业务与拖累项，并判断资源应该往哪个方向倾斜。请先询问公司名称或代码。",
+  "agent.templateGovernanceTitle": "评估公司治理结构",
+  "agent.templateGovernanceDescription": "看股权结构、董事会独立性与激励机制，判断治理是否可靠。",
+  "agent.templateGovernancePrompt":
+    "评估目标公司的治理结构：分析股权集中度、董事会独立性与专业背景、激励机制与信息披露质量，识别关联交易和内部控制上的隐患，并给出治理层面的关注要点。请先询问公司名称或代码。",
+  "agent.templateManagementTitle": "评估管理层与执行力",
+  "agent.templateManagementDescription": "对照历史承诺与实际兑现，判断管理层是否可信、能否执行。",
+  "agent.templateManagementPrompt":
+    "评估目标公司管理层：对照历史业绩指引与承诺的实际兑现情况，分析管理层的战略清晰度、执行能力与资本配置记录，并指出需要持续观察的管理信号。请先询问公司名称或代码。",
+  "agent.templateRelatedPartyTitle": "排查关联交易与利益输送",
+  "agent.templateRelatedPartyDescription": "梳理关联方与交易定价，识别可能的利益输送和利润调节。",
+  "agent.templateRelatedPartyPrompt":
+    "排查目标公司的关联交易：梳理主要关联方与交易类型、定价方式与交易规模，识别可能存在利益输送或利润调节的环节，并对比同业判断交易是否公允。请先询问公司名称或代码。",
+  "agent.templateTaxTitle": "分析税负与递延税项",
+  "agent.templateTaxDescription": "看实际税率、税收优惠与递延税资产，评估盈利质量。",
+  "agent.templateTaxPrompt":
+    "分析目标公司的税务情况：比较名义税率与实际税率、梳理税收优惠与递延所得税资产，判断利润中有多少依赖政策红利或一次性因素，并评估税务风险。请先询问公司名称或代码。",
+  "agent.templateLeaseTitle": "检查租赁与表外负债",
+  "agent.templateLeaseDescription": "把经营租赁、担保和或有负债还原进报表，看清真实杠杆。",
+  "agent.templateLeasePrompt":
+    "检查目标公司的表外负债：梳理租赁负债、对外担保、或有负债与承诺事项，尽量还原调整后的真实杠杆水平，并评估这些义务对未来现金流的影响。请先询问公司名称或代码。",
+  "agent.templatePensionTitle": "评估养老金与员工福利负担",
+  "agent.templatePensionDescription": "看养老金缺口、福利承诺与人口结构，判断长期成本压力。",
+  "agent.templatePensionPrompt":
+    "评估目标公司的养老金与员工福利：梳理养老金资产与负债缺口、折现率假设和未来支付承诺，判断长期成本压力与潜在的利润影响，并对比同业的福利负担。请先询问公司名称或代码。",
+  "agent.templateMergerTitle": "分析一桩并购交易",
+  "agent.templateMergerDescription": "看对价、协同假设与整合风险，判断并购是增值还是摊薄。",
+  "agent.templateMergerPrompt":
+    "分析一桩并购交易：梳理交易对价与支付方式、协同效应的关键假设、商誉与整合风险，判断这笔交易对每股收益和股东价值是增厚还是摊薄，并列出需要跟踪的整合指标。请先让我提供交易信息。",
+  "agent.templateSpinoffTitle": "评估分拆与业务剥离",
+  "agent.templateSpinoffDescription": "看分拆主体的估值、独立前景与母公司剩余资产，寻找错配机会。",
+  "agent.templateSpinoffPrompt":
+    "评估一次分拆或业务剥离：分析被分拆主体的独立估值与前景、母公司的剩余资产与债务安排，判断分拆后是否存在价值错配或释放机会，并说明触发价值兑现的条件。请先让我提供分拆信息。",
+  "agent.templateShortInterestTitle": "追踪空头与融券变化",
+  "agent.templateShortInterestDescription": "看空头持仓、融券余额与借券成本，评估多空博弈强度。",
+  "agent.templateShortInterestPrompt":
+    "追踪目标公司的空头情况：整理空头持仓比例、融券余额与借券成本变化，结合股价、成交量与机构观点，评估多空博弈的强度，并指出空头回补可能带来的风险点。请先询问公司名称或代码。",
+  "agent.templateOptionsTitle": "用期权数据读市场预期",
+  "agent.templateOptionsDescription": "看隐含波动率、期权持仓与多空比，判断市场的担忧与预期。",
+  "agent.templateOptionsPrompt":
+    "用期权数据解读市场对目标标的的预期：分析隐含波动率与历史波动率之差、期权持仓分布、看跌看涨比率和关键行权价，判断市场的主要担忧与预期方向，并提示重大事件前后的波动风险。请先询问标的代码。",
+  "agent.templateEsgTitle": "评估 ESG 与可持续风险",
+  "agent.templateEsgDescription": "从环境、社会与治理三个维度筛查风险，识别长期隐患。",
+  "agent.templateEsgPrompt":
+    "评估目标公司的 ESG 表现：从环境、社会责任与公司治理三个维度梳理关键指标与争议事件，识别可能影响长期经营的隐患，并说明哪些 ESG 风险最值得优先跟踪。请先询问公司名称或代码。",
+  "agent.templateRegulationTitle": "排查监管与合规风险",
+  "agent.templateRegulationDescription": "梳理所处行业的监管框架与调查，评估政策变化的冲击。",
+  "agent.templateRegulationPrompt":
+    "排查目标公司的监管与合规风险：梳理所处行业的监管框架、正在进行的调查或处罚、牌照与资质要求，评估政策变化对业务和估值的影响，并列出需要持续跟踪的监管信号。请先询问公司名称或代码。",
+  "agent.templateAntitrustTitle": "评估反垄断与竞争审查",
+  "agent.templateAntitrustDescription": "看市场份额、集中度与在审案件，判断反垄断风险的量级。",
+  "agent.templateAntitrustPrompt":
+    "评估目标公司的反垄断风险：分析其市场份额与行业集中度、正在进行的反垄断审查或诉讼、可能的救济措施，判断对业绩和估值的潜在影响，并说明需要跟踪的进展节点。请先询问公司名称或代码。",
+  "agent.templateGeoRiskTitle": "评估地缘政治敞口",
+  "agent.templateGeoRiskDescription": "看收入地域分布、供应链与政策依赖，量化地缘风险敞口。",
+  "agent.templateGeoRiskPrompt":
+    "评估目标公司的地缘政治敞口：梳理收入与产能的地域分布、关键市场的政策依赖、供应链的跨境暴露，量化地缘冲突或政策变化可能带来的影响，并给出可跟踪的风险指标。请先询问公司名称或代码。",
+  "agent.templateSanctionsTitle": "排查出口管制与制裁影响",
+  "agent.templateSanctionsDescription": "看对出口管制清单与制裁名单的暴露，评估业务受限风险。",
+  "agent.templateSanctionsPrompt":
+    "排查目标公司的出口管制与制裁风险：梳理其产品、技术与客户对相关管制清单和制裁名单的暴露程度，评估潜在的业务受限、许可要求与替代方案，并说明需要跟踪的政策变化。请先询问公司名称或代码。",
+  "agent.templateCommodityTitle": "分析大宗商品价格传导",
+  "agent.templateCommodityDescription": "做原材料价格敏感度分析，找出受益与受损的标的方向。",
+  "agent.templateCommodityPrompt":
+    "分析大宗商品价格对相关标的的传导：测算主要原材料或产品价格变动对收入、成本和毛利的影响，识别受益与受损的方向，并给出需要跟踪的价格区间和关键假设。请先询问行业或标的。",
+  "agent.templateEnergyCostTitle": "评估能源成本影响",
+  "agent.templateEnergyCostDescription": "看电价、油价与能耗结构，测算成本变化对利润率的影响。",
+  "agent.templateEnergyCostPrompt":
+    "评估能源成本对目标公司的影响：梳理其电力、燃料与能耗结构，测算电价或油价变动对成本与利润率的影响，并对比同业判断相对竞争力。请先询问公司名称或代码。",
+  "agent.templateFreightTitle": "跟踪运价与物流成本",
+  "agent.templateFreightDescription": "看运价指数、航线与库存布局，判断物流成本的变化趋势。",
+  "agent.templateFreightPrompt":
+    "跟踪运价与物流成本的变化：整理主要运价指数、航线供需与库存布局，评估物流成本对相关行业盈利的影响，并找出对运价最敏感的方向。请先询问行业或标的。",
+  "agent.templateCreditSpreadTitle": "盯住信用利差与融资成本",
+  "agent.templateCreditSpreadDescription": "看信用利差、评级与融资成本变化，预警信用风险。",
+  "agent.templateCreditSpreadPrompt":
+    "盯住信用市场的变化：整理目标标的或所在行业的信用利差、评级变动与融资成本走势，评估再融资压力和信用风险，并指出利差走阔最可能冲击的环节。请先询问标的或行业。",
+  "agent.templateDefaultTitle": "排查债务违约风险",
+  "agent.templateDefaultDescription": "看债务到期结构、现金覆盖与担保，评估短期偿付压力。",
+  "agent.templateDefaultPrompt":
+    "排查目标公司的债务违约风险：梳理债务到期结构、现金与经营现金流对利息和本金的覆盖、抵押担保情况，评估短期偿付压力，并列出触发违约的临界条件。请先询问公司名称或代码。",
+  "agent.templateLiquidityRiskTitle": "评估流动性与资金链",
+  "agent.templateLiquidityRiskDescription": "看现金、授信与资金占用，判断资金链是否紧绷。",
+  "agent.templateLiquidityRiskPrompt":
+    "评估目标公司的流动性：分析现金及等价物、未使用授信额度、资金占用与短期负债，判断资金链的松紧程度和潜在缺口，并对比同业的流动性水平。请先询问公司名称或代码。",
+  "agent.templateRefinancingTitle": "评估再融资压力",
+  "agent.templateRefinancingDescription": "看到期债务、融资渠道与利率变化，判断再融资难度。",
+  "agent.templateRefinancingPrompt":
+    "评估目标公司的再融资压力：梳理未来一段时间的到期债务、可用融资渠道与成本变化，判断在利率波动下的再融资难度，并给出应对建议与观察指标。请先询问公司名称或代码。",
+  "agent.templateReitTitle": "分析 REITs 与租金收益",
+  "agent.templateReitDescription": "看出租率、租金与分红率，评估不动产资产的现金流质量。",
+  "agent.templateReitPrompt":
+    "分析一只 REITs 或不动产资产：梳理物业类型、出租率、租金水平与续约情况，计算分红率与现金流质量，评估利率变化对估值的影响并给出结论。请先询问标的。",
+  "agent.templateFundDiscountTitle": "分析基金折溢价机会",
+  "agent.templateFundDiscountDescription":
+    "看封闭式或场内基金的折溢价、流动性与到期日，寻找套利空间。",
+  "agent.templateFundDiscountPrompt":
+    "分析一只场内或封闭式基金的折溢价：计算当前折溢价率、历史区间与到期安排，评估流动性与套利成本，判断是否存在可把握的折价买入机会，并说明风险。请先询问标的代码。",
+  "agent.templateQdiiTitle": "规划 QDII 与跨境配置",
+  "agent.templateQdiiDescription": "看额度、费率、跟踪标的与汇率，选择更合适的跨境工具。",
+  "agent.templateQdiiPrompt":
+    "帮我规划跨境配置：对比可用的 QDII 产品或跨境 ETF 的额度、费率、跟踪标的与汇率影响，结合我的配置目标，给出更适合的产品选择与注意事项。请先询问我的配置需求。",
+  "agent.templateGoldTitle": "分析黄金与避险配置",
+  "agent.templateGoldDescription": "看实际利率、美元与避险需求，判断黄金的配置价值。",
+  "agent.templateGoldPrompt":
+    "分析黄金的配置价值：结合实际利率、美元走势、通胀预期与避险需求，判断当前环境下黄金的配置意义，并对比黄金 ETF、实物与相关股票等不同工具的差异。请先询问我的配置目标。",
+  "agent.templateCryptoTitle": "研究加密资产与相关标的",
+  "agent.templateCryptoDescription": "看链上数据、资金流向与合规进展，评估加密资产风险收益。",
+  "agent.templateCryptoPrompt":
+    "研究加密资产或相关上市公司：梳理链上活跃度、资金流向、监管合规进展与估值方法，评估其风险收益特征，并说明需要注意的监管与流动性风险。请先询问我想研究的方向。",
+  "agent.templateAiChainTitle": "梳理 AI 产业链机会",
+  "agent.templateAiChainDescription": "从算力、模型到应用分层拆解，定位受益环节与真实需求。",
+  "agent.templateAiChainPrompt":
+    "梳理 AI 产业链的投资机会：从算力、芯片、模型到应用分层拆解，识别各环节的竞争格局与受益程度，区分真实需求与概念炒作，并筛选值得深入研究的公司。请先询问我想聚焦的环节。",
+  "agent.templateSemiconductorTitle": "跟踪半导体行业周期",
+  "agent.templateSemiconductorDescription": "看库存、稼动率、价格与资本开支，判断周期所处位置。",
+  "agent.templateSemiconductorPrompt":
+    "跟踪半导体行业的周期位置：整理库存水平、晶圆厂稼动率、芯片价格与资本开支计划，结合下游需求判断当前处于周期的哪个阶段，并筛选有望率先复苏的方向。请先询问我想聚焦的细分领域。",
+  "agent.templateNewEnergyTitle": "分析新能源产业链供需",
+  "agent.templateNewEnergyDescription": "看产能、价格、需求与政策，判断过剩与紧缺环节。",
+  "agent.templateNewEnergyPrompt":
+    "分析新能源产业链的供需格局：梳理各环节的产能扩张、产品价格、终端需求与政策支持，判断哪些环节过剩、哪些紧缺，并找出盈利有望改善的方向。请先询问我想聚焦的环节。",
+  "agent.templatePharmaTitle": "评估医药研发管线",
+  "agent.templatePharmaDescription": "看管线进度、临床数据与专利期限，判断研发价值与风险。",
+  "agent.templatePharmaPrompt":
+    "评估一家医药公司的研发管线：梳理核心在研品种的临床阶段、关键数据、适应症与竞争格局，评估专利期限与商业化前景，并指出数据读出和审批等关键节点。请先询问公司名称或代码。",
+  "agent.templateBankQualityTitle": "分析银行资产质量",
+  "agent.templateBankQualityDescription": "看不良率、拨备与净息差，评估银行的真实风险敞口。",
+  "agent.templateBankQualityPrompt":
+    "分析一家银行的资产质量：梳理不良贷款率、关注类贷款、拨备覆盖率与净息差变化，结合信贷投放结构评估潜在风险敞口，并对比同业判断经营稳健度。请先询问银行名称或代码。",
+  "agent.templateInsuranceTitle": "评估保险公司与浮存金",
+  "agent.templateInsuranceDescription": "看保费增长、投资端与浮存金成本，判断承保与投资质量。",
+  "agent.templateInsurancePrompt":
+    "评估一家保险公司：分析保费增长与承保利润、投资端收益与资产配置、浮存金规模与成本，判断承保和投资两端的质量，并指出利率变化的影响。请先询问公司名称或代码。",
+  "agent.templateBrokerTitle": "分析券商与市场活跃度",
+  "agent.templateBrokerDescription": "看成交额、两融余额与自营收益，判断券商盈利弹性。",
+  "agent.templateBrokerPrompt":
+    "分析券商板块的经营与弹性：梳理市场成交额、两融余额、投行与自营业务收入，判断券商业绩对市场活跃度的敏感度，并找出弹性最大的方向。请先询问我想聚焦的业务。",
+  "agent.templateConsumerTrendTitle": "跟踪消费趋势与需求变化",
+  "agent.templateConsumerTrendDescription": "看社零、客流与客单价，判断消费复苏与结构变化。",
+  "agent.templateConsumerTrendPrompt":
+    "跟踪消费趋势：整理社会消费品零售、客流与客单价、品类结构变化等数据，判断消费复苏的力度与结构变化，并找出需求最确定的方向与相关标的。请先询问我想聚焦的品类。",
+  "agent.templateEcommerceTitle": "分析电商增长与盈利质量",
+  "agent.templateEcommerceDescription": "看 GMV、用户增长与货币化率，评估增长是否可持续。",
+  "agent.templateEcommercePrompt":
+    "分析一家电商平台：梳理 GMV 与订单量、活跃用户与留存、货币化率与补贴力度，判断增长的可持续性和盈利质量，并对比同业的竞争地位。请先询问公司名称或代码。",
+  "agent.templateSubscriptionTitle": "评估订阅业务的留存",
+  "agent.templateSubscriptionDescription": "看续费率、获客成本与 ARPU，判断订阅模式是否健康。",
+  "agent.templateSubscriptionPrompt":
+    "评估一家订阅制公司：分析续费率与流失率、获客成本与回收周期、ARPU 与升级路径，判断订阅模式是否健康可持续，并指出最关键的运营指标。请先询问公司名称或代码。",
+  "agent.templateUnitEconomicsTitle": "拆解单位经济模型",
+  "agent.templateUnitEconomicsDescription": "算清单客收入、成本与回收期，判断规模化后是否更赚钱。",
+  "agent.templateUnitEconomicsPrompt":
+    "拆解目标公司的单位经济模型：计算单笔订单或单个客户的收入、可变成本、毛利与获客成本，评估回收周期，并判断随着规模扩大单位经济是否改善。请先询问公司名称或业务。",
+  "agent.templatePricingPowerTitle": "验证公司定价权",
+  "agent.templatePricingPowerDescription": "看历史提价与毛利率走势，判断能否把成本压力转嫁出去。",
+  "agent.templatePricingPowerPrompt":
+    "验证目标公司的定价权：梳理历史提价幅度与毛利率走势、与客户和供应商的议价能力，判断它能否把成本上涨转嫁出去，并对比同业给出结论。请先询问公司名称或代码。",
+  "agent.templateMarketShareTitle": "追踪市场份额变化",
+  "agent.templateMarketShareDescription": "看出货量、渠道与竞品动作，判断份额是升是降。",
+  "agent.templateMarketSharePrompt":
+    "追踪目标公司的市场份额：整理其出货量、收入份额与渠道变化，对比主要竞争对手的动作，判断份额趋势是扩张还是流失，并说明背后的驱动因素。请先询问公司名称或行业。",
+  "agent.templateTamTitle": "测算市场空间与渗透率",
+  "agent.templateTamDescription": "自下而上测算 TAM，评估渗透率提升的弹性和时间。",
+  "agent.templateTamPrompt":
+    "测算目标公司所处市场的空间：用自下而上和自上而下两种方式估算总市场容量，评估当前渗透率与提升空间，并判断增长兑现需要的时间和关键前提。请先询问公司名称或行业。",
+  "agent.templateCompetitionTitle": "梳理行业竞争格局",
+  "agent.templateCompetitionDescription": "看集中度、进入壁垒与竞品策略，判断格局是改善还是恶化。",
+  "agent.templateCompetitionPrompt":
+    "梳理目标行业的竞争格局：分析行业集中度、进入与退出壁垒、主要玩家的策略与产能行为，判断格局是在改善还是恶化，并识别最可能受益或受损的公司。请先询问行业或标的。",
+  "agent.templateSecondCurveTitle": "评估第二增长曲线",
+  "agent.templateSecondCurveDescription": "看新业务的收入占比与增速，判断能否接棒旧业务。",
+  "agent.templateSecondCurvePrompt":
+    "评估目标公司的第二增长曲线：梳理新业务的收入占比、增速与盈利能力、所需投入与竞争地位，判断它能否接棒成为新的增长引擎，并指出需要验证的关键指标。请先询问公司名称或代码。",
+  "agent.templateTurnaroundTitle": "判断困境反转机会",
+  "agent.templateTurnaroundDescription": "看基本面拐点、现金流与催化剂，判断反转是否真实可信。",
+  "agent.templateTurnaroundPrompt":
+    "判断一个困境反转的标的：梳理其陷入困境的原因、当前基本面的边际变化、现金流与资产负债表能否支撑到拐点，识别反转的催化剂，并区分真反转与假反弹。请先询问标的。",
+  "agent.templateSmallCapTitle": "评估小盘股流动性与风险",
+  "agent.templateSmallCapDescription": "看成交额、自由流通市值与股东结构，判断流动性和波动风险。",
+  "agent.templateSmallCapPrompt":
+    "评估一只小盘股的流动性与风险：分析日均成交额、自由流通市值、股东结构与解禁安排，判断买卖冲击成本和波动风险，并给出仓位和进出节奏的建议。请先询问标的代码。",
+  "agent.templateDividendGrowthTitle": "筛选股息持续增长的标的",
+  "agent.templateDividendGrowthDescription": "看分红连续性与增长，筛选能长期提升股息的稳健公司。",
+  "agent.templateDividendGrowthPrompt":
+    "筛选股息持续增长的标的：比较分红的连续性与增长率、派息率与自由现金流覆盖、盈利稳定性，排除靠举债分红的公司，并排出候选清单并说明取舍。请先询问我的筛选偏好。",
+  "agent.templateValueTrapTitle": "识别价值陷阱",
+  "agent.templateValueTrapDescription": "看便宜背后的原因，判断低估值是机会还是持续恶化的信号。",
+  "agent.templateValueTrapPrompt":
+    "帮我识别价值陷阱：针对低估值标的，分析其便宜背后的原因，检查盈利趋势、行业格局与资产负债表，判断是暂时被低估还是长期恶化，并给出规避或参与的条件。请先询问我关注的标的。",
+  "agent.templateQualityGrowthTitle": "筛选高质量成长股",
+  "agent.templateQualityGrowthDescription":
+    "用增长、盈利质量与再投资回报，筛选经得起时间的成长标的。",
+  "agent.templateQualityGrowthPrompt":
+    "筛选高质量成长股：用营收与利润增速、ROE 与现金流质量、再投资回报率和资产负债结构等条件综合筛选，说明每只标的入选的理由，并指出最需要验证的风险点。请先询问我的筛选偏好。",
+  "agent.templateMomentumTitle": "分析动量与趋势强度",
+  "agent.templateMomentumDescription": "看价格与相对强度，判断哪些标的处于趋势中且尚未过热。",
+  "agent.templateMomentumPrompt":
+    "分析动量与趋势：计算目标标的的绝对动量与相对强度、与均线的关系以及近期回撤，识别处于上升趋势且尚未过热的标的，并提示动量反转的风险。请先询问我想分析的标的范围。",
+  "agent.templateFactorExposureTitle": "分析组合因子暴露",
+  "agent.templateFactorExposureDescription": "看价值、成长、质量与动量因子，找出组合的隐性押注。",
+  "agent.templateFactorExposurePrompt":
+    "分析我组合的因子暴露：评估在价值、成长、质量、动量和规模上的暴露程度，找出隐性押注与集中风险，并对比基准说明偏离来源。请先让我提供持仓。",
+  "agent.templateAttributionTitle": "做一次业绩归因",
+  "agent.templateAttributionDescription": "拆解收益来自选股、行业还是时机，定位贡献与拖累。",
+  "agent.templateAttributionPrompt":
+    "帮我的组合做业绩归因：拆解收益来源，区分选股、行业配置和时机选择各自的贡献，找出主要贡献者与拖累项，并给出改进方向。请先让我提供持仓与区间收益。",
+  "agent.templateRebalanceTitle": "制定组合再平衡方案",
+  "agent.templateRebalanceDescription": "看偏离度、成本与税负，给出兼顾纪律和成本的调仓方案。",
+  "agent.templateRebalancePrompt":
+    "帮我制定组合再平衡方案：分析当前权重与目标权重的偏离度、交易成本与潜在税负，给出兼顾纪律与成本的调仓步骤，并说明再平衡的触发条件和频率。请先让我提供当前持仓与目标配置。",
+  "agent.templateDrawdownControlTitle": "设计回撤控制方案",
+  "agent.templateDrawdownControlDescription": "看历史回撤与相关性，设计止损、对冲与仓位纪律。",
+  "agent.templateDrawdownControlPrompt":
+    "帮我设计回撤控制方案：分析组合的历史回撤特征、持仓相关性与风险集中点，设计止损规则、对冲手段与仓位纪律，并说明在极端行情下的应对步骤。请先让我提供持仓。",
+  "agent.templateCurrencyHedgeTitle": "规划汇率对冲策略",
+  "agent.templateCurrencyHedgeDescription": "看外币敞口与成本，评估是否需要对冲以及如何对冲。",
+  "agent.templateCurrencyHedgePrompt":
+    "帮我规划汇率对冲：梳理我的外币资产与负债敞口、对冲成本与可选工具，评估是否需要对冲以及合适的比例，并说明对冲后的收益与风险变化。请先让我提供持仓与币种敞口。",
+  "agent.templateTaxEfficiencyTitle": "优化投资税负",
+  "agent.templateTaxEfficiencyDescription": "看分红税、资本利得与账户安排，降低长期税负成本。",
+  "agent.templateTaxEfficiencyPrompt":
+    "帮我在合规前提下优化投资税负：分析现有持仓的分红税、资本利得和账户安排的税务影响，给出降低税负、提升税后收益的思路，并说明各自的适用条件。请先让我提供持仓与所在市场。",
+  "agent.templateSentimentTitle": "跟踪舆情与市场情绪",
+  "agent.templateSentimentDescription": "看社交媒体、讨论热度与资金情绪，识别过热与冷落。",
+  "agent.templateSentimentPrompt":
+    "跟踪目标标的的舆情与市场情绪：整理社交媒体的讨论热度、正负面倾向与资金情绪指标，判断市场情绪处于过热还是冷落，并提示情绪反转的风险。请先询问标的。",
+  "agent.templateEarningsPreviewTitle": "做一份财报前瞻",
+  "agent.templateEarningsPreviewDescription": "汇总预期、关键变量与历史表现，提前设定关注重点。",
+  "agent.templateEarningsPreviewPrompt":
+    "为目标公司做一份财报前瞻：汇总市场对营收与利润的预期、最关键的变量与历史季节性，列出本次财报最值得关注的科目和潜在预期差，并说明不同结果可能的市场反应。请先询问公司名称或代码。",
+  "agent.templateGuidanceTitle": "跟踪管理层指引变化",
+  "agent.templateGuidanceDescription": "对比历次指引的调整方向，判断景气度与经营信心变化。",
+  "agent.templateGuidancePrompt":
+    "跟踪目标公司管理层的业绩指引变化：对比历次指引的调整方向与幅度，结合行业景气度判断经营信心的变化，并说明哪些指引最值得关注、被下调时意味着什么。请先询问公司名称或代码。",
+  "agent.templateBacktestTitle": "回测一个交易想法",
+  "agent.templateBacktestDescription": "用历史数据检验规则的有效性，警惕过拟合与幸存者偏差。",
+  "agent.templateBacktestPrompt":
+    "帮我回测一个交易想法：明确入场、出场和仓位规则，用历史数据检验其收益、回撤与胜率，说明测试口径和数据来源，并提醒过拟合、幸存者偏差等常见陷阱。请先让我描述交易规则。",
+  "agent.templateIndexInclusionTitle": "分析指数纳入与调仓影响",
+  "agent.templateIndexInclusionDescription": "看纳入或剔除指数带来的被动资金流动，评估短期冲击。",
+  "agent.templateIndexInclusionPrompt":
+    "分析指数调整的影响：梳理相关标的被纳入或剔除指数的可能性和时间表，估算被动资金的流入流出规模及对流动性的影响，并评估事件前后的交易机会与风险。请先询问标的或指数范围。",
+  "agent.templatePositionSizingTitle": "规划仓位与风险预算",
+  "agent.templatePositionSizingDescription": "按风险贡献分配仓位，避免单一标的或行业过度集中。",
+  "agent.templatePositionSizingPrompt":
+    "帮我规划仓位与风险预算：按波动率和风险贡献为各持仓分配权重，避免单一标的或行业过度集中，给出建仓与加减仓的节奏，并说明最大回撤的容忍度。请先让我提供持仓与风险偏好。",
   "agent.ideasForYou": "来自你关注的线索",
   "agent.ideaSuggestions": "投研灵感",
   "agent.tplIdeaStockTitle": "深度研究一只股票",
@@ -568,6 +854,8 @@ const agent = {
   "agent.hubConnectorCode": "授权码",
   "agent.hubConnectorUrl": "个人地址",
   "agent.hubConnectorConnect": "连接",
+  "agent.hubConnectorUpdate": "更新连接",
+  "agent.hubConnectorKeyHint": "已保存的 Key 仅显示前后几位，直接在框内输入新的 Key 即可替换。",
   "agent.hubConnectorDisconnect": "断开连接",
   "agent.hubSkillCategoryMarketMacro": "市场与宏观",
   "agent.hubSkillCategoryCompanyFundamentals": "公司与财报",
@@ -642,6 +930,9 @@ const agent = {
   "agent.marketMineEmptyDetail": "在智能体详情页点击「公开」，公开后的智能体会出现在这里。",
   "agent.hubSearchAgents": "搜索智能体",
   "agent.hubAgentCount": "{count} 个智能体",
+  /** 市场卡片右上角的全局使用/导入次数（技能与连接器共用前者，智能体用后者）。 */
+  "agent.cardUsageCount": "{count} 次使用",
+  "agent.cardImportCount": "{count} 次导入",
   "agent.hubAgentNoMatchTitle": "没有找到匹配的智能体",
   "agent.marketCategoryMarketAnalysis": "市场分析",
   "agent.marketCategoryValuationModeling": "估值建模",
