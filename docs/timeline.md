@@ -5,6 +5,25 @@
 
 ## 变更记录
 
+### 2026-12-08 · Render 蓝图 API 地址改为自定义域名 api.lingwu.xyz
+
+**背景**
+
+云端环境的对外 API 地址要换成自定义域名 `https://api.lingwu.xyz`。
+
+**处理**
+
+- [render.yaml](../render.yaml)：
+  - `lingwu-api` 的 `PUBLIC_API_URL`：由 `fromService` 派生 `RENDER_EXTERNAL_URL` 改为固定 `https://api.lingwu.xyz`（同 `PUBLIC_WEB_URL` 的道理——fromService 只会得到默认的 `lingwu-api.onrender.com`，每次蓝图同步都会重置回去）。
+  - `lingwu-web` 的 `EXPO_PUBLIC_API_URL`：同样固定为 `https://api.lingwu.xyz`，与 API 地址保持一致。
+
+**说明（需手动同步的外部配置）**
+
+- 在 Render 控制台给 `lingwu-api` 绑定自定义域名 `api.lingwu.xyz`（配好 DNS 与证书）。
+- Google Cloud 控制台的 OAuth 客户端，重定向 URI 需加上 `https://api.lingwu.xyz/api/google/callback`（映射自 `PUBLIC_API_URL`）。
+- CORS：`ALLOWED_ORIGINS` 已含前端域名 `app.lingwu.xyz`，且 `app.ts` 会自动放行 `PUBLIC_API_URL` 的 origin，无需再改。
+- 原生 App 打包用的 [eas.json](../apps/mobile/eas.json) 三个 profile 仍指向 `lingwu-api.onrender.com`，与网页端无关；上架原生 App 前需另行处理。
+
 ### 2026-12-08 · 修复「继续未完成会话」触发的 400（悬空 tool_calls）
 
 **背景**

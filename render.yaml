@@ -122,11 +122,14 @@ services:
         value: https://api.open.invstbot.com
       - key: FINANCEDB_API_KEY
         sync: false
+      # 固定写成自定义 API 域名，而不是 fromService 派生 RENDER_EXTERNAL_URL：
+      # 后者永远是默认的 lingwu-api.onrender.com，绑定自定义域名后不会变，
+      # 每次蓝图同步都会把这里重置回默认域名（同下方 PUBLIC_WEB_URL 的道理）。
+      # 该值决定服务端自知的对外地址：Google OAuth 回调
+      #（<PUBLIC_API_URL>/api/google/callback，换域名后需在 Google 控制台同步注册新地址）、
+      # 应用连接器回调，以及 CORS 自动放行的 origin。改域名只需改这一处。
       - key: PUBLIC_API_URL
-        fromService:
-          name: lingwu-api
-          type: web
-          envVarKey: RENDER_EXTERNAL_URL
+        value: https://api.lingwu.xyz
       # 分享链接等面向收件人的地址使用前端域名（lingwu-web），而不是 API 域名。
       # 固定写成自定义前端域名，而不是 fromService 派生 RENDER_EXTERNAL_URL：
       # 后者永远是默认的 lingwu-web.onrender.com，绑定自定义域名后不会变，
@@ -278,8 +281,9 @@ services:
         source: /*
         destination: /index.html
     envVars:
+      # 固定写成自定义 API 域名，而不是 fromService 派生 RENDER_EXTERNAL_URL：
+      # 后者永远是默认的 lingwu-api.onrender.com，绑定自定义域名后每次蓝图同步
+      # 都会被重置回默认域名（同上面 PUBLIC_API_URL 的道理）。该值在构建时内联进
+      # 前端产物，换域名后必须重新构建前端（上方 buildCommand 已带 --clear）。
       - key: EXPO_PUBLIC_API_URL
-        fromService:
-          name: lingwu-api
-          type: web
-          envVarKey: RENDER_EXTERNAL_URL
+        value: https://api.lingwu.xyz
