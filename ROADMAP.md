@@ -15,9 +15,11 @@ LingWu (灵悟) is a personal investment-research agent. It turns "research a st
 **Platform**
 
 - CopilotKit React Native chat and rich task/artifact cards on iOS, Android, and web.
+- Standard AG-UI server entry (`POST /api/ag-ui`, raw SSE) so any AG-UI-compatible client or harness can drive the runtime, independent of the native app.
+- Global usage counters for skill reads, connector tool calls, and agent imports (`/api/usage-counters`).
 - Server-owned jobs, plans, checkpoints, leases, retries, cancellation, and action receipts.
 - Multi-agent workspace: agent spaces (up to 20 agents), channels (2–10 members), an agent marketplace with cross-user sharing, and 8 built-in agent templates.
-- Skill library: 185 read-only built-in skills plus account-level custom Markdown skills.
+- Skill library: 249 read-only built-in skills (including nested skills) plus account-level custom Markdown skills.
 - Accounts: Supabase email sign-up/sign-in with OTP, standard JWT sessions, per-account audit logs, IP + account rate limiting, and per-account private workspaces. Falls back to a shared `LINGWU_ACCESS_KEY` when Supabase is unset.
 - Storage: records in Supabase Postgres, files in Supabase Storage, permanent conversation archive.
 - Computer runtime: optional Linux computer (terminal + filesystem, no networking) and an E2B Desktop provider for hosted sandboxes.

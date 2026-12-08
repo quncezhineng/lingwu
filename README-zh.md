@@ -24,7 +24,7 @@ Your personal investment research agent — with a browser, terminal, files, and
 
 ## 项目介绍
 
-LingWu（灵悟）是一款**个人投研智能体**，构建于一个通用智能体运行时之上。它把"研究一只股票"从一次问答，变成一条可以被查看、继续和复用的工作流：观察 → 记忆 → 分析 → 交付 → 跟踪。它将行情数据、组合跟踪、研究报告、长期记忆、持久化任务、常驻 Chromium 浏览器与可选的 Linux 工作区整合在一个应用里，运行自己的服务端、任务 Worker 与浏览器 Worker，源码以 MIT 协议开放，可检查、可修改。
+LingWu（灵悟）是一款**个人投研智能体**，构建于一个通用智能体运行时之上。它把"研究一只股票"从一次问答，变成一条可以被查看、继续和复用的工作流：观察 → 记忆 → 分析 → 交付 → 跟踪。它将行情数据、组合跟踪、研究报告、长期记忆、持久化任务、常驻 Chromium 浏览器与可选的 Linux 工作区整合在一个应用里，运行自己的服务端、任务 Worker 与浏览器 Worker，源码以 MIT 协议开放，可检查、可修改。其运行时同时通过标准 AG-UI 服务端入口（`POST /api/ag-ui`）对外暴露，任何兼容 AG-UI 的客户端或智能体框架都能驱动同一条工作流。
 
 它不只是聊天的股票机器人，而是一名带着行情、浏览器、文件、任务队列和长期记忆工作的投研助理。你可以让它每天生成市场简报、研究一个标的、导入并分析持仓、在价格或公开页面发生变化时提醒你，也可以让多个专业 Agent 围绕一个复杂问题分工、互相等待依赖，最后汇总成一份完整报告。
 
@@ -242,6 +242,7 @@ CopilotKit SDK 通过共享的 CopilotKit sink 将运行遥测发送到 PostHog�
 ```mermaid
 flowchart TD
   Client[Expo / React Native / Web] -->|AG-UI 与鉴权 API| API[Hono + CopilotKit runtime]
+  AGUI[任意兼容 AG-UI 的客户端] -->|POST /api/ag-ui| API
   API --> Tasks[持久化任务 Worker]
   API --> Threads[CopilotKit Intelligence 每种模式均必需]
   API --> Store[(PGlite 或 PostgreSQL)]

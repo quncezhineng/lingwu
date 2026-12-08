@@ -22,7 +22,7 @@ Built with CopilotKit React Native for iOS, Android, and web.
 
 ## What it is
 
-LingWu is a **personal investment research agent** built on a general-purpose agent runtime. It turns "research a stock" from a one-shot question into a reusable workflow: observe, remember, analyze, deliver, and track. It combines market data, portfolio tracking, research reports, long-term memory, durable jobs, persistent Chromium, and an optional Linux workspace in one application. It runs its own server, task worker, and browser worker; the source is inspectable and modifiable under the MIT license.
+LingWu is a **personal investment research agent** built on a general-purpose agent runtime. It turns "research a stock" from a one-shot question into a reusable workflow: observe, remember, analyze, deliver, and track. It combines market data, portfolio tracking, research reports, long-term memory, durable jobs, persistent Chromium, and an optional Linux workspace in one application. It runs its own server, task worker, and browser worker; the source is inspectable and modifiable under the MIT license. Its runtime is also reachable through a standard AG-UI server entry (`POST /api/ag-ui`), so any AG-UI-compatible client or agent harness can drive the same workflow.
 
 LingWu turns "research a stock" from a one-shot question into a workflow you can review, continue, and reuse. It is not a chat-only stock bot, but a research assistant that carries market data, a browser, files, a task queue, and long-term memory. Ask it to generate a daily market briefing, research a symbol, import and analyze a portfolio, alert you when a price or public page changes, or have several specialist agents divide a complex question, wait on each other's dependencies, and consolidate a full report.
 
@@ -240,6 +240,7 @@ The CopilotKit SDK sends runtime telemetry through the shared CopilotKit sink to
 ```mermaid
 flowchart TD
   Client[Expo / React Native / Web] -->|AG-UI and authenticated API| API[Hono + CopilotKit runtime]
+  AGUI[Any AG-UI-compatible client] -->|POST /api/ag-ui| API
   API --> Tasks[Durable task worker]
   API --> Threads[CopilotKit Intelligence required in every mode]
   API --> Store[(PGlite or PostgreSQL)]
