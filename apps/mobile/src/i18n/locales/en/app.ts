@@ -362,6 +362,8 @@ const app = {
   "preferences.contextDetailGlobal":
     "Your memory cards live here, covering all assistants and channels. You can view, edit, or remove them at any time.",
   "preferences.scopeAccount": "Account-wide",
+  // Memories keep living here after their assistant / channel is deleted.
+  "preferences.scopeUnassigned": "Unassigned",
   "preferences.deleteConfirmDetail": "LingWu will stop using this memory after deletion.",
   "preferences.emptyTitle": "No memories yet",
   "preferences.emptyDetail":

@@ -27,6 +27,7 @@ import { useAgentWorkspace } from "./agent-workspace";
 import { Text } from "./app-text";
 import { assistantMarkdown, isSafeAssistantUrl } from "./assistant-markdown";
 import { AssistantResponse } from "./assistant-response";
+import { taskHasDeletedOwner } from "./bot-resources";
 import { CardGrid } from "./card-grid";
 import { useChannels } from "./channels";
 import { fileTypeName } from "./file-kind";
@@ -612,9 +613,10 @@ export function AgentActivityScreen() {
   // 归属分类（Agent / 频道）：与「记忆」页同一套交互——点 chip 只看这一类，再点一次回到全部。
   const [owner, setOwner] = useState<string | null>(null);
   // 任务页只列一次性工作。监控任务由「自动化」页的规则代表。
-  const all = listedWorkTasks(data?.tasks ?? []).sort((a, b) =>
-    b.updatedAt.localeCompare(a.updatedAt),
-  );
+  // 归属的 Agent / 频道已被删除的任务一并隐藏，不再作为「账户级」条目留在列表里。
+  const all = listedWorkTasks(data?.tasks ?? [])
+    .filter((task) => !taskHasDeletedOwner(task, agents, channels))
+    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
   /** id → 分类名。Agent 用自己的 id，频道用频道 id，空串是「其它」。 */
   const ownerName = useMemo(() => {
     const map = new Map<string, string>();

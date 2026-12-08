@@ -1,9 +1,12 @@
 import { useEffect, useState } from "react";
 import { View } from "react-native";
 import { goalsEnabled } from "../../../packages/domain/src/features";
+import { useAgentSpace } from "./agent-space";
 import { AgentActivityScreen } from "./agent-ui";
 import { useAgentWorkspace } from "./agent-workspace";
 import { Text } from "./app-text";
+import { pruneDeletedOwners } from "./bot-resources";
+import { useChannels } from "./channels";
 import { HubTabs } from "./hub-tabs";
 import { useTranslation } from "./i18n";
 import { listedWorkTasks } from "./task-presentation";
@@ -22,6 +25,8 @@ type TaskHubTab = "tasks" | "tracking";
 export function TaskHubScreen({ initialTab }: { initialTab?: TaskHubTab } = {}) {
   const { t } = useTranslation();
   const { data } = useAgentWorkspace();
+  const { agents } = useAgentSpace();
+  const { channels } = useChannels();
   const { section, reminderIntent, clearReminderIntent } = useWorkspace();
   const defaultTab = initialTab ?? (reminderIntent || section === "goals" ? "tracking" : "tasks");
   const [tab, setTab] = useState<TaskHubTab>(defaultTab);
@@ -36,8 +41,10 @@ export function TaskHubScreen({ initialTab }: { initialTab?: TaskHubTab } = {}) 
     if (reminderIntent) setTab("tracking");
   }, [reminderIntent]);
 
-  const totalTasks = listedWorkTasks(data?.tasks ?? []).length;
-  const tracking = data ? buildTrackingView(data) : undefined;
+  // 归属 Agent / 频道已被删除的任务与自动化不出现在「任务与自动化」页，计数也同步扣除。
+  const workspace = data ? pruneDeletedOwners(data, agents, channels) : undefined;
+  const totalTasks = listedWorkTasks(workspace?.tasks ?? []).length;
+  const tracking = workspace ? buildTrackingView(workspace) : undefined;
 
   return (
     <View style={{ gap: 16 }}>

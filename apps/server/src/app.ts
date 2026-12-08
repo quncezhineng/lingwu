@@ -372,11 +372,13 @@ async function recoverOrphanAgents(
   if (memories.length === 0) return null;
   const knownIds = new Set(saved.agents.map((agent) => agent.id));
   const channelIds = new Set(channels.map((channel) => channel.id));
+  // 用户主动删除的智能体留有墓碑：不补回，让它留下的记忆与产物改归「未归属」分组。
+  const deletedIds = new Set(saved.deletedAgentIds ?? []);
   // 每个孤儿 id 只补一条，优先沿用记忆里记录过的对话线程，恢复后能接上原有对话与记忆归属。
   const orphans = new Map<string, string | undefined>();
   for (const memory of memories) {
     const id = memory.agentId?.trim() || "default";
-    if (id === "default" || knownIds.has(id) || channelIds.has(id)) continue;
+    if (id === "default" || knownIds.has(id) || channelIds.has(id) || deletedIds.has(id)) continue;
     const threadId = memory.threadId?.trim() || undefined;
     if (!orphans.has(id) || (!orphans.get(id) && threadId)) orphans.set(id, threadId);
   }

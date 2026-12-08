@@ -91,6 +91,12 @@ export interface AgentSpaceState {
   agents: AgentDefinition[];
   /** 账户级自建技能库：创建技能只入库，是否挂到某个 Agent 由「添加到智能体」决定。 */
   skillLibrary: AgentSkill[];
+  /**
+   * 被用户主动删除的智能体 id（删除墓碑）。删除后它的记忆与产物仍留在全局，
+   * 只是改归「未归属」分组；这份墓碑让服务端读时自愈不再把这些 Agent 补回来。
+   * 旧数据 / 旧服务端没有该字段时按空数组处理。
+   */
+  deletedAgentIds?: string[];
   preferences: AgentUserPreferences;
   onboardingDone: boolean;
   onboardingStep: number;
@@ -464,6 +470,24 @@ export function heldCustomSkills(
   return [...referenced, ...leftovers];
 }
 
+/** 删除墓碑的记录上限，与服务端 `agentSpaceSchema.deletedAgentIds`（≤200）保持一致。 */
+export const DELETED_AGENT_IDS_MAX = 200;
+
+/**
+ * 把某个智能体 id 记入删除墓碑（保留最近 200 条）。
+ * 删除智能体后据此跳过服务端读时自愈，避免「删掉的 Agent 又被补回来」；
+ * id 已在墓碑里时不产生变化，保证幂等。
+ */
+export function rememberDeletedAgentId(
+  ids: readonly string[] | undefined,
+  agentId: string,
+): string[] {
+  const id = agentId.trim();
+  const current = ids ?? [];
+  if (!id || current.includes(id)) return [...current];
+  return [...current, id].slice(-DELETED_AGENT_IDS_MAX);
+}
+
 /** Parses persisted state and always guarantees exactly one system Agent. */
 export function normalizeAgentSpace(value: unknown, mainThreadId: string): AgentSpaceState {
   const record = isRecord(value) ? value : {};
@@ -491,11 +515,17 @@ export function normalizeAgentSpace(value: unknown, mainThreadId: string): Agent
   const currentAgentId = agents.some((agent) => agent.id === requestedCurrent)
     ? requestedCurrent
     : SYSTEM_AGENT_ID;
+  // 删除墓碑：去重后保留最近一批；仍存在于 agents 的 id 不再算「已删除」，顺手清掉。
+  const presentIds = new Set(agents.map((agent) => agent.id));
+  const deletedAgentIds = [...new Set(stringArray(record.deletedAgentIds))]
+    .filter((id) => !presentIds.has(id))
+    .slice(-DELETED_AGENT_IDS_MAX);
   return {
     version: 1,
     currentAgentId,
     agents,
     skillLibrary,
+    deletedAgentIds,
     preferences: normalizePreferences(record.preferences),
     onboardingDone: record.onboardingDone === true,
     onboardingStep: Math.max(0, Math.min(4, Math.trunc(Number(record.onboardingStep) || 0))),

@@ -9,7 +9,7 @@ export type RailWorkItem = {
   kind: "automation" | "task";
   id: string;
   title: string;
-  /** 用来排序和按天分组。 */
+  /** 用来排序和按天分组。任务取自身 createdAt；自动化取背后任务的 createdAt。 */
   at: string;
   /** 自动化行打开它背后的执行记录。 */
   taskId?: string;
@@ -19,13 +19,18 @@ export function railWorkItems(
   tasks: readonly AgentTask[],
   monitors: readonly Monitor[],
 ): RailWorkItem[] {
+  // 按 id 索引任务，供自动化回查它背后任务的创建时间。
+  const taskById = new Map(tasks.map((task) => [task.id, task] as const));
   const automations: RailWorkItem[] = monitors
     .filter((monitor) => monitor.status === ACTIVE_AUTOMATION)
     .map((monitor) => ({
       kind: "automation",
       id: monitor.id,
       title: monitor.title,
-      at: monitor.lastCheckedAt || monitor.nextCheckAt,
+      // 排序 / 分组口径与任务一致：用自动化背后任务的创建时间，而不是会随每次轮询
+      // 不断刷新的 lastCheckedAt —— 否则刚跑过一次的自动化会一直压在真正更新的任务上面。
+      // 回查不到背后任务时（数据不完整）再退回原来轮询时间的口径。
+      at: taskById.get(monitor.taskId)?.createdAt || monitor.lastCheckedAt || monitor.nextCheckAt,
       taskId: monitor.taskId,
     }));
   const jobs: RailWorkItem[] = tasks

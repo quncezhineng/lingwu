@@ -83,6 +83,43 @@ test("the rail keeps active automations and only the four task statuses", () => 
   assert.equal(items[0]?.taskId, "task-live");
 });
 
+test("a newer task outranks an automation whose latest check is newer", () => {
+  // 自动化按「背后任务的创建时间」排序，而不是会随轮询刷新的 lastCheckedAt：
+  // 否则刚跑过一次的自动化会一直压在真正更新的任务上面。
+  const items = railWorkItems(
+    [
+      task({
+        id: "task-new",
+        status: "running",
+        kind: "plan",
+        title: "刚创建的任务",
+        createdAt: "2026-11-12T05:00:00.000Z",
+      }),
+      task({
+        id: "task-auto",
+        status: "scheduled",
+        kind: "monitor",
+        title: "自动化背后任务",
+        createdAt: "2026-11-12T01:00:00.000Z",
+      }),
+    ],
+    [
+      monitor({
+        id: "auto",
+        status: "active",
+        title: "财报季跟踪",
+        taskId: "task-auto",
+        lastCheckedAt: "2026-11-12T06:00:00.000Z",
+        nextCheckAt: "2026-11-13T06:00:00.000Z",
+      }),
+    ],
+  );
+  assert.deepEqual(
+    items.map((item) => item.title),
+    ["刚创建的任务", "财报季跟踪"],
+  );
+});
+
 test("preview grouping keeps the newest four and labels the local day", () => {
   const items = railWorkItems(
     [0, 1, 2, 3, 4].map((index) =>

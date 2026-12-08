@@ -28,6 +28,7 @@ import {
   DEFAULT_PREFERENCES,
   draftAgentSpace,
   normalizeAgentSpace,
+  rememberDeletedAgentId,
   resolveRemoteAgentSpace,
   type SelectionLike,
   type SkillEdit,
@@ -363,6 +364,9 @@ export function AgentSpaceProvider({
       return {
         ...value,
         agents,
+        // 记一条删除墓碑：服务端读时自愈据此不再把它补回来，它留下的记忆与
+        // 分析产物改归「未归属」分组（数据仍留在全局，不会丢）。
+        deletedAgentIds: rememberDeletedAgentId(value.deletedAgentIds, id),
         currentAgentId:
           value.currentAgentId === id ? (agents[0]?.id ?? SYSTEM_AGENT_ID) : value.currentAgentId,
       };

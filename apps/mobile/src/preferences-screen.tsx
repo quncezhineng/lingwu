@@ -10,7 +10,6 @@ import {
 import Markdown, { type MarkdownStyles, type RenderRules } from "react-native-markdown-renderer";
 import {
   type AgentMemory,
-  type AgentMemoryV2,
   DEFAULT_MEMORY_CATEGORY,
   MEMORY_CATEGORIES,
   type MemoryCategory,
@@ -35,6 +34,13 @@ import {
   Target,
   Trash2,
 } from "./icons";
+import {
+  DEFAULT_MEMORY_OWNER,
+  groupMemoryOwners,
+  memoryAgentId,
+  memoryOwnerKey,
+  UNASSIGNED_MEMORY_OWNER,
+} from "./memory-view";
 import { colors, fonts } from "./theme";
 import { Button, ErrorNotice, Field, Sheet, s } from "./ui";
 
@@ -113,11 +119,6 @@ function categoryOf(memory: AgentMemory): MemoryCategory {
   return memory.category && MEMORY_CATEGORIES.includes(memory.category)
     ? memory.category
     : "关注领域";
-}
-
-/** 记忆归属的 Agent id：缺省 / 空白统一归到 default，分组与筛选共用同一口径。 */
-function memoryAgentId(memory: AgentMemory): string {
-  return ((memory as AgentMemoryV2).agentId ?? "").trim() || "default";
 }
 
 function memoryDate(memory: AgentMemory) {
@@ -466,26 +467,29 @@ export function PreferencesScreen({
   // 全局模式下按 Agent / 频道聚合，作为可点击的分类筛选（每个分类带记忆条数）。
   const { agents } = useAgentSpace();
   const { channels } = useChannels();
-  // 记忆归属 id → 显示名：优先智能体名，其次频道名（频道记忆以频道 id 为作用域键），
-  // 都没有匹配则回退到「账户级」/原始 id，避免界面出现裸 uuid。筛选与卡片标注共用。
-  const memoryOwnerName = (id: string): string =>
-    agents.find((agent) => agent.id === id)?.name ??
-    channels.find((channel) => channel.id === id)?.name ??
-    (id === "default" ? t("preferences.scopeAccount") : id);
+  // 现存归属来源（智能体 / 频道）id 集合：记忆归属不在其中说明来源已被删除，
+  // 归入「未归属」分组，记忆本身照旧留在全局记忆里。
+  const knownOwners = new Set<string>([
+    ...agents.map((agent) => agent.id),
+    ...channels.map((channel) => channel.id),
+  ]);
+  // 归属分组键 → 显示名：智能体名、频道名（频道记忆以频道 id 为作用域键）、
+  // 「账户级」、「未归属」。筛选与卡片标注共用。
+  const memoryOwnerName = (key: string): string => {
+    if (key === DEFAULT_MEMORY_OWNER) return t("preferences.scopeAccount");
+    if (key === UNASSIGNED_MEMORY_OWNER) return t("preferences.scopeUnassigned");
+    return (
+      agents.find((agent) => agent.id === key)?.name ??
+      channels.find((channel) => channel.id === key)?.name ??
+      key
+    );
+  };
   const byAgent = agentId
     ? null
-    : (() => {
-        const counts = new Map<string, number>();
-        for (const m of memories) {
-          const id = memoryAgentId(m);
-          counts.set(id, (counts.get(id) ?? 0) + 1);
-        }
-        return [...counts.entries()].map(([id, count]) => ({
-          id,
-          name: memoryOwnerName(id),
-          count,
-        }));
-      })();
+    : groupMemoryOwners(memories, knownOwners).map((group) => ({
+        ...group,
+        name: memoryOwnerName(group.id),
+      }));
   // 选中的分类若因删除记忆已不存在，自动退回「全部」，避免停在空列表上。
   const activeFilter =
     activeAgentId !== null && byAgent?.some((entry) => entry.id === activeAgentId)
@@ -495,7 +499,9 @@ export function PreferencesScreen({
   const visibleMemories =
     activeFilter === null
       ? memories
-      : memories.filter((memory) => memoryAgentId(memory) === activeFilter);
+      : memories.filter(
+          (memory) => memoryOwnerKey(memoryAgentId(memory), knownOwners) === activeFilter,
+        );
   // 记忆卡片：按容器实际宽度分列（宽浮层三列、页面两列、手机单列）。
   const layoutWidth = gridWidth || width;
   const columns = layoutWidth >= 860 ? 3 : layoutWidth >= 560 ? 2 : 1;
@@ -616,7 +622,7 @@ export function PreferencesScreen({
             <View key={memory.id} style={{ width: cardWidth }}>
               <MemoryCard
                 memory={memory}
-                owner={memoryOwnerName(memoryAgentId(memory))}
+                owner={memoryOwnerName(memoryOwnerKey(memoryAgentId(memory), knownOwners))}
                 onEdit={() => {
                   setConfirmId(undefined);
                   setEditor({ memory });

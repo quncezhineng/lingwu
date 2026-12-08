@@ -17,8 +17,9 @@ import {
 } from "./agent-ui";
 import { useAgentWorkspace } from "./agent-workspace";
 import { Text } from "./app-text";
-import { monitorOwnerId } from "./bot-resources";
+import { monitorOwnerId, pruneDeletedOwners } from "./bot-resources";
 import { CardGrid } from "./card-grid";
+import { useChannels } from "./channels";
 import { activeLocaleTag, type TranslationKey, useTranslation } from "./i18n";
 import { statusLabel } from "./i18n/translate";
 import { Bell, CalendarDays, ChevronRight, type IconComponent, Plus, Target } from "./icons";
@@ -478,6 +479,7 @@ export function TrackingScreen({
   const { t } = useTranslation();
   const { data } = useAgentWorkspace();
   const { agents } = useAgentSpace();
+  const { channels } = useChannels();
   const { open } = useWorkspace();
   const { width } = useWindowDimensions();
   const [filter, setFilter] = useState<TrackingFilter>("all");
@@ -490,7 +492,11 @@ export function TrackingScreen({
   const [showResting, setShowResting] = useState(false);
   const [showCompletedReminders, setShowCompletedReminders] = useState(false);
 
-  const view = useMemo(() => (data ? buildTrackingView(data) : undefined), [data]);
+  // 归属 Agent / 频道已被删除的任务与自动化不出现在追踪列表里。
+  const view = useMemo(
+    () => (data ? buildTrackingView(pruneDeletedOwners(data, agents, channels)) : undefined),
+    [data, agents, channels],
+  );
   const orderedGoalTracks = useStableOrder(view?.goalTracks ?? [], goalTrackKey);
   const orderedReminders = useStableOrder(view?.reminders ?? [], reminderKey);
   const orderedStandalone = useStableOrder(view?.standaloneReminders ?? [], reminderKey);

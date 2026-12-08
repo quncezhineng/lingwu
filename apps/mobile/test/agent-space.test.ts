@@ -10,12 +10,14 @@ import {
   createCustomSkill,
   createSystemAgent,
   DEFAULT_PREFERENCES,
+  DELETED_AGENT_IDS_MAX,
   detachSkillFromAgent,
   draftAgentSpace,
   normalizeAgentSpace,
   onboardingPreferenceContext,
   onboardingSummary,
   parsePreferenceFocus,
+  rememberDeletedAgentId,
   resolveRemoteAgentSpace,
   SYSTEM_AGENT_ID,
   setCatalogSkillInstalled,
@@ -496,4 +498,36 @@ test("detaching a skill the Agent does not hold leaves the state untouched", () 
   const state = normalizeAgentSpace({ agents: [], skillLibrary: [] }, MAIN_THREAD);
   assert.equal(detachSkillFromAgent(state, SYSTEM_AGENT_ID, "missing-skill"), state);
   assert.equal(detachSkillFromAgent(state, "missing-agent", "missing-skill"), state);
+});
+
+test("a deleted Agent is remembered as a tombstone so the server cannot revive it", () => {
+  // 删除一个 Agent 后，它的 id 进入墓碑，保证读时自愈不会把它补回来。
+  const first = rememberDeletedAgentId(undefined, "gone-agent");
+  assert.deepEqual(first, ["gone-agent"]);
+  // 幂等：重复删除同一个 id 不产生重复记录。
+  assert.deepEqual(rememberDeletedAgentId(first, "gone-agent"), ["gone-agent"]);
+  // 墓碑随 Agent 空间一起归一化 / 持久化：重载后仍然生效。
+  const state = normalizeAgentSpace(
+    { agents: [], deletedAgentIds: ["gone-agent", "gone-agent", "also-gone"] },
+    MAIN_THREAD,
+  );
+  assert.deepEqual(state.deletedAgentIds, ["gone-agent", "also-gone"]);
+  assert.deepEqual(normalizeAgentSpace(JSON.parse(JSON.stringify(state)), MAIN_THREAD), state);
+  // 没有墓碑字段的旧数据归一化为空数组。
+  assert.deepEqual(normalizeAgentSpace(undefined, MAIN_THREAD).deletedAgentIds, []);
+  // 墓碑里若混进了仍存在的 Agent id，归一化时清掉（它并没有被删除）。
+  const alive = normalizeAgentSpace(
+    {
+      agents: [{ id: "alive-agent", threadId: "alive-thread" }],
+      deletedAgentIds: ["alive-agent"],
+    },
+    MAIN_THREAD,
+  );
+  assert.deepEqual(alive.deletedAgentIds, []);
+  // 只保留最近 DELETED_AGENT_IDS_MAX 条，避免墓碑无限增长。
+  const many = Array.from({ length: DELETED_AGENT_IDS_MAX + 10 }, (_, index) => `gone-${index}`);
+  let ids: string[] = [];
+  for (const id of many) ids = rememberDeletedAgentId(ids, id);
+  assert.equal(ids.length, DELETED_AGENT_IDS_MAX);
+  assert.equal(ids.at(-1), `gone-${DELETED_AGENT_IDS_MAX + 9}`);
 });

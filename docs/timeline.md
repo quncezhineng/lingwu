@@ -5,6 +5,161 @@
 
 ## 变更记录
 
+### 2026-12-08 · 清理已删 Coding Agent 的幽灵占位「已恢复的智能体」（数据修复）
+
+**背景**
+
+同账号下还有一条名为「已恢复的智能体」的占位智能体（id `e9bb4c74-09dd-4853-b962-99a9603e0c73`），是之前删除 Coding Agent 之后被系统读时自愈补出来的幽灵项，用户希望清掉。
+
+**根因**
+
+`recoverOrphanAgents` 会把「仍有记忆、又不在 agents、且无删除墓碑」的 id 补回成占位 Agent。该 Coding Agent 被删时未留下墓碑（`deletedAgentIds` 为空），而它名下仍有 11 条记忆，于是每次读取都被重新补回。
+
+**处理（直接写回数据库，未改代码）**
+
+- 从 `agent-settings/space` 的 `agents` 中移除 `e9bb4c74`。
+- 在同一行的 `deletedAgentIds` 登记墓碑 `e9bb4c74-…`（与 `deleteAgent` 写入逻辑一致、幂等），服务端读时自愈据此不再补回；其 11 条记忆改归「未归属」分组，数据不丢。
+
+**说明**
+
+- 墓碑是持久机制，此清理可长期生效；被删 Agent 的记忆、产物仍留在全局库。
+- 顺带修好关联症状：引用该 id 的 1 条 task / 1 条 monitor 因归属对象不再存在，会被「任务与自动化」页按已删归属隐藏。
+
+### 2026-12-08 · 恢复误删的「新能源研究」频道（数据修复）
+
+**背景**
+
+用户误删了账号（752114565@qq.com）下的「新能源研究」频道，希望恢复。
+
+**排查**
+
+- 该账号 owner 为 `85f3172a-8ec5-4617-8963-d9e9ce4a0ce3`，数据存于 Supabase Postgres（`.env` 的 `DATABASE_URL`）。
+- 频道元数据（`records` 中 `kind='channels'` 的一行）删除时是**硬删除且无墓碑、无备份**，已随删除丢失；但频道消息（`kind='channel_messages'`，按 `data.channelId` 归属）与其派生的记忆、产物仍在。
+
+**处理（直接写回数据库，未改代码）**
+
+- 重建频道记录：`id=bca13c89-2d25-4f9e-8343-205bb2117cff`、`name=新能源研究`、`agentIds=[资产 Agent, 研究 Agent, system-agent]`、`leaderId=system-agent`，`createdAt`/`updatedAt` 取该频道首末消息时间。写回后原有 16 条消息重新可见。
+- 清理幽灵 Agent：频道被删后，其频道作用域记忆（`agentId=频道 id`）被 `recoverOrphanAgents` 误判为孤儿，补出了一条 `id=频道 id` 的「已恢复的智能体」占位项。频道恢复后该占位项冗余，且会让记忆页把频道记忆标注成「已恢复的智能体」，故从 `agent-settings/space` 的 `agents` 中移除。
+
+**说明**
+
+- 频道名、成员取自用户陈述与群聊消息中的成员发言；群组头像、说明等无留存信息按默认值（`stack-circles`、空）重建，用户可在界面继续修改。
+- 同账号另有一条由已删 Coding Agent 触发的「已恢复的智能体」占位项（`e9bb4c74`），属另一问题，随后已单独清理（见上一条）。
+
+### 2026-12-08 · 移除侧栏「恢复被移除的 Agent」入口按钮
+
+**背景**
+
+侧栏底部在「备份比当前更完整」时会露出「恢复被移除的 Agent」按钮。用户希望移除此入口。
+
+**处理**
+
+- [agent-product.tsx](../apps/mobile/src/agent-product.tsx)：删除侧栏「新建」按钮下方条件渲染的「恢复被移除的 Agent」`Pressable`（含图标与文案），并清理随之不再使用的本地引用——`useAgentSpace()` 的 `backupAgents` / `restoreBackup`、`useWorkspace()` 的 `notify`、图标 `RotateCcw` 的 import。
+
+**说明**
+
+- 只移除界面入口；`agent-space` 上下文仍保留 `backupAgents` / `restoreBackup`，服务端备份能力不受影响。
+- 验证：`pnpm typecheck`、`pnpm lint` 通过。
+
+### 2026-12-08 · 删除 Agent / 频道后，其任务与自动化不再显示在「任务与自动化」页
+
+**背景**
+
+用户反馈：删掉一个 Coding Agent 后，「任务与自动化」页里它名下的任务（以及自动化 / 提醒）仍然留在列表里，只是归到了「账户级」分类。
+
+根因是归属判定：任务的归属散落在 `input.channelId`、`threadId`、`input.agentId` 上。删除 Agent / 频道后，这些引用都匹配不到任何现存对象，`taskOwnerId` 便回落到空串 `""`（界面显示「账户级」），于是本应消失的行仍可见。自动化（提醒）走 `monitorOwnerId`，指向已删 Agent 时会兜底回落系统 Agent，同样残留。
+
+**处理**
+
+- [bot-resources.ts](../apps/mobile/src/bot-resources.ts)：不扩展删除墓碑（墓碑只存 agent id、不含 threadId），改为**基于现存对象反查**，新增三个导出：
+  - `taskHasDeletedOwner(task, agents, channels)`：带 `input.channelId` 但频道不存在 → 遗留；带 `threadId` 但回溯不到现存 Agent（`threadId` 或 `id`）或现存频道（前缀 `${channelId}:`）→ 遗留；无线程时 `input.agentId` 指向不存在 Agent → 遗留。完全不带归属信息的账户级任务保持可见。
+  - `monitorHasDeletedOwner(monitor, agents)`：`agentId` 明确指向不存在的 Agent → 隐藏（不再回落系统 Agent）；未声明归属的历史数据仍归系统 Agent、保持可见。
+  - `pruneDeletedOwners(workspace, agents, channels)`：一次性剔除工作区里归属已删的任务与自动化，供任务 / 追踪两处共用，保证口径一致。
+  - 同步更新 `monitorOwnerId` 的 JSDoc：它只负责「归属落到哪个智能体」，隐藏已删归属由 `monitorHasDeletedOwner` 判定。
+- [agent-ui.tsx](../apps/mobile/src/agent-ui.tsx)：`AgentActivityScreen` 的 `all` 先过滤 `taskHasDeletedOwner` 再排序（任务 tab）。
+- [task-hub.tsx](../apps/mobile/src/task-hub.tsx)：用 `pruneDeletedOwners(data, agents, channels)` 得到净化后的 `workspace`，派生 `totalTasks` 与 `buildTrackingView` 输入，tab 计数同步扣除（容器）。
+- [tracking-screen.tsx](../apps/mobile/src/tracking-screen.tsx)：`buildTrackingView(pruneDeletedOwners(data, agents, channels))`（追踪 / 自动化 tab）。
+- [bot-resources.test.ts](../apps/mobile/test/bot-resources.test.ts)：新增 `taskHasDeletedOwner`、`monitorHasDeletedOwner`、`pruneDeletedOwners` 用例，覆盖频道删除、线程失配、`input.agentId` 失配、账户级任务保留、已删归属自动化隐藏。
+
+**说明**
+
+- 判据是「带归属指向却找不到对象」，因此纯账户级（无任何归属信息）的任务与未声明 `agentId` 的历史提醒不受影响、继续可见。
+- 频道删除目前无墓碑，但任务里存的 `input.channelId` / `${channelId}:` 前缀线程足以反查，无需新增存储。
+- 验证：`pnpm typecheck`、`pnpm lint` 通过；`pnpm test` 1401/1401 通过。
+
+### 2026-12-08 · 侧栏任务排序：自动化改用背后任务的创建时间（最新在最上面）
+
+**背景**
+
+智能体 / 频道右侧栏的「任务」列表按时间倒序展示，用户期望「最新的任务排在最上面」。但实测发现：自动化（提醒）行用的是 `monitor.lastCheckedAt`（最近一次自动轮询时间）参与排序，而轮询会不断刷新——于是「刚跑过一次」的自动化会一直把真正更新的任务压在下面。
+
+用运行中的真实数据核对（`GET /api/agent`）：自动化「财报季跟踪」背后任务的 `createdAt` 是 `11:51`，而任务「每日 A 股/ETF 研究与复盘例程」的 `createdAt` 是 `11:58`（更晚）。但该自动化 `lastCheckedAt` 是 `12:02`，排在任务上面——顺序和「创建时间倒序」不一致。
+
+**处理**
+
+- [automation-task-rail.ts](../apps/mobile/src/automation-task-rail.ts)：`railWorkItems` 排序 / 分组时间口径统一为「条目的创建时间」：
+  - 任务：仍取自身 `createdAt`。
+  - 自动化：改为取**背后任务**（`monitor.taskId` 对应的任务）的 `createdAt`；回查不到时才退回 `lastCheckedAt || nextCheckAt`。
+  - `RailWorkItem.at` 的注释同步说明「任务取自身 createdAt；自动化取背后任务的 createdAt」。
+- [automation-task-rail.test.ts](../apps/mobile/test/automation-task-rail.test.ts)：新增用例「a newer task outranks an automation whose latest check is newer」——自动化 `lastCheckedAt` 晚于新任务，但背后任务创建更早，断言新任务仍排在自动化上面。
+
+**说明**
+
+- 只改排序 / 分组的取时口径，不动数据归属与点击行为；自动化的背后任务本就由 `selectBotResources` / `channel-rail` 一并传入，回查稳定命中。
+- 群组标题（今天 / 昨天 / 日期）随之按「创建日」归组，与排序口径一致。
+- 验证：`pnpm typecheck`、`pnpm lint` 通过；`pnpm test` 1398/1398 通过。
+
+### 2026-12-08 · 删除 Agent 后其分析与资料报告归入「未归属」分类（删除墓碑）
+
+**背景**
+
+承接上一条「删除 Agent 后记忆归入未归属」。用户在资料库顶部筛选行（全部 / 研究 Agent / 小悟 / … / 未归属）中发现：删掉一个 Agent 后，它此前生成的分析 / 资料产物并没有落到「未归属」，而是出现在一个名为「已恢复的智能体」的分类下。
+
+根因在服务端「读时自愈」`recoverOrphanAgents`：读取 `GET /api/agent-space` 时按**记忆**反查，把「仍有记忆、却已不在 agents 列表里」的智能体又补回来（占位名「已恢复的智能体」）。它只看记忆、不看产物，于是被删 Agent 的记忆把 Agent 又拉了回来，产物随该 Agent 线程重新命中，无法归入「未归属」。
+
+**处理**
+
+- [apps/server/src/agent-space.ts](../apps/server/src/agent-space.ts)：顶层 schema 新增 `deletedAgentIds`（`z.array(identifier).max(200).optional()`，保持可选以兼容旧客户端；顶层是 `.strict()`，缺字段会让新版客户端整次 PUT 被 422 拒绝）。
+- [apps/server/src/app.ts](../apps/server/src/app.ts)：`recoverOrphanAgents` 读取 `saved.deletedAgentIds` 组成 `deletedIds`，在反查循环里跳过这些 id——被删 Agent 不再被补回，其记忆与产物随之改归「未归属」。
+- [apps/mobile/src/agent-space-model.ts](../apps/mobile/src/agent-space-model.ts)：新增 `deletedAgentIds?: string[]` 字段、`DELETED_AGENT_IDS_MAX = 200`、`rememberDeletedAgentId(ids, agentId)`（幂等、保留最近 200 条）；`normalizeAgentSpace` 归一化墓碑（去重、清理仍存在于 agents 的 id、截断到上限），旧数据缺字段时按空数组处理。
+- [apps/mobile/src/agent-space.tsx](../apps/mobile/src/agent-space.tsx)：`deleteAgent` 删除 Agent 时写入墓碑，让服务端读时自愈不再把它补回来。
+- 新增 [agent-space-api.test.ts](../tests/agent-space-api.test.ts) 用例「a deleted Agent with a tombstone is not revived though it still owns memories」：登记墓碑后，被删 Agent 即使仍有记忆也不被补回；同空间里没有墓碑的孤儿记忆仍会被补回（对照），且墓碑随空间持久化、自愈结果仍能通过服务端校验。
+- [apps/mobile/test/agent-space.test.ts](../apps/mobile/test/agent-space.test.ts) 新增用例覆盖墓碑的幂等、归一化、旧数据兜底、清理误入的现存 id、上限截断。
+
+**说明**
+
+- 产物分组的纯逻辑（[file-library.ts](../apps/mobile/src/file-library.ts) 的 `groupArtifactsByAgent`）本就规定「线程找不到 Agent 时归 `unassigned`」，无需改动；缺口只在服务端会把 Agent 补回来，墓碑堵上即可。
+- 数据不丢：墓碑只是「别再把这个 id 当智能体恢复」的记录，被删 Agent 的记忆与产物仍留在全局库里，仅分组改归「未归属」。
+- 不做墓碑清理的额外逻辑：`normalizeAgentSpace` 会在同 id 重新作为 Agent 出现时把它从墓碑里剔除，避免「删了又建」后仍被拦。
+- 验证：`pnpm typecheck`、`pnpm lint` 通过；`pnpm test` 1397/1397 通过。
+
+### 2026-12-08 · 记忆页：删除 Agent 后其记忆保留并归入「未归属」分类
+
+**背景**
+
+删除一个 Agent 后，它此前积累的记忆不能丢失（仍要留在全局记忆里），但不应继续挂在被删除的 Agent 名下。用户希望这些记忆统一归入一个新的分类「未归属」。
+
+**处理**
+
+- 新增 [memory-view.ts](../apps/mobile/src/memory-view.ts)：把记忆归属分组 / 筛选抽成无 UI 依赖的纯逻辑模块，便于单测。
+  - `DEFAULT_MEMORY_OWNER = "default"`：没有 `agentId` 的旧数据归到这里，与写入 / 召回口径一致。
+  - `UNASSIGNED_MEMORY_OWNER = "unassigned"`：归属来源（智能体 / 频道）已被删除时的兜底分组键。
+  - `memoryOwnerKey(ownerId, knownOwnerIds)`：来源仍存在时保留原 id，指向已删除来源的记忆统一并入「未归属」。
+  - `groupMemoryOwners(memories, knownOwnerIds)`：按归属分组计数，「未归属」固定排在最后（与资料库未归属分组口径一致），其余保持原有出现顺序。
+- [preferences-screen.tsx](../apps/mobile/src/preferences-screen.tsx)：接入归属分组。
+  - 用 `knownOwners`（现存智能体 id + 频道 id）判定来源是否仍存在；坏数据不会让频道记忆被误判为未归属。
+  - `memoryOwnerName` 统一给出分类显示名：智能体名 / 频道名 / 「账户级」/「未归属」。
+  - 顶部分类标签由 `groupMemoryOwners` 生成，筛选与卡片标注改用 `memoryOwnerKey`。
+  - 删除组件内原地的 `memoryAgentId`，改从 `memory-view` 引入。
+- i18n 双语新增分类名：`preferences.scopeUnassigned`（[zh-Hans/app.ts](../apps/mobile/src/i18n/locales/zh-Hans/app.ts) 「未归属」、[en/app.ts](../apps/mobile/src/i18n/locales/en/app.ts) "Unassigned"）。
+- 新增 [memory-view.test.ts](../apps/mobile/test/memory-view.test.ts)：4 个用例覆盖旧数据兜底、删除 Agent 后记忆不丢且并入「未归属」、多个已删除 Agent 合并为一个分组且排最后、现存智能体 / 频道保持各自分组。
+
+**说明**
+
+- 不在 `deleteAgent` 里改动 memories（这是「记忆不丢」的前提），只在记忆页展示层把来源已不存在的记忆改归「未归属」；全局记忆的原始数据与服务端聚合逻辑不变。
+- 专属记忆页（传入 `agentId`）本就只展示该 Agent 的记忆，`knownOwners` / `byAgent` 仅在全局模式使用，行为不受影响。
+- 验证：`pnpm typecheck`、`pnpm lint` 通过；`pnpm test` 1395/1395 通过。
+
 ### 2026-12-08 · 灵感页：投研模板卡片按行等分、贴右、末行占位补齐
 
 **背景**

@@ -1,8 +1,19 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import type { AgentArtifact, AgentTask, Monitor } from "../../../packages/domain/src/agent.ts";
+import type {
+  AgentArtifact,
+  AgentTask,
+  AgentWorkspace,
+  Monitor,
+} from "../../../packages/domain/src/agent.ts";
 import type { Artifact } from "../../../packages/domain/src/index.ts";
-import { monitorOwnerId, selectBotResources } from "../src/bot-resources.ts";
+import {
+  monitorHasDeletedOwner,
+  monitorOwnerId,
+  pruneDeletedOwners,
+  selectBotResources,
+  taskHasDeletedOwner,
+} from "../src/bot-resources.ts";
 
 const createdAt = "2026-11-02T10:00:00.000Z";
 function task(
@@ -228,4 +239,82 @@ test("monitorOwnerId resolves an automation's owning Agent, defaulting to the sy
   assert.equal(monitorOwnerId({ ...monitor("m", "t"), agentId: "gone" }, agents), "system-agent");
   // 没有系统智能体时返回空串，由调用方按「账户级」兜底。
   assert.equal(monitorOwnerId(monitor("m", "t"), []), "");
+});
+
+test("taskHasDeletedOwner keeps tasks whose Agent / channel still exists", () => {
+  const agents = [
+    { id: "agent-1", threadId: "thread-1" },
+    { id: "agent-2", threadId: "thread-2" },
+  ];
+  const channels = [{ id: "channel-1" }];
+  // 频道投研任务：频道还在 → 可见；频道已删除 → 隐藏。
+  assert.equal(
+    taskHasDeletedOwner(task("t", undefined, [], { channelId: "channel-1" }), agents, channels),
+    false,
+  );
+  assert.equal(
+    taskHasDeletedOwner(task("t", undefined, [], { channelId: "gone" }), agents, channels),
+    true,
+  );
+  // 线程能回溯到现存 Agent（threadId 或 agent id 两种历史写法都算命中）。
+  assert.equal(taskHasDeletedOwner(task("t", "thread-1"), agents, channels), false);
+  assert.equal(taskHasDeletedOwner(task("t", "agent-2"), agents, channels), false);
+  // 频道线程 `${channelId}:...` 能回溯到现存频道。
+  assert.equal(taskHasDeletedOwner(task("t", "channel-1:abc"), agents, channels), false);
+  // 线程回溯不到任何现存 Agent / 频道 → 发起它的对象已被删除。
+  assert.equal(taskHasDeletedOwner(task("t", "deleted-thread"), agents, channels), true);
+  // 无线程时看显式归属：Agent 还在 → 可见；已删除 → 隐藏。
+  assert.equal(
+    taskHasDeletedOwner(task("t", undefined, [], { agentId: "agent-1" }), agents, channels),
+    false,
+  );
+  assert.equal(
+    taskHasDeletedOwner(task("t", undefined, [], { agentId: "gone" }), agents, channels),
+    true,
+  );
+  // 完全不带归属信息的账户级任务保持可见。
+  assert.equal(taskHasDeletedOwner(task("t"), agents, channels), false);
+});
+
+test("monitorHasDeletedOwner only hides automations pinned to a missing Agent", () => {
+  const agents = [{ id: "agent-1" }];
+  // 指向现存 Agent → 可见。
+  assert.equal(monitorHasDeletedOwner({ ...monitor("m", "t"), agentId: "agent-1" }, agents), false);
+  // 指向已删除的 Agent → 隐藏，不再回落系统智能体。
+  assert.equal(monitorHasDeletedOwner({ ...monitor("m", "t"), agentId: "gone" }, agents), true);
+  // 未声明归属的历史数据仍跟随系统智能体，保持可见。
+  assert.equal(monitorHasDeletedOwner(monitor("m", "t"), agents), false);
+});
+
+test("pruneDeletedOwners drops tasks and automations owned by deleted objects", () => {
+  const agents = [{ id: "agent-1", threadId: "thread-1" }];
+  const channels: { id: string }[] = [];
+  const data: AgentWorkspace = {
+    tasks: [
+      task("kept-account", undefined, [], {}),
+      task("kept-agent", "thread-1"),
+      task("dropped-channel", undefined, [], { channelId: "gone" }),
+      task("dropped-thread", "deleted-thread"),
+    ],
+    goals: [],
+    monitors: [
+      monitor("kept-system", "kept-account"),
+      { ...monitor("dropped-agent", "t"), agentId: "gone" },
+    ],
+    ideas: [],
+    memories: [],
+    artifacts: [],
+    notifications: [],
+    identity: {} as AgentWorkspace["identity"],
+    worker: { running: false },
+  };
+  const pruned = pruneDeletedOwners(data, agents, channels);
+  assert.deepEqual(
+    pruned.tasks.map((item) => item.id),
+    ["kept-account", "kept-agent"],
+  );
+  assert.deepEqual(
+    pruned.monitors.map((item) => item.id),
+    ["kept-system"],
+  );
 });

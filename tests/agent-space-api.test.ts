@@ -384,6 +384,79 @@ test("reading an Agent space revives Agents that still own memories but were dro
   );
 });
 
+test("a deleted Agent with a tombstone is not revived though it still owns memories", async () => {
+  const token = (await server.auth.issue("tombstone-user")).token;
+  // 保存一个合法空间，并在删除墓碑里登记用户主动删掉的智能体 id。
+  assert.equal(
+    (
+      await server.app.request("/api/agent-space", {
+        method: "PUT",
+        headers: headers(token),
+        body: JSON.stringify({
+          ...agentState("Tombstone", "tombstone-main-thread"),
+          deletedAgentIds: ["deleted-agent"],
+        }),
+      })
+    ).status,
+    200,
+  );
+  const now = new Date().toISOString();
+  // 被删的 Agent 仍留有记忆：正常情况下读时自愈会把它补回，但墓碑让服务端跳过它，
+  // 使它留下的记忆与产物改归「未归属」分组。
+  await db.put("tombstone-user", "memories", {
+    id: "mem-deleted",
+    agentId: "deleted-agent",
+    threadId: "deleted-thread",
+    kind: "fact",
+    text: "被删智能体留下的记忆",
+    source: "you",
+    createdAt: now,
+  });
+  // 对照：没有墓碑的孤儿记忆仍应被补回，证明墓碑只拦被删的那一个。
+  await db.put("tombstone-user", "memories", {
+    id: "mem-orphan",
+    agentId: "orphan-agent",
+    threadId: "orphan-thread",
+    kind: "fact",
+    text: "没有墓碑的孤儿记忆",
+    source: "you",
+    createdAt: now,
+  });
+
+  const healed = (await (
+    await server.app.request("/api/agent-space", { headers: headers(token) })
+  ).json()) as { agents: Array<{ id: string }>; deletedAgentIds?: string[] };
+  assert.equal(
+    healed.agents.some((agent) => agent.id === "deleted-agent"),
+    false,
+    "a tombstoned Agent must not be revived",
+  );
+  assert.ok(
+    healed.agents.some((agent) => agent.id === "orphan-agent"),
+    "an Agent without a tombstone is still revived",
+  );
+  // 墓碑随空间一起持久化：再次读取仍不补回，且墓碑原样返回给客户端。
+  const again = (await (
+    await server.app.request("/api/agent-space", { headers: headers(token) })
+  ).json()) as { agents: Array<{ id: string }>; deletedAgentIds?: string[] };
+  assert.equal(
+    again.agents.some((agent) => agent.id === "deleted-agent"),
+    false,
+  );
+  assert.deepEqual(again.deletedAgentIds, ["deleted-agent"]);
+  // 自愈后的状态仍能通过服务端校验（客户端会照常把它保存回来）。
+  assert.equal(
+    (
+      await server.app.request("/api/agent-space", {
+        method: "PUT",
+        headers: headers(token),
+        body: JSON.stringify(again),
+      })
+    ).status,
+    200,
+  );
+});
+
 test("a dropped Agent can be restored from the space backup", async () => {
   const token = (await server.auth.issue("backup-user")).token;
   const save = (body: unknown) =>

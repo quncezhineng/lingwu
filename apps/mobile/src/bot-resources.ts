@@ -18,9 +18,12 @@ export function taskAgentId(task: Pick<AgentTask, "input">): string {
  * 自动化（提醒）归属的智能体 id。
  *
  * 规则与历史数据兼容保持一致（创建表单已下线「不指定」入口，新数据总会带 `agentId`）：
- *   1. 提醒显式写了 `agentId`，且该 Agent 仍存在 → 用它（历史脏数据指向已删除的 Agent 时忽略）；
+ *   1. 提醒显式写了 `agentId`，且该 Agent 仍存在 → 用它；
  *   2. 未显式声明 → 归到系统默认智能体 —— 这是早期「不指定」入口留下的数据。
  * 找不到系统智能体时返回空串，调用方按「账户级」兜底。
+ *
+ * 注意：这里只负责「把归属落到哪个智能体」；指向已删除 Agent 的提醒不再回落系统智能体、
+ * 而是直接从「任务与自动化」页隐藏，由 `monitorHasDeletedOwner` 判定。
  */
 export function monitorOwnerId(
   monitor: Pick<Monitor, "agentId">,
@@ -29,6 +32,65 @@ export function monitorOwnerId(
   const declared = typeof monitor.agentId === "string" ? monitor.agentId.trim() : "";
   if (declared && agents.some((agent) => agent.id === declared)) return declared;
   return agents.find((agent) => agent.system)?.id ?? "";
+}
+
+/**
+ * 任务归属的 Agent / 频道是否已被删除。
+ *
+ * 「任务与自动化」是全局视图：一个 Agent / 频道被删除后，它名下的任务不应该再作为
+ * 「账户级」条目留在列表里。任务的归属散落在线程与 input 上，按可靠性逐个核对现存对象：
+ *   1. 带 `input.channelId`（频道投研任务）—— 频道还在才可见；
+ *   2. 带 `threadId`（对话里委派的任务 / 频道线程 `${channelId}:...`）—— 线程能回溯到
+ *      现存 Agent 或现存频道才可见，回溯不到说明发起它的 Agent / 频道已被删除；
+ *   3. 无线程时看 `input.agentId`（独立入口创建的提醒任务）—— 该 Agent 还在才可见。
+ * 只有「带归属指向却找不到对象」的任务才判为已删除；完全不带归属信息的账户级任务保持可见。
+ */
+export function taskHasDeletedOwner(
+  task: Pick<AgentTask, "threadId" | "input">,
+  agents: readonly { id: string; threadId: string }[],
+  channels: readonly { id: string }[],
+): boolean {
+  const channelId = typeof task.input?.channelId === "string" ? task.input.channelId : "";
+  if (channelId) return !channels.some((channel) => channel.id === channelId);
+  const threadId = task.threadId ?? "";
+  if (threadId) {
+    // 线程 id 一般就是 Agent 的 threadId；历史数据里也有直接存 Agent id 的。
+    const byThread = agents.some((agent) => agent.threadId === threadId || agent.id === threadId);
+    const byChannel = channels.some((channel) => threadId.startsWith(`${channel.id}:`));
+    return !byThread && !byChannel;
+  }
+  const agentId = typeof task.input?.agentId === "string" ? task.input.agentId.trim() : "";
+  return Boolean(agentId) && !agents.some((agent) => agent.id === agentId);
+}
+
+/**
+ * 自动化（提醒）归属的 Agent 是否已被删除。
+ *
+ * 未声明 `agentId` 的历史数据仍归系统默认智能体（保持可见）；只有 `agentId` 明确指向
+ * 一个已不存在的 Agent 时，才判为「随被删除的 Agent 一并隐藏」，不再回落到系统智能体。
+ */
+export function monitorHasDeletedOwner(
+  monitor: Pick<Monitor, "agentId">,
+  agents: readonly { id: string }[],
+): boolean {
+  const declared = typeof monitor.agentId === "string" ? monitor.agentId.trim() : "";
+  return Boolean(declared) && !agents.some((agent) => agent.id === declared);
+}
+
+/**
+ * 从工作区里剔除归属 Agent / 频道已被删除的任务与自动化。
+ * 「任务与自动化」页的任务列表与追踪（自动化）列表共用它，保证两处口径一致。
+ */
+export function pruneDeletedOwners(
+  workspace: AgentWorkspace,
+  agents: readonly { id: string; threadId: string }[],
+  channels: readonly { id: string }[],
+): AgentWorkspace {
+  return {
+    ...workspace,
+    tasks: workspace.tasks.filter((task) => !taskHasDeletedOwner(task, agents, channels)),
+    monitors: workspace.monitors.filter((monitor) => !monitorHasDeletedOwner(monitor, agents)),
+  };
 }
 
 /**

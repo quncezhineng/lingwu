@@ -93,6 +93,10 @@ export const agentSpaceSchema = z
     // 账户级自建技能库：创建技能只入库，不自动挂到 Agent。旧客户端不带该字段，
     // 保持可选以兼容；顶层是 .strict()，缺了它新版客户端的整个 PUT 都会被拒绝。
     skillLibrary: z.array(skillSchema).max(200).optional(),
+    // 被用户主动删除的智能体 id（删除墓碑）。旧客户端不带该字段，保持可选以兼容。
+    // 读时自愈据此跳过这些 id，避免「删了的 Agent 又被补回来」——它留下的记忆与产物
+    // 仍在，只是改归「未归属」分组，不会被自动恢复成「已恢复的智能体」。
+    deletedAgentIds: z.array(identifier).max(200).optional(),
     preferences: preferencesSchema,
     onboardingDone: z.boolean(),
     onboardingStep: z.number().int().min(0).max(4),

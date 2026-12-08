@@ -329,6 +329,8 @@ const app = {
   "preferences.contextDetailGlobal":
     "这里汇总了你的所有记忆卡片，涵盖所有智能体与频道。你可以随时查看、编辑或删除。",
   "preferences.scopeAccount": "账户级",
+  // 记忆归属的智能体 / 频道被删除后，其记忆归入这个分类，不会被一并删除。
+  "preferences.scopeUnassigned": "未归属",
   "preferences.deleteConfirmDetail": "删除后，灵悟将不再参考这条记忆。",
   "preferences.emptyTitle": "还没有记忆",
   "preferences.emptyDetail": "可以先写下投资周期、可接受的回撤，或你最想持续弄懂的领域。",
