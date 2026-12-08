@@ -5,6 +5,21 @@
 
 ## 变更记录
 
+### 2026-12-08 · 隐藏智能体电脑「文档」区块（文件列表 + 导入文档按钮）
+
+**背景**
+
+「智能体电脑」弹窗里「文档」区块（列出用户上传 / 邮件 / 浏览器下载保存的文件，以及「导入文档」按钮）不再需要展示。
+
+**处理**
+
+- [computer.tsx](../apps/mobile/src/computer.tsx#L281-L312)：在 `ComputerPanel` 的 `tab === "Files"` 分支外层加 `display: "none"` 容器，隐藏标题、说明、文件列表与「导入文档」按钮。**隐藏而非删除**：把 `display` 改回 `"flex"` 即可恢复，代码原样保留（沿用项目既有的 `display: none` 隐藏写法）。
+
+**说明**
+
+- 浮层弹窗（`ComputerSheet`）与整页形态（`ComputerScreen`）共用 `ComputerPanel`，两处同步隐藏。
+- 「文件/Files」标签页仍可用：其容器工作区文件浏览器（`ComputerFiles`，经 `LinuxWorkspace`）不受影响。
+
 ### 2026-12-08 · Render 蓝图 API 地址改为自定义域名 api.lingwu.xyz
 
 **背景**

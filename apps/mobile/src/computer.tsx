@@ -279,7 +279,9 @@ function ComputerPanel() {
           <Text style={s.small}>{t("computer.browsersNote")}</Text>
         </>
       ) : tab === "Files" ? (
-        <>
+        // 「文档」区块（保存在应用里的上传/邮件/浏览器下载文件列表 + 「导入文档」按钮）
+        // 当前隐藏、未删除：把下面 display 改回 "flex" 即可恢复。
+        <View style={{ display: "none", gap: 20 }}>
           <Text style={s.heading}>{t("computer.documents")}</Text>
           <Text style={s.small}>{t("computer.documentsDetail")}</Text>
           {workspace.files.map((file) => (
@@ -306,7 +308,7 @@ function ComputerPanel() {
           >
             {t("computer.importDocument")}
           </Button>
-        </>
+        </View>
       ) : null}
       <Button
         small
