@@ -230,6 +230,82 @@ export function attachReplayReasoning(
   return messages;
 }
 
+/** 悬空工具调用的占位结果：如实说明这一轮被中断，真实结果并不存在。 */
+const MISSING_TOOL_RESULT =
+  "[Tool result unavailable: the run was interrupted before this tool returned. Do not assume it ran.]";
+
+/**
+ * 修复下发历史里的工具调用序列。
+ *
+ * 一轮 run 被用户中断（或历史分页恰好缺了结果）时，正文里会留下「助手消息带 toolCalls、
+ * 后面却没有对应 tool 结果」的残缺结构。Chat Completions 要求每条 tool_call 后面必须
+ * 紧跟同 id 的 tool 结果，否则整轮被拒：
+ * `400 An assistant message with 'tool_calls' must be followed by tool messages responding
+ * to each 'tool_call_id'`。这就是「继续上一个未完成的会话」直接报错的根因。
+ *
+ * 只修「要发给模型的那一份」：
+ * - 每条 tool_call 都保证有一条结果，缺的补一条「结果不可用」的占位；
+ * - 没有对应调用的孤立结果一并丢弃（错位结果同样会被拒）。
+ * 已存的会话正文不改，历史卡片与气泡展示不受影响。没有需要修的地方时原样返回，
+ * 避免无谓的数组重建。
+ */
+export function repairToolCallHistory(
+  messages: RunAgentInput["messages"],
+): RunAgentInput["messages"] {
+  let changed = false;
+  const repaired: RunAgentInput["messages"] = [];
+  for (let index = 0; index < messages.length; index++) {
+    const message = messages[index];
+    if (
+      message.role === "assistant" &&
+      Array.isArray(message.toolCalls) &&
+      message.toolCalls.length
+    ) {
+      // 丢掉 id 不完整、无法配对的调用，避免发出一份必然被拒的结构。
+      const calls = message.toolCalls.filter(
+        (call) => typeof call?.id === "string" && call.id.length > 0,
+      );
+      if (!calls.length) {
+        const { toolCalls: _dropped, ...rest } = message;
+        changed = true;
+        if (typeof message.content === "string" && message.content.trim()) repaired.push(rest);
+        continue;
+      }
+      if (calls.length !== message.toolCalls.length) changed = true;
+      repaired.push(
+        calls.length === message.toolCalls.length ? message : { ...message, toolCalls: calls },
+      );
+      const pending = new Set(calls.map((call) => call.id));
+      let cursor = index + 1;
+      // 紧跟其后的 tool 结果按 id 认领；认不到的是错位/孤立结果，留着会被拒。
+      for (let result = messages[cursor]; result?.role === "tool"; result = messages[cursor]) {
+        const id = typeof result.toolCallId === "string" ? result.toolCallId : "";
+        if (id && pending.delete(id)) repaired.push(result);
+        else changed = true;
+        cursor++;
+      }
+      for (const id of pending) {
+        changed = true;
+        repaired.push({
+          id: `repaired-tool-result:${id}`,
+          role: "tool",
+          toolCallId: id,
+          content: MISSING_TOOL_RESULT,
+        });
+      }
+      index = cursor - 1;
+      continue;
+    }
+    // 没有前置调用的孤立结果同样会被拒，丢弃。
+    if (message.role === "tool") {
+      changed = true;
+      continue;
+    }
+    repaired.push(message);
+  }
+  return changed ? repaired : messages;
+}
+
 /** With OPENAI_BASE_URL set, a gateway model ID most likely needs the openai/ prefix. */
 export function unknownProvider(
   provider: string,
@@ -291,8 +367,11 @@ export function tanstackAgent(options: {
   const agent = new BuiltInAgent({
     type: "tanstack",
     factory: ({ input, abortController }) => {
-      const converted = convertInputToTanStackAI(input);
-      attachReplayReasoning(converted.messages, input.messages);
+      // 中断的 run 会在历史里留下「只有调用、没有结果」的助手消息，直接下发会被
+      // provider 以 400 拒绝；先修好下发用的这一份，已存正文保持不变。
+      const messages = repairToolCallHistory(input.messages);
+      const converted = convertInputToTanStackAI({ ...input, messages });
+      attachReplayReasoning(converted.messages, messages);
       // Build the system prompt like the classic mode. It does not forward system messages.
       let system = options.prompt;
       if (input.context.length) {

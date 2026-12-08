@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { EventType, type RunAgentInput } from "@ag-ui/core";
 import { type BuiltInAgent, defineTool } from "@copilotkit/runtime/v2";
 import { z } from "zod";
-import { tanstackAgent } from "../apps/server/src/engine/tanstack-agent.ts";
+import { repairToolCallHistory, tanstackAgent } from "../apps/server/src/engine/tanstack-agent.ts";
 import { chatCompletionsFixture, modelFixture } from "./helpers/model.ts";
 
 const run = (
@@ -352,4 +352,105 @@ test("without the flag the OpenAI adapter keeps using the Responses API", async 
   for (const request of requests) {
     assert.equal(request.path, "/v1/responses", "the default wire format stays Responses");
   }
+});
+
+const toolCall = (id: string, name = "note_step") => ({
+  id,
+  type: "function" as const,
+  function: { name, arguments: "{}" },
+});
+
+test("a dangling tool call gets a placeholder result before it is sent to the provider", () => {
+  const history = [
+    { id: "u1", role: "user", content: "Open the dashboard page." },
+    {
+      id: "a1",
+      role: "assistant",
+      content: "",
+      toolCalls: [toolCall("call-1", "browse_web"), toolCall("call-2")],
+    },
+    { id: "t1", role: "tool", toolCallId: "call-1", content: "page text" },
+    { id: "u2", role: "user", content: "Continue the interrupted session." },
+  ] as unknown as RunAgentInput["messages"];
+
+  const repaired = repairToolCallHistory(history);
+
+  assert.deepEqual(
+    repaired.map((message) => [message.role, "toolCallId" in message ? message.toolCallId : null]),
+    [
+      ["user", null],
+      ["assistant", null],
+      ["tool", "call-1"],
+      ["tool", "call-2"],
+      ["user", null],
+    ],
+  );
+  assert.match(String((repaired[3] as { content?: unknown }).content), /interrupted/);
+});
+
+test("an orphan tool result is dropped instead of being sent alone", () => {
+  const history = [
+    { id: "u1", role: "user", content: "Hello" },
+    { id: "t1", role: "tool", toolCallId: "call-ghost", content: "stray result" },
+    { id: "u2", role: "user", content: "Continue" },
+  ] as unknown as RunAgentInput["messages"];
+
+  assert.deepEqual(
+    repairToolCallHistory(history).map((message) => message.id),
+    ["u1", "u2"],
+  );
+});
+
+test("a complete tool exchange is left untouched", () => {
+  const history = [
+    { id: "u1", role: "user", content: "Check the page." },
+    { id: "a1", role: "assistant", content: "", toolCalls: [toolCall("call-1")] },
+    { id: "t1", role: "tool", toolCallId: "call-1", content: "{}" },
+  ] as unknown as RunAgentInput["messages"];
+
+  assert.equal(repairToolCallHistory(history), history);
+});
+
+test("deepseek receives a matching tool result when the replayed history has a dangling call", async (t) => {
+  const { requests } = await chatCompletionsFixture(t, () => undefined, {
+    baseUrl: "DEEPSEEK_BASE_URL",
+    apiKey: "DEEPSEEK_API_KEY",
+  });
+  const agent = tanstackAgent({
+    model: "deepseek/fixture",
+    maxSteps: 1,
+    tools: [],
+    prompt: "Answer the latest question.",
+  });
+  const outcome = await run(agent, {
+    threadId: "dangling-tool-call",
+    runId: "dangling-tool-call-run",
+    messages: [
+      { id: "u1", role: "user", content: "Open the dashboard page." },
+      {
+        id: "a1",
+        role: "assistant",
+        content: "",
+        toolCalls: [toolCall("call-interrupted", "browse_web")],
+      },
+      { id: "u2", role: "user", content: "Continue the interrupted session." },
+    ],
+    state: {},
+    tools: [],
+    context: [],
+    forwardedProps: {},
+  });
+
+  assert.equal(outcome.error, undefined);
+  const body = JSON.parse(requests[0]?.body ?? "{}") as {
+    messages?: Array<Record<string, unknown>>;
+  };
+  const callIndex = body.messages?.findIndex(
+    (message) => message.role === "assistant" && Array.isArray(message.tool_calls),
+  );
+  assert.ok(typeof callIndex === "number" && callIndex >= 0, "the tool-call turn arrived");
+  const calls = body.messages?.[callIndex]?.tool_calls as Array<{ id: string }> | undefined;
+  const result = body.messages?.[callIndex + 1];
+  assert.equal(result?.role, "tool", "the tool result immediately follows the call");
+  assert.equal(result?.tool_call_id, calls?.[0]?.id);
 });

@@ -5,6 +5,28 @@
 
 ## 变更记录
 
+### 2026-12-08 · 修复「继续未完成会话」触发的 400（悬空 tool_calls）
+
+**背景**
+
+云端环境下，用户点击「继续上一个终止未完成的会话」后，请求直接被 provider 拒绝：
+`400 An assistant message with 'tool_calls' must be followed by tool messages responding to each 'tool_call_id'. (insufficient tool messages following tool_calls message)`。
+
+**根因**
+
+一轮 run 被中断（abort/stop）时不会写入最终正文与工具执行结果，历史里因此留下「助手消息带 `toolCalls`、后面却没有对应 `tool` 结果」的残缺结构。Chat Completions 规范要求每条 `tool_call` 后必须紧跟同 id 的 `tool` 结果，续写时把这份历史原样下发给模型，整轮请求被拒。
+
+**处理（代码修复）**
+
+- [tanstack-agent.ts](../apps/server/src/engine/tanstack-agent.ts#L252-L307)：新增并导出 `repairToolCallHistory`，在 `tanstackAgent` 的 factory 中、`convertInputToTanStackAI` 之前先修「要发给模型的那一份」：每条 `tool_call` 都保证有同 id 结果（缺失的补一条「结果不可用 / 该轮被中断」的占位），丢弃孤立或错位的 `tool` 结果，清理无 id 的无效调用。
+- 只修改下发副本，已存的会话正文/历史卡片/气泡展示不变；无需要修的地方时原样返回，避免无谓重建。
+- [gateway-chat-completions.test.ts](../tests/gateway-chat-completions.test.ts)：新增 4 个回归测试——悬空调用补占位、孤立结果被丢弃、完整序列不受影响、DeepSeek 端到端下发校验。
+
+**说明**
+
+- 修复对单聊（`ConversationAgent`）与任务模式（delegate/worker）同时生效，因为它们都经 `tanstackAgent` 下发。
+- 采用通用容错策略：任意「缺结果 / 结果错位」的历史都能修复，不依赖具体会话数据。
+
 ### 2026-12-08 · 清理已删 Coding Agent 的幽灵占位「已恢复的智能体」（数据修复）
 
 **背景**
