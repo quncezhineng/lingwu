@@ -4,7 +4,7 @@
 >
 > 项目主页：[README.md](../README.md) · 产品与架构全景：[个人投研智能体.md](个人投研智能体.md) · 文档索引：[README.md](README.md)
 
-**当前版本**：`0.1.0-alpha` ｜ **更新时间**：2026-12-04 ｜ **许可证**：MIT
+**当前版本**：`0.1.0-alpha` ｜ **更新时间**：2026-12-09 ｜ **许可证**：MIT
 
 ---
 
@@ -124,10 +124,10 @@ flowchart LR
 | 长期记忆 | 部分实现 | 作用域隔离、双写 Hindsight；对话召回以本地关键词为主 |
 | 多 Agent 空间 | 已实现 | 空间最多 20 个 Agent（含 1 个系统 Agent），支持独立模型 |
 | 频道协作 | 已实现 | 2–10 名成员，DAG 编排与汇总 |
-| 技能库 | 已实现 | 185 条内置只读技能元数据 + 账户级自建 Markdown 技能 |
+| 技能库 | 已实现 | 249 条内置只读技能元数据（含嵌套技能）+ 账户级自建 Markdown 技能 |
 | 应用连接器 | 部分实现 | MCP、邮件、文件、台账等；部分 OAuth 仍需平台配置 |
 | 浏览器 | 已实现（需配置） | 持久化 profile、页面读取、接管、PDF 下载 |
-| 智能体计算机 | 已实现（可选） | Docker Linux 或 E2B Desktop，受限命令和持久工作区 |
+| 智能体计算机 | 已实现（可选） | Docker Linux 或 E2B Desktop，受限命令和持久工作区；入口在悬浮顶栏，不作为连接器列出 |
 | 文件与分享 | 已实现 | 上传、预览、HTML/Markdown 导出、打印 PDF、公开链接 |
 | 多用户账户 | 已实现 | Supabase 邮箱登录、JWT 会话、远程登出、账户隔离 |
 | 设备推送 | 规划中 | 当前仅应用内通知 |
@@ -262,6 +262,7 @@ COMPUTER_ENABLED=true pnpm dev
 ```mermaid
 flowchart TB
   Client[Expo / React Native / Web] --> API[Hono API + 认证]
+  AGUIClient[标准 AG-UI 客户端] --> API
   API --> Runtime[CopilotKit Runtime / AG-UI]
   API --> Tasks[TaskWorker]
   API --> Services[投研领域服务]
@@ -296,7 +297,7 @@ flowchart TB
 | `packages/integrations` | 行情、权威金融库、标的名录、Google、PDF、凭据加密 |
 | `packages/backends` | OpenBot 适配器 |
 | `skills` | 249 个技能包，运行时只读取 Markdown 方法，不执行脚本 |
-| `tests` | 1,348+ 单元、工作流、持久化、授权和 provider 契约测试 |
+| `tests` | 1,400+ 单元、工作流、持久化、授权和 provider 契约测试 |
 | `supabase` | 账户、分享、资源索引与审计迁移 |
 | `infra` | Compose 与 Hindsight 编排 |
 
@@ -321,8 +322,10 @@ flowchart TB
 | `engine/finance-data-tool.ts` | 权威金融库常用主题取数工具（`get_market_data`） |
 | `engine/finance-dataset-tool.ts` | 权威金融库通用数据集取数工具（列表/查询） |
 | `engine/investor-routes.ts` | 投研闭环 HTTP 入口（事件流、跟踪计划、论点证据） |
+| `engine/agui-routes.ts` | 标准 AG-UI 服务端入口（`POST /api/ag-ui`，裸 SSE） |
 | `engine/tracking-plan.ts` | 研报 → 跟踪计划的派生 |
 | `engine/thesis-evidence.ts` | 论点绑定证据的判定与周检 |
+| `usage.ts` / `usage-routes.ts` | 全局使用计数（技能/连接器调用、智能体导入）与 `/api/usage-counters` |
 | `packages/integrations/market-data.ts` | 行情 provider、缓存、降级与历史数据 |
 | `packages/integrations/finance-db.ts` | 权威金融库客户端（常用主题 + 通用数据集 + 目录） |
 | `packages/integrations/symbol-catalog.ts` | 全市场标的名录（A 股/港股/美股/ETF/场外基金）索引 |
@@ -492,6 +495,8 @@ flowchart TB
 
 [render.yaml](../render.yaml) 定义 `lingwu-api`、`lingwu-web`、`lingwu-browser` 三个服务。
 
+生产对外 API 使用自定义域名 `https://api.lingwu.xyz`，前端为 `https://app.lingwu.xyz`；蓝图里 `PUBLIC_API_URL` / `EXPO_PUBLIC_API_URL` 已固定为该地址（不随 fromService 每次同步回退到默认 `onrender.com` 域名）。
+
 注意事项：
 
 - 使用 Standard 或更高规格；512 MB 不足。
@@ -579,7 +584,13 @@ Hindsight 已双写，但当前对话主链路仍以作用域过滤和关键词�
 - [从投研助手到盯盘的同事](PRD-产品优化-从投研助手到盯盘的同事.md)
 - [任务、目标与提醒 PRD](PRD-任务目标提醒.md)
 - [多 Agent 记忆系统 PRD](PRD-多Agent记忆系统.md)
+- [8P 进化](PRD-灵悟-个人投研智能体-8P进化.md)
+- [主动服务与信任架构](PRD-灵悟-主动服务与信任架构.md)
+- [UI 规格：观察列表与市场简报](UI-SPEC-D1-D2-观察列表与市场简报.md)
 - [OpenBot 对标](PRD-LingWu-openbot对标借鉴.md)
+- [OpenDots 对比分析](OpenDots-对比分析与借鉴建议.md)
+- [R9AIHub 对比分析](R9AIHub-对比分析与借鉴建议.md)
+- [R9AIHub 场景智能体 PRD](PRD-R9AIHub场景智能体.md)
 - [功能清单](FEATURES.md)
 - [路线图](../ROADMAP.md)
 
@@ -587,8 +598,12 @@ Hindsight 已双写，但当前对话主链路仍以作用域过滤和关键词�
 
 - [多 Agent 编排与事件溯源](技术方案-多Agent编排与事件溯源.md)
 - [记忆系统技术架构](记忆系统技术架构.md)
+- [个人投研知识库技术方案](技术方案-个人投研知识库.md)
+- [AG-UI 进一步集成](技术方案-AG-UI进一步集成.md)
+- [对话历史数据存储架构](对话历史数据存储架构.md)
 - [对话流式协议](conversation-streaming.md)
 - [Rich Threads](RICH-THREADS.md)
+- [OpenBot 集成契约](OPENBOT-INTEGRATION.md)
 - [行情数据源评估](市场数据源评估报告.md)
 - [行情缓存与降级](行情数据缓存与降级策略.md)
 - [交互设计](EXPERIENCE.md)
@@ -598,6 +613,7 @@ Hindsight 已双写，但当前对话主链路仍以作用域过滤和关键词�
 - [浏览器 Worker 本地启动](BROWSER-WORKER-本地启动指南.md)
 - [Linux 计算机](COMPUTER.md)
 - [定时任务与部署手册](O2-定时任务与部署手册.md)
+- [移动端打包与上架](MOBILE-打包与上架手册.md)
 - [个人模型连接](USER-MODEL-CONNECTION.md)
 - [国际化](I18N.md)
 - [遥测](TELEMETRY.md)
