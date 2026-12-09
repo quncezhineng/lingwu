@@ -1,0 +1,37 @@
+appId: app.lingwu.desktop
+productName: LingWu
+copyright: Copyright © 2026 LingWu
+
+directories:
+  output: release
+
+files:
+  - electron/**
+  - package.json
+
+extraResources:
+  - from: dist/server
+    to: server
+  - from: dist/web
+    to: web
+
+mac:
+  target:
+    - dmg
+  category: public.app-category.finance
+  icon: build/icon.png
+
+win:
+  target:
+    - target: nsis
+      arch: [x64]
+  icon: build/icon.png
+
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  artifactName: ${productName}-${version}-setup.${ext}
+
+dmg:
+  artifactName: ${productName}-${version}-${arch}.${ext}

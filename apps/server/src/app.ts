@@ -1,7 +1,10 @@
 import "./config.ts";
 import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { type Message, MessageSchema } from "@ag-ui/core";
 import { CopilotKitIntelligence } from "@copilotkit/runtime/v2";
+import { serveStatic } from "@hono/node-server/serve-static";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { compress } from "hono/compress";
@@ -1699,8 +1702,16 @@ export async function createApp(
         }),
     }),
   );
-  app.get("/", (c) =>
-    c.json({ name: "LingWu", app: "http://localhost:8081", health: "/api/health" }),
-  );
+  if (config.webDistDir) {
+    // 桌面壳场景：同一端口托管导出的 Web 前端，窗口页面与 API 同源，省掉 CORS 与
+    // file:// 下的资源绝对路径问题。未匹配的 GET 回退到 index.html（SPA 路由）。
+    const webIndex = readFileSync(resolve(config.webDistDir, "index.html"), "utf8");
+    app.use("/*", serveStatic({ root: config.webDistDir }));
+    app.get("*", (c) => (c.req.path.startsWith("/api/") ? c.notFound() : c.html(webIndex)));
+  } else {
+    app.get("/", (c) =>
+      c.json({ name: "LingWu", app: "http://localhost:8081", health: "/api/health" }),
+    );
+  }
   return { app, auth, files, actions, workspace, agent, computer, conversationStream };
 }

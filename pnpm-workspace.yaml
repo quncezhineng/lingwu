@@ -1,8 +1,12 @@
 packages:
+  - apps/desktop
   - apps/mobile
   - apps/worker
 allowBuilds:
   esbuild: true
+  electron: true
+  electron-builder: true
+  electron-winstaller: false
   "@biomejs/biome": true
   "@scarf/scarf": false
   "@google/genai": false

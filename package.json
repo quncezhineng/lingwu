@@ -8,6 +8,10 @@
   "engines": {
     "node": ">=22"
   },
+  "files": [
+    "dist",
+    "package.json"
+  ],
   "scripts": {
     "dev": "tsx watch apps/server/src/index.ts",
     "dev:demo": "tsx apps/server/src/demo/entry.ts",
@@ -28,6 +32,8 @@
     "build:web": "pnpm --dir apps/mobile build:web",
     "build:ios": "pnpm --dir apps/mobile build:ios",
     "build:android": "pnpm --dir apps/mobile build:android",
+    "desktop:dev": "pnpm --dir apps/desktop dev",
+    "desktop:dist": "pnpm --dir apps/desktop dist",
     "dev:worker": "tsx apps/server/src/worker-entry.ts",
     "start:worker": "node dist/apps/server/src/worker-entry.js",
     "dev:browser": "node --env-file=.env --import tsx apps/worker/src/index.ts",

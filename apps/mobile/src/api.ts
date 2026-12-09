@@ -4,8 +4,12 @@ import { readApiPayload } from "./api-response";
 // 默认指向本机后端。这里用 127.0.0.1 而不是 localhost，是因为部分环境的 DNS 或系统代理
 // 会把 localhost 解析成 ::1（IPv6）或代理虚拟地址，而后端默认只监听 IPv4 的 127.0.0.1，
 // 导致浏览器请求时报 "Failed to fetch"。显式用 IPv4 loopback 可稳定连上本机后端。
+// 桌面壳（Electron）的端口在启动时动态分配，由 preload 通过 contextBridge 注入。
+const desktopBridge = (globalThis as { __LINGWU_DESKTOP__?: { apiUrl?: string } })
+  .__LINGWU_DESKTOP__;
 export const API_URL = (
   process.env.EXPO_PUBLIC_API_URL ||
+  desktopBridge?.apiUrl ||
   (Platform.OS === "android" ? "http://10.0.2.2:8787" : "http://127.0.0.1:8787")
 ).replace(/\/$/, "");
 

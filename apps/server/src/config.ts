@@ -34,6 +34,8 @@ export interface Config {
   publicUrl: string;
   /** 前端（Web App）的公开域名；分享链接等面向收件人的地址使用它，而不是 API 域名。 */
   webUrl?: string;
+  /** 桌面壳（Electron）场景：由本服务直接托管导出的 Web 前端静态目录，前后端同源。 */
+  webDistDir?: string;
   dataDir: string;
   databaseUrl?: string;
   accessKey?: string;
@@ -207,6 +209,7 @@ export function readConfig(): Config {
     host: process.env.HOST ?? "127.0.0.1",
     publicUrl,
     webUrl,
+    webDistDir: process.env.LINGWU_WEB_DIST_DIR?.trim() || undefined,
     dataDir: resolve(process.env.DATA_DIR ?? ".lingwu"),
     databaseUrl: process.env.DATABASE_URL,
     accessKey: process.env.LINGWU_ACCESS_KEY,

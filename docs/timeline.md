@@ -5,6 +5,25 @@
 
 ## 变更记录
 
+### 2026-12-08 · 修复 `pnpm run format` 因扫描打包产物而失败
+
+**背景**
+
+`pnpm run format`（`biome check --write .`）报出 1090 errors / 1484 warnings 并以退出码 1 失败。报错全部来自 `apps/desktop/release/`（Electron 打包产物）里的压缩 JS，被 biome 当成源码扫描。
+
+**根因**
+
+`.gitignore` 里虽有 `apps/desktop/release/`，但 biome 默认不读取 `.gitignore`，只在 `biome.json` 的 `files.includes` 里按显式清单排除（`node_modules`、`dist`、`.expo` 等）。`release/` 未列入，故被打包产物污染。
+
+**处理**
+
+- [biome.json](../biome.json#L10)：在 `files.includes` 增加 `"!**/release"`，沿用既有排除写法，跳过 Electron 打包输出。
+
+**验证**
+
+- `npx biome check .` 与 `pnpm run format` 均退出码 0（683 文件、0 诊断）。
+- 说明：之前失败的运行自动「修复」了 9 个文件，均在忽略的打包产物目录内，未影响源码。
+
 ### 2026-12-08 · 隐藏智能体电脑「文档」区块（文件列表 + 导入文档按钮）
 
 **背景**

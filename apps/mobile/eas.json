@@ -9,21 +9,21 @@
       "distribution": "internal",
       "android": { "buildType": "apk" },
       "env": {
-        "EXPO_PUBLIC_API_URL": "https://lingwu-api.onrender.com"
+        "EXPO_PUBLIC_API_URL": "https://api.lingwu.xyz"
       }
     },
     "preview": {
       "distribution": "internal",
       "android": { "buildType": "apk" },
       "env": {
-        "EXPO_PUBLIC_API_URL": "https://lingwu-api.onrender.com"
+        "EXPO_PUBLIC_API_URL": "https://api.lingwu.xyz"
       }
     },
     "production": {
       "autoIncrement": true,
       "android": { "buildType": "app-bundle" },
       "env": {
-        "EXPO_PUBLIC_API_URL": "https://lingwu-api.onrender.com"
+        "EXPO_PUBLIC_API_URL": "https://api.lingwu.xyz"
       }
     }
   },

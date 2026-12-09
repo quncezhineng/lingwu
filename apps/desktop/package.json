@@ -1,0 +1,20 @@
+{
+  "name": "@lingwu/desktop",
+  "version": "0.1.0",
+  "private": true,
+  "description": "LingWu desktop shell (Electron): bundles the local server and the exported web app",
+  "type": "module",
+  "main": "electron/main.mjs",
+  "scripts": {
+    "prepare:bundle": "node scripts/build.mjs",
+    "dev": "node scripts/build.mjs && electron .",
+    "dist": "node scripts/build.mjs && electron-builder",
+    "dist:mac": "node scripts/build.mjs && electron-builder --mac",
+    "dist:win": "node scripts/build.mjs && electron-builder --win",
+    "dist:all": "node scripts/build.mjs && electron-builder --mac && electron-builder --win"
+  },
+  "devDependencies": {
+    "electron": "^39.2.6",
+    "electron-builder": "^26.0.12"
+  }
+}
