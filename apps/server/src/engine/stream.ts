@@ -44,16 +44,26 @@ export interface StreamAttachment {
   unsubscribe(): void;
 }
 
+/**
+ * `records` 里 `conversation-streams` 那一行：线程的元数据。
+ *
+ * 事件本身逐条存在 `conversation_stream_events` 表（见 `Store.appendStreamEvents`）。
+ * 旧版本把整个事件数组放在这一行的 `events` 里；读取时仍认这个字段，下一次写入会把
+ * 它搬进事件表并去掉。
+ */
 interface PersistedStream {
   id: string;
   seq: number;
   oldestSeq: number;
-  events: StoredStreamEvent[];
+  /** 仅旧数据有：整份事件快照。 */
+  events?: StoredStreamEvent[];
   run: StreamRun | null;
   updatedAt: string;
   /** 每条消息第一次出现在流里的时间（messageId → ISO），见 `ThreadStream.times`。 */
   times?: Record<string, string>;
 }
+
+const STREAM_KIND = "conversation-streams";
 
 interface ThreadStream {
   owner: string;
@@ -76,12 +86,24 @@ interface ThreadStream {
   flushTimer?: ReturnType<typeof setTimeout>;
   writing?: Promise<void>;
   dirty: boolean;
+  /** 元数据行（run 状态、时间表）有变化，下次 flush 要重写它。 */
+  metaDirty: boolean;
+  /** 已写进事件表的最大 seq；flush 只追加比它新的事件。 */
+  persistedSeq: number;
+  /** 事件表里 seq 小于它的行已删除。 */
+  prunedBelow: number;
+  /** 本进程写过这个线程；关闭时只给它们补删窗口外的行。 */
+  touched: boolean;
   closed: boolean;
 }
 
 const DEFAULT_MAX_EVENTS = 2000;
 const DEFAULT_MAX_BYTES = 8 * 1024 * 1024;
 const DEFAULT_FLUSH_MS = 400;
+/** 滑出窗口的事件攒够这么多条才删一次，免得每次 flush 都多一条 DELETE。 */
+const PRUNE_BATCH = 200;
+/** 单条 INSERT 携带的事件上限；只有旧快照一次性搬迁时才会超过。 */
+const APPEND_BATCH = 500;
 const STALE_RUN_MS = 10 * 60 * 1000;
 /** 时间表只服务于「回复下面的时间」，保留最近的这些消息即可。 */
 const MESSAGE_TIMES_LIMIT = 500;
@@ -182,6 +204,33 @@ function isRunFinished(type: BaseEvent["type"]) {
 }
 
 /**
+ * 按一条事件推进 run 状态；返回状态是否发生了需要落库的变化（开始/结束）。
+ * 发布时和从事件表重建时共用，保证两边算出同一个 run。
+ */
+function advanceRun(
+  run: StreamRun | null,
+  runId: string,
+  event: BaseEvent,
+  ts: string,
+): { run: StreamRun | null; changed: boolean } {
+  if (event.type === EventType.RUN_STARTED) {
+    return { run: { runId, status: "running", startedAt: ts, updatedAt: ts }, changed: true };
+  }
+  if (isRunFinished(event.type) && run?.runId === runId) {
+    return {
+      run: {
+        ...run,
+        status: event.type === EventType.RUN_ERROR ? "error" : "finished",
+        updatedAt: ts,
+      },
+      changed: true,
+    };
+  }
+  if (run?.runId === runId) return { run: { ...run, updatedAt: ts }, changed: false };
+  return { run, changed: false };
+}
+
+/**
  * Application-owned conversation stream ledger.
  *
  * The CopilotKit runtime still owns model execution and thread persistence, but every
@@ -190,8 +239,8 @@ function isRunFinished(type: BaseEvent["type"]) {
  * making a second model call.
  *
  * Scope: fan-out is process-local, matching the current single-instance Hono server.
- * The retained window is persisted to the existing Store so a restart can replay the
- * recent tail; multi-instance deployments need a shared pub/sub layer (Redis/Postgres
+ * The retained window is persisted event by event (`conversation_stream_events`) plus
+ * one small metadata row, so a restart can replay the recent tail; multi-instance deployments need a shared pub/sub layer (Redis/Postgres
  * LISTEN/NOTIFY) in front of `publish`.
  */
 export class ConversationStream {
@@ -223,6 +272,10 @@ export class ConversationStream {
       subscribers: new Set(),
       loaded: false,
       dirty: false,
+      metaDirty: false,
+      persistedSeq: 0,
+      prunedBelow: 0,
+      touched: false,
       closed: false,
     };
   }
@@ -238,17 +291,41 @@ export class ConversationStream {
     if (!state.loading) {
       state.loading = (async () => {
         try {
-          const saved = await this.db.get<PersistedStream>(owner, "conversation-streams", threadId);
-          if (saved && !state.loaded && state.events.length === 0) {
-            state.events = contiguousTail(normalizeEvents(saved.events));
+          const [saved, rows] = await Promise.all([
+            this.db.get<PersistedStream>(owner, STREAM_KIND, threadId),
+            this.db.readStreamEvents<StoredStreamEvent>(
+              owner,
+              threadId,
+              this.options.maxEvents ?? DEFAULT_MAX_EVENTS,
+            ),
+          ]);
+          if ((saved || rows.length > 0) && !state.loaded && state.events.length === 0) {
+            const stored = normalizeEvents(rows);
+            const legacy = normalizeEvents(saved?.events);
+            // Rows win over a legacy snapshot for the same seq: they were written later.
+            state.events = contiguousTail(normalizeEvents([...legacy, ...stored]));
+            // A legacy snapshot has not been moved into the event table yet. Leave the
+            // cursor at 0 so the next flush appends the whole retained window first.
+            state.persistedSeq = legacy.length > 0 ? 0 : (stored.at(-1)?.seq ?? 0);
+            state.metaDirty = legacy.length > 0;
             // Derive the cursor from the recoverable events. A persisted `seq`
             // that leads them describes events this process can no longer replay;
             // continuing from it would create a permanent sequence hole for every
             // attached client. Only use it when no event survived at all.
-            const persistedSeq = Number.isSafeInteger(saved.seq) && saved.seq > 0 ? saved.seq : 0;
+            const persistedSeq =
+              saved && Number.isSafeInteger(saved.seq) && saved.seq > 0 ? saved.seq : 0;
             state.lastSeq = state.events.at(-1)?.seq ?? persistedSeq;
-            state.run = saved.run ?? null;
-            state.times = deriveTimes(state.events, normalizeTimes(saved.times));
+            // The metadata row is only rewritten when a run starts or ends, so replay
+            // the events it has not seen to recover the run a crash left behind.
+            let run = saved?.run ?? null;
+            for (const item of state.events) {
+              if (item.seq > persistedSeq)
+                run = advanceRun(run, item.runId, item.event, item.ts).run;
+              else if (run?.runId === item.runId && item.ts > run.updatedAt)
+                run = { ...run, updatedAt: item.ts };
+            }
+            state.run = run;
+            state.times = deriveTimes(state.events, normalizeTimes(saved?.times));
             state.bytes = state.events.reduce((sum, item) => sum + eventSize(item), 0);
             if (state.run?.status === "running") {
               const updated = Date.parse(state.run.updatedAt);
@@ -293,11 +370,12 @@ export class ConversationStream {
    * 「回复结束时的时间」。表只保留最近的 `MESSAGE_TIMES_LIMIT` 条，靠对象的插入
    * 顺序淘汰最旧的一条。
    */
-  private rememberTime(state: ThreadStream, event: BaseEvent, ts: string) {
+  private rememberTime(state: ThreadStream, event: BaseEvent, ts: string): boolean {
     const messageId = (event as { messageId?: unknown }).messageId;
-    if (typeof messageId !== "string" || !messageId || state.times[messageId]) return;
+    if (typeof messageId !== "string" || !messageId || state.times[messageId]) return false;
     state.times[messageId] = ts;
     trimTimes(state.times);
+    return true;
   }
 
   private snapshot(state: ThreadStream): StreamStatus {
@@ -313,6 +391,7 @@ export class ConversationStream {
 
   private scheduleFlush(state: ThreadStream) {
     state.dirty = true;
+    state.touched = true;
     if (state.flushTimer || state.closed) return;
     state.flushTimer = setTimeout(() => {
       state.flushTimer = undefined;
@@ -322,6 +401,14 @@ export class ConversationStream {
     state.flushTimer.unref?.();
   }
 
+  /**
+   * Persist what changed since the last flush.
+   *
+   * New events are appended to the event table; the metadata row is rewritten only
+   * when a run starts or ends or a message time is recorded; rows that slid out of
+   * the window are deleted in batches. A flush therefore writes a few hundred bytes
+   * per streamed delta instead of the whole retained window.
+   */
   private async flush(state: ThreadStream) {
     if (state.writing) {
       await state.writing;
@@ -333,22 +420,54 @@ export class ConversationStream {
     }
     if (!state.dirty) return;
     state.dirty = false;
-    const payload: PersistedStream = {
+    const pending = state.events.filter((item) => item.seq > state.persistedSeq);
+    const writeMeta = state.metaDirty;
+    state.metaDirty = false;
+    const oldest = state.events[0]?.seq ?? state.lastSeq + 1;
+    const prune =
+      state.events.length > 0 &&
+      oldest > state.prunedBelow &&
+      (oldest - state.prunedBelow >= PRUNE_BATCH || (state.closed && oldest > 1));
+    const meta: PersistedStream = {
       id: state.threadId,
       seq: state.lastSeq,
-      oldestSeq: state.events[0]?.seq ?? state.lastSeq + 1,
-      events: state.events,
+      oldestSeq: oldest,
       run: state.run,
-      times: state.times,
+      times: { ...state.times },
       updatedAt: iso(),
     };
-    state.writing = this.db
-      .put(state.owner, "conversation-streams", payload)
-      .then(() => undefined)
-      .catch((error) => backgroundFailure("conversation.stream.flush", error))
-      .finally(() => {
-        state.writing = undefined;
-      });
+    state.writing = (async () => {
+      try {
+        for (let start = 0; start < pending.length; start += APPEND_BATCH) {
+          const batch = pending.slice(start, start + APPEND_BATCH);
+          await this.db.appendStreamEvents(state.owner, state.threadId, batch);
+          state.persistedSeq = Math.max(state.persistedSeq, batch.at(-1)?.seq ?? 0);
+        }
+      } catch (error) {
+        // Unwritten events stay above `persistedSeq`, so the next flush retries them.
+        if (writeMeta) state.metaDirty = true;
+        backgroundFailure("conversation.stream.flush", error);
+        return;
+      }
+      if (writeMeta) {
+        try {
+          await this.db.put(state.owner, STREAM_KIND, meta);
+        } catch (error) {
+          state.metaDirty = true;
+          backgroundFailure("conversation.stream.flush", error);
+        }
+      }
+      if (prune) {
+        try {
+          await this.db.pruneStreamEvents(state.owner, state.threadId, oldest);
+          state.prunedBelow = oldest;
+        } catch (error) {
+          backgroundFailure("conversation.stream.prune", error);
+        }
+      }
+    })().finally(() => {
+      state.writing = undefined;
+    });
     await state.writing;
     if (state.dirty) {
       // During shutdown no timer will run, so drain the newest batch inline.
@@ -373,25 +492,12 @@ export class ConversationStream {
     const stored: StoredStreamEvent = { seq, ts, runId, event };
     state.events.push(stored);
     state.bytes += eventSize(stored);
-    this.rememberTime(state, event, ts);
+    if (this.rememberTime(state, event, ts)) state.metaDirty = true;
     this.trim(state);
 
-    if (event.type === EventType.RUN_STARTED) {
-      state.run = {
-        runId,
-        status: "running",
-        startedAt: ts,
-        updatedAt: ts,
-      };
-    } else if (isRunFinished(event.type) && state.run?.runId === runId) {
-      state.run = {
-        ...state.run,
-        status: event.type === EventType.RUN_ERROR ? "error" : "finished",
-        updatedAt: ts,
-      };
-    } else if (state.run?.runId === runId) {
-      state.run = { ...state.run, updatedAt: ts };
-    }
+    const next = advanceRun(state.run, runId, event, ts);
+    state.run = next.run;
+    if (next.changed) state.metaDirty = true;
 
     const envelope: StreamEnvelope = { ...stored, threadId };
     for (const subscriber of [...state.subscribers]) {
@@ -552,6 +658,7 @@ export class ConversationStream {
     if (state.times[messageId]) return;
     state.times[messageId] = ts;
     trimTimes(state.times);
+    state.metaDirty = true;
     this.scheduleFlush(state);
   }
 
@@ -573,6 +680,8 @@ export class ConversationStream {
           clearTimeout(state.flushTimer);
           state.flushTimer = undefined;
         }
+        const oldest = state.events[0]?.seq ?? 0;
+        if (state.touched && oldest > 1 && oldest > state.prunedBelow) state.dirty = true;
         if (state.dirty || state.writing) await this.flush(state);
         // Long-lived SSE handlers own their HTTP responses; clearing the set makes
         // sure a shutdown cannot leave a publisher pointing at a dead process.

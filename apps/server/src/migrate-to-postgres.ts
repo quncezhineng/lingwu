@@ -12,14 +12,23 @@
  *
  * 幂等、可重复执行：
  *   - records 用主键 (owner,kind,id) upsert，同一条以源端数据覆盖；
- *   - events 用 UNIQUE(stream_kind,stream_id,version) 跳过已存在的版本，不会写重。
+ *   - events 用 UNIQUE(stream_kind,stream_id,version) 跳过已存在的版本，不会写重；
+ *   - conversation_stream_events 用主键 (owner,thread_id,seq) upsert（源库没有这张表时跳过）。
  */
 import { access } from "node:fs/promises";
 import { resolve } from "node:path";
 import { PGlite } from "@electric-sql/pglite";
-import { createPool, SCHEMA_STATEMENTS } from "./db.ts";
+import { applySchema, createPool } from "./db.ts";
 
 type RecordRow = { owner: string; kind: string; id: string; data: unknown };
+type StreamEventRow = {
+  owner: string;
+  thread_id: string;
+  seq: string | number;
+  ts: string;
+  run_id: string;
+  event: unknown;
+};
 type EventRow = {
   owner: string;
   stream_kind: string;
@@ -66,18 +75,9 @@ async function main() {
   await source.waitReady;
   const target = createPool(databaseUrl);
   try {
-    // 目标库若还没有 records/events 就先建表；已存在则整段跳过。
-    // 跳过是有意为之：托管 Postgres（Supabase）上若两处并发建表，
-    // `CREATE TABLE IF NOT EXISTS` 仍可能撞出 pg_type 唯一键（23505）而报错，
-    // 先探测再决定是否建表能彻底避开这个坑。
-    const existing = await target.query<{ records: string | null; events: string | null }>(
-      "SELECT to_regclass('public.records') AS records, to_regclass('public.events') AS events",
-    );
-    if (existing.rows[0]?.records && existing.rows[0]?.events) {
-      console.log("[迁移] 目标库已有 records/events 表，跳过建表。");
-    } else {
-      for (const statement of SCHEMA_STATEMENTS) await target.query(statement);
-    }
+    // 建表语句全部 IF NOT EXISTS；并发建表撞出的 23505/42P07 由 applySchema 忽略，
+    // 因此已存在的表（包括后加的 conversation_stream_events）都能安全重跑。
+    await applySchema((sql) => target.query(sql));
 
     const records = await source.query<RecordRow>(
       "SELECT owner,kind,id,data FROM records ORDER BY updated_at ASC",
@@ -108,8 +108,25 @@ async function main() {
       if (result.rowCount) copiedEvents += 1;
     }
 
+    const hasStreamEvents = await source.query<{ name: string | null }>(
+      "SELECT to_regclass('public.conversation_stream_events')::text AS name",
+    );
+    let streamEvents = 0;
+    if (hasStreamEvents.rows[0]?.name) {
+      const rows = await source.query<StreamEventRow>(
+        "SELECT owner,thread_id,seq,ts,run_id,event FROM conversation_stream_events ORDER BY owner,thread_id,seq",
+      );
+      for (const row of rows.rows) {
+        await target.query(
+          "INSERT INTO conversation_stream_events(owner,thread_id,seq,ts,run_id,event) VALUES($1,$2,$3,$4,$5,$6::jsonb) ON CONFLICT(owner,thread_id,seq) DO UPDATE SET ts=excluded.ts,run_id=excluded.run_id,event=excluded.event",
+          [row.owner, row.thread_id, row.seq, row.ts, row.run_id, JSON.stringify(row.event)],
+        );
+      }
+      streamEvents = rows.rows.length;
+    }
+
     console.log(
-      `[迁移] 完成：records ${records.rows.length} 条；events 新增 ${copiedEvents}/${events.rows.length} 条（已存在的版本自动跳过）。`,
+      `[迁移] 完成：records ${records.rows.length} 条；events 新增 ${copiedEvents}/${events.rows.length} 条（已存在的版本自动跳过）；对话流事件 ${streamEvents} 条。`,
     );
   } finally {
     await target.end();
