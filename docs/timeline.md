@@ -785,7 +785,7 @@ E2B 从 2026-10-30 起，新建项目默认开启**私有沙箱流量**。私有
 本地启动报：
 
 ```
-[LingWu] 数据库初始化失败 · DATA_DIR=/Users/luffy/Code/QunCeZhiNeng/lingwu/.lingwu · DATABASE_URL · node=v22.22.3 · Error: Connection terminated unexpectedly
+[LingWu] 数据库初始化失败 · DATA_DIR=/lingwu/.lingwu · DATABASE_URL · node=v22.22.3 · Error: Connection terminated unexpectedly
 ```
 
 **根因（实测）**
@@ -7290,7 +7290,7 @@ O2 功能（`7430e33`，每日简报定时调度与行情源自检）在 `.env.e
 本轮 Design Canvas 未启用 / 未选中 / 鉴权不可用，因此**未能通过 trae-design 插件正式读取并核验该设计库资产**。实际执行依据为：
 
 1. 本会话此前已确立并固化进代码的设计规范（`ui.tsx` 令牌 + 圆角 + 描边 + 密度规则）；
-2. 早期会话从本地目录 `/Users/luffy/.trae/design_libraries/Doubao` 抓取的历史本地快照。
+2. 早期会话从本地目录 `.trae/design_libraries/Doubao` 抓取的历史本地快照。
 
 历史快照中的 40 枚图标已登记为 `source: "library"`；其余 50 枚为设计库缺少对应语义时按同风格补齐，登记为 `source: "project"`。**Design Canvas 恢复后仍需重新通过插件核验资产清单与 token 映射。**
 

@@ -20,18 +20,18 @@
 > **本清单只详细写 Zeabur 与 CloudBase 两家**。想选 Sealos 或自建，告诉我就按同样格式补一份。
 
 **先记住一个铁律**：本项目**必须用「容器 / 常驻进程」类平台，不能用纯云函数（Serverless 函数）**。
-原因：① [lingwu-browser](file:///Users/luffy/Code/QunCeZhiNeng/lingwu/apps/worker/Dockerfile) 要常驻 Chromium；② `lingwu-api` 是长跑进程；③ 每日简报的定时器跑在 API 进程内（`TASK_WORKER_ENABLED=true`），不依赖外部 cron。
+原因：① [lingwu-browser](file:///lingwu/apps/worker/Dockerfile) 要常驻 Chromium；② `lingwu-api` 是长跑进程；③ 每日简报的定时器跑在 API 进程内（`TASK_WORKER_ENABLED=true`），不依赖外部 cron。
 
 ---
 
 ## 第 1 步：三个服务对照表（先看懂搬什么）
 
-Render 上现在是 3 个服务（[render.yaml](file:///Users/luffy/Code/QunCeZhiNeng/lingwu/render.yaml)）：
+Render 上现在是 3 个服务（[render.yaml](file:///lingwu/render.yaml)）：
 
 | Render 服务 | 类型 | 关键配置 | Zeabur 怎么搬 | CloudBase 怎么搬 |
 |---|---|---|---|---|
-| `lingwu-api` | Node 容器 | 构建 `./scripts/render-build-api.sh`、启动 `pnpm start`、健康检查 `/api/health`、持久盘 `/var/data` 5GB | 建一个服务，指向本仓库，用根目录 [Dockerfile](file:///Users/luffy/Code/QunCeZhiNeng/lingwu/Dockerfile)（已含 python3+akshare+poppler），挂载持久卷到 `/var/data` | 云托管 CloudRun：用根目录 [Dockerfile](file:///Users/luffy/Code/QunCeZhiNeng/lingwu/Dockerfile)，挂载 CFS 到 `/var/data` |
-| `lingwu-browser` | Docker 容器 | 用 [apps/worker/Dockerfile](file:///Users/luffy/Code/QunCeZhiNeng/lingwu/apps/worker/Dockerfile)、端口 8790、持久盘 `/data` 5GB | 再建一个服务，`dockerfilePath=apps/worker/Dockerfile`，挂载持久卷到 `/data` | 云托管再建一个服务，同 Dockerfile，挂载 CFS 到 `/data` |
+| `lingwu-api` | Node 容器 | 构建 `./scripts/render-build-api.sh`、启动 `pnpm start`、健康检查 `/api/health`、持久盘 `/var/data` 5GB | 建一个服务，指向本仓库，用根目录 [Dockerfile](file:///lingwu/Dockerfile)（已含 python3+akshare+poppler），挂载持久卷到 `/var/data` | 云托管 CloudRun：用根目录 [Dockerfile](file:///lingwu/Dockerfile)，挂载 CFS 到 `/var/data` |
+| `lingwu-browser` | Docker 容器 | 用 [apps/worker/Dockerfile](file:///lingwu/apps/worker/Dockerfile)、端口 8790、持久盘 `/data` 5GB | 再建一个服务，`dockerfilePath=apps/worker/Dockerfile`，挂载持久卷到 `/data` | 云托管再建一个服务，同 Dockerfile，挂载 CFS 到 `/data` |
 | `lingwu-web` | 静态站 | `expo export --platform web --output-dir dist/web` | 建静态服务，发布目录 `apps/mobile/dist/web` | 用 CloudBase 静态网站托管，上传 `dist/web` |
 
 **服务间内网互调（必须）**：API 通过 `BROWSER_WORKER_URL` 调 browser worker。
@@ -79,7 +79,7 @@ Render 上现在是 3 个服务（[render.yaml](file:///Users/luffy/Code/QunCeZh
 `COPILOTKIT_TELEMETRY_DISABLED=true`、`COMPUTER_ENABLED=true`、`COMPUTER_PROVIDER=e2b-desktop`、
 `DEEPSEEK_BASE_URL=https://api.deepseek.com/v1`、`SESSION_TTL_MS=604800000`。
 `ALLOWED_ORIGINS`、`PUBLIC_API_URL`、`PUBLIC_WEB_URL` 改成新平台自己的值（见下文对应步骤）。
-`DATA_DIR=/var/data/lingwu` 与 `AKSHARE_PYTHON=/opt/lingwu/py/bin/python` 已写死在 [Dockerfile](file:///Users/luffy/Code/QunCeZhiNeng/lingwu/Dockerfile) 里，一般不用再填。
+`DATA_DIR=/var/data/lingwu` 与 `AKSHARE_PYTHON=/opt/lingwu/py/bin/python` 已写死在 [Dockerfile](file:///lingwu/Dockerfile) 里，一般不用再填。
 
 ---
 
@@ -87,8 +87,8 @@ Render 上现在是 3 个服务（[render.yaml](file:///Users/luffy/Code/QunCeZh
 
 ### A-1. 用现成的镜像（已完成，直接用）
 
-本项目构建时要额外装 `python3 + akshare + poppler-utils`（[render-build-api.sh](file:///Users/luffy/Code/QunCeZhiNeng/lingwu/scripts/render-build-api.sh) 在 Render 上做的事）。
-这些已经固化进**仓库根目录的 [Dockerfile](file:///Users/luffy/Code/QunCeZhiNeng/lingwu/Dockerfile)**，`lingwu-api` 直接用它即可。
+本项目构建时要额外装 `python3 + akshare + poppler-utils`（[render-build-api.sh](file:///lingwu/scripts/render-build-api.sh) 在 Render 上做的事）。
+这些已经固化进**仓库根目录的 [Dockerfile](file:///lingwu/Dockerfile)**，`lingwu-api` 直接用它即可。
 
 平台侧只需填：构建上下文 = 仓库根目录、Dockerfile 路径 = `/Dockerfile`、端口 = `8787`、
 健康检查 = `/api/health`。镜像里已设好 `AKSHARE_PYTHON=/opt/lingwu/py/bin/python`
@@ -117,7 +117,7 @@ Render 上现在是 3 个服务（[render.yaml](file:///Users/luffy/Code/QunCeZh
 - `lingwu-browser`：`WORKER_HOST=0.0.0.0`、`WORKER_DATA_DIR=/data`、`WORKER_MAX_SESSIONS=3`、`WORKER_MAX_PROFILES=20`、`WORKER_TOKEN=自己生成一串随机值`（**这个值要和 api 侧的 `WORKER_TOKEN` 一模一样**）。
 - 静态服务（`lingwu-web`）：
   - `EXPO_PUBLIC_API_URL` = API 公网地址（**必须在构建时设置**）。
-  - 前端在打包时把该地址**内联进产物**（见 [api.ts](file:///Users/luffy/Code/QunCeZhiNeng/lingwu/apps/mobile/src/api.ts#L7-L10)）；不设置会退回 `http://127.0.0.1:8787`，线上直接连不上。
+  - 前端在打包时把该地址**内联进产物**（见 [api.ts](file:///lingwu/apps/mobile/src/api.ts#L7-L10)）；不设置会退回 `http://127.0.0.1:8787`，线上直接连不上。
   - 因此**改了 API 地址必须重新构建前端**（所以构建命令带 `--clear`，避免旧的地址被缓存）。
   - 路由回退：前端是单页应用，需把「所有路径回退到 `/index.html`」（Render 上是 `rewrite /*` → `/index.html`）。Zeabur 静态服务选「SPA」模式；CloudBase 静态托管设「索引文档 `index.html` + 404/错误页回退 `index.html`」，否则分享链接等深层路径刷新会 404。
 

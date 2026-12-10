@@ -41,7 +41,7 @@ docker ps
 **第 3 步 · 进入项目目录并构建**
 
 ```bash
-cd /Users/luffy/Code/QunCeZhiNeng/lingwu
+cd lingwu
 docker build -t lingwu-api:test .
 ```
 

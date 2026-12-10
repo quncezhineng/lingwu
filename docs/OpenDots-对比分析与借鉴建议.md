@@ -1,7 +1,7 @@
 # OpenDots 对比分析与灵悟借鉴建议
 
 > 更新时间：2026-11-24
-> 分析对象：`/Users/luffy/Code/QunCeZhiNeng/OpenDots`
+> 分析对象：`OpenDots`
 > 对照项目：LingWu（灵悟）
 
 ## 1. 先说结论

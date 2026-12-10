@@ -22,7 +22,11 @@ import { jevActionPrefix, parseJevAction } from "../../../../packages/domain/src
 import type { BatchQuoteItem } from "../../../../packages/integrations/src/market-data.ts";
 import { agentIdForThread, agentModelForThread } from "../agent-space.ts";
 import { computerInstructions, computerTools } from "../computer-tools.ts";
-import type { Config } from "../config.ts";
+import {
+  type Config,
+  defaultHistoryCompactKeepTokens,
+  defaultHistoryCompactTriggerTokens,
+} from "../config.ts";
 import {
   connectionGuidance,
   invokeConnection,
@@ -52,6 +56,7 @@ import {
   queryFinanceDatasetTool,
   queryFinanceRealtimeTool,
 } from "./finance-dataset-tool.ts";
+import { compactThreadHistory } from "./history-compaction.ts";
 import { readArtifact, readArtifactDescription, threadLongformContext } from "./longform.ts";
 import { filterMemoriesForScope, memoryAgentKey, memoryScopeKeys } from "./memory-scope.ts";
 import {
@@ -187,14 +192,19 @@ export class ConversationAgent extends AbstractAgent {
               mergeMap((model) =>
                 this.stopped
                   ? this.stoppedRun(input)
-                  : this.runInternal(
-                      input,
-                      false,
-                      model,
-                      identity,
-                      skillGuide,
-                      connectionGuide,
-                      longformGuide,
+                  : from(this.compactHistory(input, model)).pipe(
+                      mergeMap(({ input: prepared, note }) =>
+                        this.runInternal(
+                          prepared,
+                          false,
+                          model,
+                          identity,
+                          skillGuide,
+                          connectionGuide,
+                          longformGuide,
+                          note,
+                        ),
+                      ),
                     ),
               ),
             )
@@ -210,6 +220,31 @@ export class ConversationAgent extends AbstractAgent {
       }),
     );
   }
+  /**
+   * 单聊在真正调用模型前先做一次长对话压缩。
+   *
+   * 历史 token 超过阈值时，把较早轮次交给模型压成一份滚动摘要（只改「发给模型的这一份」，
+   * 不动客户端/云端历史），本轮只把「保留区原文 + 摘要说明」下发。压缩与否、是否摘要失败，
+   * 都只影响下发给模型的输入，绝不抛出：压缩是增强，不能成为单点故障。
+   */
+  private async compactHistory(
+    input: RunAgentInput,
+    model: ResolvedModel,
+  ): Promise<{ input: RunAgentInput; note: string }> {
+    const { messages, note } = await compactThreadHistory({
+      db: this.service.db,
+      owner: this.owner,
+      threadId: input.threadId,
+      messages: input.messages,
+      model,
+      fallbackModel: this.config.model,
+      enabled: this.config.historyCompactEnabled !== false,
+      triggerTokens: this.config.historyCompactTriggerTokens ?? defaultHistoryCompactTriggerTokens,
+      keepTokens: this.config.historyCompactKeepTokens ?? defaultHistoryCompactKeepTokens,
+    });
+    // 未发生裁剪时复用原 input，避免无谓的对象拷贝。
+    return messages === input.messages ? { input, note } : { input: { ...input, messages }, note };
+  }
   private runInternal(
     input: RunAgentInput,
     choiceContinuation: boolean,
@@ -219,6 +254,8 @@ export class ConversationAgent extends AbstractAgent {
     connectionGuide = "",
     /** 本线程长文卡片清单（摘要 + id + 章节），已经在 `run()` 里查好。 */
     longformGuide = "",
+    /** 长对话压缩摘要的注入说明（较早轮次已压成摘要），不需要时为空串。 */
+    historyNote = "",
   ): Observable<BaseEvent> {
     const latest = input.messages.filter((m) => m.role === "user").at(-1);
     const requestKey = `${input.threadId}:${latest?.id ?? input.runId}`;
@@ -250,6 +287,7 @@ export class ConversationAgent extends AbstractAgent {
               skillGuide,
               connectionGuide,
               longformGuide,
+              historyNote,
             ).subscribe(subscriber);
           } catch (error) {
             if (cancelled) return;
@@ -855,6 +893,8 @@ export class ConversationAgent extends AbstractAgent {
         // 不猜、不要求用户重发，也不要因为只看到摘要就说「内容被截断了」。
         " Long-form rule: a reply longer than about 2000 characters is saved as a card and only its summary stays in the conversation. The transcript keeps summaries, so when a question needs exact figures, wording or sections from an earlier long reply, call read_artifact with that artifact ID before answering. Never claim a document was truncated or ask the person to paste it again while its card is listed above. " +
         longformGuide +
+        // 长对话压缩：较早轮次已收成摘要，注入在长文清单之后、技能说明之前。
+        (historyNote ? ` ${historyNote} ` : "") +
         skillGuide +
         selectedSkillGuide +
         connectionGuide +

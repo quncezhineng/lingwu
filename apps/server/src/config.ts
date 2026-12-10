@@ -99,7 +99,21 @@ export interface Config {
   /** Hindsight 记忆引擎基地址（未配置时记忆引擎降级为本地关键词召回）。 */
   hindsightBaseUrl?: string;
   hindsightApiKey?: string;
+  /**
+   * 单聊长对话自动压缩开关（默认开启，`HISTORY_COMPACT_ENABLED=false` 关闭）。
+   * 仅在 agentBackend=model 时生效：把较早的轮次压成滚动摘要，避免耗尽上下文窗口。
+   */
+  historyCompactEnabled?: boolean;
+  /** 单聊历史估算 token 达到该值时触发压缩（默认 48000）。 */
+  historyCompactTriggerTokens?: number;
+  /** 压缩时保留最近多少 token 的原文（默认 12000），更早的轮次进摘要。 */
+  historyCompactKeepTokens?: number;
 }
+
+/** 单聊长对话压缩的默认阈值：超过即触发。 */
+export const defaultHistoryCompactTriggerTokens = 48_000;
+/** 单聊长对话压缩默认保留的最近原文 token 数，更早的轮次进摘要。 */
+export const defaultHistoryCompactKeepTokens = 12_000;
 
 export type ComputerProvider = "docker" | "e2b-desktop";
 
@@ -263,6 +277,13 @@ export function readConfig(): Config {
     ),
     hindsightBaseUrl: process.env.HINDSIGHT_BASE_URL?.trim(),
     hindsightApiKey: process.env.HINDSIGHT_API_KEY?.trim(),
+    historyCompactEnabled: process.env.HISTORY_COMPACT_ENABLED !== "false",
+    historyCompactTriggerTokens:
+      positiveInt(process.env.HISTORY_COMPACT_TRIGGER_TOKENS, "HISTORY_COMPACT_TRIGGER_TOKENS") ??
+      defaultHistoryCompactTriggerTokens,
+    historyCompactKeepTokens:
+      positiveInt(process.env.HISTORY_COMPACT_KEEP_TOKENS, "HISTORY_COMPACT_KEEP_TOKENS") ??
+      defaultHistoryCompactKeepTokens,
   };
   if (mode === "live" && !config.encryptionKey)
     throw new Error("Live mode requires TOKEN_ENCRYPTION_KEY (32-byte base64)");
