@@ -13,6 +13,7 @@ import {
 import { AppError } from "../errors.ts";
 import { markAllNotificationsRead } from "../notifications.ts";
 import { AGENT_COMMUNICATION_VALUES, AGENT_TONE_VALUES } from "./agent-persona.ts";
+import { MEMORY_SETTLE_SETTINGS_ID, readMutedMemorySettleKeys } from "./memory-settle.ts";
 import type { AgentService } from "./service.ts";
 
 const text = z.string().trim().min(1).max(4000);
@@ -24,6 +25,16 @@ const memorySchema = z.object({
   agentId: z.string().trim().min(1).max(128).optional(),
   /** 记忆类型；缺省 fact。 */
   kind: z.enum(["fact", "thesis", "analysis", "decision"]).optional(),
+});
+const memorySettleSchema = z.object({
+  /** 记忆归属键：单聊为 agentId，频道为 channelId。 */
+  key: z.string().trim().min(1).max(200),
+  /** true = 关闭该归属的自动沉淀（加入静音名单），false = 重新开启。 */
+  muted: z.boolean(),
+});
+const memorySettlePurgeSchema = z.object({
+  /** 只清理该归属的自动记忆；缺省则清理账户下全部自动沉淀记忆。 */
+  key: z.string().trim().min(1).max(200).optional(),
 });
 const goalPatchSchema = z.object({
   status: z.enum(["active", "paused", "completed"]).optional(),
@@ -146,6 +157,29 @@ export function agentRoutes(service: AgentService): Hono<{ Variables: { owner: s
     if (!(await service.forgetMemory(c.get("owner"), c.req.param("id"))))
       throw new AppError("Memory not found", 404);
     return c.json({ ok: true });
+  });
+  // 自动沉淀记忆的可控性：全局总闸（只读）+ 账户级静音名单 + 一键清理自动记忆。
+  const memorySettleState = async (owner: string) => ({
+    // 总闸来自服务端配置（环境变量），用户侧只读；为 false 时任何归属都不再自动沉淀。
+    enabled: service.config.memorySettleEnabled !== false,
+    muted: [...(await readMutedMemorySettleKeys(service.db, owner))],
+  });
+  app.get("/memory-settle", async (c) => c.json(await memorySettleState(c.get("owner"))));
+  app.post("/memory-settle", async (c) => {
+    const owner = c.get("owner");
+    const { key, muted } = memorySettleSchema.parse(await c.req.json());
+    const current = await readMutedMemorySettleKeys(service.db, owner);
+    if (muted) current.add(key);
+    else current.delete(key);
+    await service.db.put(owner, "settings", {
+      id: MEMORY_SETTLE_SETTINGS_ID,
+      muted: [...current],
+    });
+    return c.json(await memorySettleState(owner));
+  });
+  app.post("/memory-settle/purge", async (c) => {
+    const { key } = memorySettlePurgeSchema.parse(await c.req.json().catch(() => ({})));
+    return c.json({ removed: await service.purgeAutoMemories(c.get("owner"), key) });
   });
   // 全局记忆中枢（右侧栏）：聚合所有 Agent 的记忆与分布。
   app.get("/memory-hub", async (c) => {

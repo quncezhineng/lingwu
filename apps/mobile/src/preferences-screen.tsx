@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   Linking,
   Platform,
@@ -10,6 +10,7 @@ import {
 import Markdown, { type MarkdownStyles, type RenderRules } from "react-native-markdown-renderer";
 import {
   type AgentMemory,
+  AUTO_MEMORY_TAG,
   DEFAULT_MEMORY_CATEGORY,
   MEMORY_CATEGORIES,
   type MemoryCategory,
@@ -42,6 +43,7 @@ import {
   UNASSIGNED_MEMORY_OWNER,
 } from "./memory-view";
 import { colors, fonts } from "./theme";
+import { Toggle } from "./toggle";
 import { Button, ErrorNotice, Field, Sheet, s } from "./ui";
 
 const memoryCardMarkdownTextStyle: TextStyle = {
@@ -129,6 +131,12 @@ function memoryDate(memory: AgentMemory) {
         month: "short",
         day: "numeric",
       }).format(date);
+}
+
+/** 该记忆是否由自动沉淀写入（带 `AUTO_MEMORY_TAG`），用于在卡片上标注来源。 */
+function isAutoMemory(memory: AgentMemory): boolean {
+  const tags = (memory as { tags?: unknown }).tags;
+  return Array.isArray(tags) && tags.includes(AUTO_MEMORY_TAG);
 }
 
 function MemoryCard({
@@ -268,10 +276,26 @@ function MemoryCard({
           ]}
         >
           <Text style={s.small}>{t("preferences.toldOn", { date: memoryDate(memory) })}</Text>
-          {/* 卡片右下角标注记忆来源：哪个智能体 / 频道产生的。 */}
-          <Text style={[s.small, { color: colors.muted }]}>
-            {t("preferences.memoryOwner", { owner })}
-          </Text>
+          {/* 卡片右下角标注记忆来源：哪个智能体 / 频道产生的；自动沉淀的记忆额外打标。 */}
+          <View style={[s.row, { gap: 6 }]}>
+            {isAutoMemory(memory) && (
+              <View
+                style={{
+                  paddingHorizontal: 6,
+                  paddingVertical: 1,
+                  borderRadius: 4,
+                  backgroundColor: colors.tertiary,
+                }}
+              >
+                <Text style={{ fontSize: 11, color: colors.muted }}>
+                  {t("preferences.autoTag")}
+                </Text>
+              </View>
+            )}
+            <Text style={[s.small, { color: colors.muted }]}>
+              {t("preferences.memoryOwner", { owner })}
+            </Text>
+          </View>
         </View>
       )}
     </View>
@@ -402,7 +426,7 @@ export function PreferencesScreen({
   /** 设为 false 隐藏空态里的「添加记忆」按钮，避免与右上角主按钮重复。默认展示。 */
   emptyAdd?: boolean;
 }) {
-  const { data, mutate, error: workspaceError } = useAgentWorkspace();
+  const { data, mutate, commit, error: workspaceError } = useAgentWorkspace();
   const { t } = useTranslation();
   const { width } = useWindowDimensions();
   const [editor, setEditor] = useState<{ memory?: AgentMemory }>();
@@ -410,10 +434,81 @@ export function PreferencesScreen({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  /** 自动沉淀控制状态：服务端总闸 + 被关闭的归属键列表。 */
+  const [settle, setSettle] = useState<{ enabled: boolean; muted: string[] }>();
+  /** 一键清理自动记忆的二次确认。 */
+  const [settleConfirm, setSettleConfirm] = useState(false);
   /** 卡片网格实际宽度：浮层/页面容器宽度不同，按它决定列数。 */
   const [gridWidth, setGridWidth] = useState(0);
   /** 全局模式下当前选中的 Agent 分类；null 表示「全部」。 */
   const [activeAgentId, setActiveAgentId] = useState<string | null>(null);
+
+  // 自动沉淀的归属键：Agent 记忆页 / 频道记忆页传入 agentId（频道为 channel.id）；
+  // 账户级全局页没有归属键，只提供「清理全部自动记忆」。
+  const settleKey = agentId;
+
+  // 进入记忆页时读取一次自动沉淀状态（总闸 + 本页是否被静音）。
+  useEffect(() => {
+    let active = true;
+    void commit<{ enabled: boolean; muted: string[] }>("/memory-settle", undefined)
+      .then((state) => {
+        if (active) setSettle(state);
+      })
+      .catch((cause) => {
+        if (active) setError(errorText(cause));
+      });
+    return () => {
+      active = false;
+    };
+  }, [commit]);
+
+  const settleMuted = settleKey ? (settle?.muted.includes(settleKey) ?? false) : false;
+
+  /** 切换某归属的自动沉淀开关（写入服务端静音名单）。 */
+  const toggleSettle = (next: boolean) => {
+    if (!settleKey) return;
+    void (async () => {
+      setBusy(true);
+      setError("");
+      try {
+        const state = await commit<{ enabled: boolean; muted: string[] }>("/memory-settle", {
+          key: settleKey,
+          muted: !next,
+        });
+        setSettle(state);
+        setNotice(next ? t("preferences.settleOnNotice") : t("preferences.settleOffNotice"));
+        setTimeout(() => setNotice(""), 1800);
+      } catch (cause) {
+        setError(errorText(cause));
+      } finally {
+        setBusy(false);
+      }
+    })();
+  };
+
+  /** 一键清理自动沉淀记忆：只删带自动标记的，手动添加的记忆不受影响。 */
+  const purgeAutoMemories = () => {
+    setSettleConfirm(false);
+    void (async () => {
+      setBusy(true);
+      setError("");
+      try {
+        const result = await mutate<{ removed: number }>("/memory-settle/purge", {
+          ...(settleKey ? { key: settleKey } : {}),
+        });
+        setNotice(
+          result.removed > 0
+            ? t("preferences.settlePurgedNotice", { count: result.removed })
+            : t("preferences.settlePurgedNone"),
+        );
+        setTimeout(() => setNotice(""), 2200);
+      } catch (cause) {
+        setError(errorText(cause));
+      } finally {
+        setBusy(false);
+      }
+    })();
+  };
 
   const run = async (action: () => Promise<unknown>, success: string, rethrow = false) => {
     setBusy(true);
@@ -557,6 +652,56 @@ export function PreferencesScreen({
           >
             {t("preferences.addPreference")}
           </Button>
+        )}
+      </View>
+
+      {/* 自动沉淀可控性：服务端总闸状态 + 本页开关 + 一键清理（只清理自动沉淀的记忆）。 */}
+      <View style={[s.card, { gap: 14, padding: 18 }]}>
+        <View style={[s.between, { gap: 12, alignItems: "flex-start" }]}>
+          <View style={{ flex: 1, gap: 6 }}>
+            <Text style={[s.small, { fontWeight: "600", color: colors.text }]}>
+              {t("preferences.settleTitle")}
+            </Text>
+            <Text style={[s.muted, { lineHeight: 20 }]}>
+              {t(channel ? "preferences.settleDetailChannel" : "preferences.settleDetail")}
+            </Text>
+            {settle?.enabled === false && (
+              <Text style={[s.small, { color: colors.muted }]}>
+                {t("preferences.settleDisabled")}
+              </Text>
+            )}
+          </View>
+          {!!settleKey && (
+            <Toggle
+              value={!settleMuted}
+              disabled={settle?.enabled === false || busy}
+              label={t("preferences.settleToggleLabel")}
+              onValueChange={toggleSettle}
+            />
+          )}
+        </View>
+        {settleConfirm ? (
+          <View style={[s.between, { gap: 12, flexWrap: "wrap" }]}>
+            <Text style={[s.small, { flex: 1, minWidth: 220 }]}>
+              {t(
+                settleKey ? "preferences.settlePurgeConfirm" : "preferences.settlePurgeAllConfirm",
+              )}
+            </Text>
+            <View style={[s.row, { gap: 6 }]}>
+              <Button small danger busy={busy} onPress={purgeAutoMemories}>
+                {t("preferences.confirmDelete")}
+              </Button>
+              <Button small onPress={() => setSettleConfirm(false)}>
+                {t("preferences.cancel")}
+              </Button>
+            </View>
+          </View>
+        ) : (
+          <View style={[s.row, { flexWrap: "wrap" }]}>
+            <Button small icon={Trash2} disabled={busy} onPress={() => setSettleConfirm(true)}>
+              {t(settleKey ? "preferences.settlePurge" : "preferences.settlePurgeAll")}
+            </Button>
+          </View>
         )}
       </View>
 

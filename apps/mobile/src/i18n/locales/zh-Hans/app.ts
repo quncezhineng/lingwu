@@ -336,6 +336,25 @@ const app = {
   "preferences.emptyDetail": "可以先写下投资周期、可接受的回撤，或你最想持续弄懂的领域。",
   "preferences.analysisStyle": "灵悟的分析方式",
   "preferences.manageAssistant": "管理助手",
+  // 自动沉淀可控性：开关 + 来源标注 + 一键清理。
+  "preferences.settleTitle": "自动沉淀记忆",
+  "preferences.settleDetail":
+    "每轮对话结束后，灵悟会自动把值得长期复用的内容整理成记忆。你可以在这里关闭它，或用下方按钮清理已自动沉淀的记忆。",
+  "preferences.settleDetailChannel":
+    "每轮频道对话结束后，灵悟会自动把值得长期复用的内容整理成频道记忆。你可以在这里关闭它，或清理已自动沉淀的记忆。",
+  "preferences.settleDisabled":
+    "当前部署已在服务端关闭自动沉淀，所有智能体与频道都不会再自动写入记忆。",
+  "preferences.settleToggleLabel": "自动沉淀本页记忆",
+  "preferences.settleOnNotice": "已开启自动沉淀。",
+  "preferences.settleOffNotice": "已关闭自动沉淀。",
+  "preferences.settlePurge": "清理自动记忆",
+  "preferences.settlePurgeAll": "清理全部自动记忆",
+  "preferences.settlePurgeConfirm": "将删除本页由自动沉淀产生的记忆，手动添加的记忆不受影响。",
+  "preferences.settlePurgeAllConfirm":
+    "将删除账户下所有由自动沉淀产生的记忆，手动添加的记忆不受影响。",
+  "preferences.settlePurgedNotice": "已清理 {count} 条自动记忆。",
+  "preferences.settlePurgedNone": "没有可清理的自动记忆。",
+  "preferences.autoTag": "自动沉淀",
 } satisfies Dictionary;
 
 export default app;

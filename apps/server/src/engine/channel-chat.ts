@@ -64,9 +64,11 @@ import {
 import { recallMemories } from "./memory-recall.ts";
 import { filterMemoriesForScope, memoryAgentKey, memoryScopeKeys } from "./memory-scope.ts";
 import {
+  AUTO_MEMORY_TAG,
   MEMORY_SETTLE_LIMIT as CHANNEL_MEMORY_LIMIT,
   MEMORY_SETTLE_MIN_CHARS as CHANNEL_MEMORY_MIN_CHARS,
   MEMORY_SETTLE_TRANSCRIPT_LIMIT as CHANNEL_MEMORY_TRANSCRIPT_LIMIT,
+  isMemorySettleMuted,
   normalizeMemoryText,
   parseMemoryCandidates,
 } from "./memory-settle.ts";
@@ -197,7 +199,7 @@ async function saveChannelMemory(
   deps: ChannelChatDeps,
   owner: string,
   channelId: string,
-  input: { text: string; category: MemoryCategory },
+  input: { text: string; category: MemoryCategory; tags?: string[] },
 ): Promise<void> {
   if (deps.service) {
     await deps.service.saveMemory(owner, {
@@ -206,6 +208,7 @@ async function saveChannelMemory(
       text: input.text,
       source: "Channel chat",
       category: input.category,
+      ...(input.tags?.length ? { tags: input.tags } : {}),
     });
     return;
   }
@@ -216,6 +219,7 @@ async function saveChannelMemory(
     text: input.text,
     source: "Channel chat",
     category: input.category,
+    ...(input.tags?.length ? { tags: input.tags } : {}),
     createdAt: new Date().toISOString(),
   });
 }
@@ -1608,6 +1612,11 @@ export async function runChannelChat(
  *
  * 属于尽力而为的加分项：出错只丢弃本轮沉淀，不影响已经完成的对话；这里刻意不接
  * `signal`，避免用户回落页面时把已经开始的整理一并取消。
+ *
+ * 可控性（与单聊自动沉淀同一套机制）：
+ * 1. 服务端总闸 `config.memorySettleEnabled === false` 时直接跳过；
+ * 2. 用户在记忆页把该频道加入静音名单后跳过；
+ * 3. 自动沉淀的记忆统一带上 `AUTO_MEMORY_TAG`，便于一键清理，不影响手动「记住……」写入。
  */
 async function settleChannelMemories(
   deps: ChannelChatDeps,
@@ -1617,11 +1626,15 @@ async function settleChannelMemories(
   userText: string,
   replies: readonly { name: string; role: string; text: string }[],
 ): Promise<void> {
+  // 总闸：服务端配置关闭后，所有归属都不再自动沉淀。
+  if (deps.config.memorySettleEnabled === false) return;
   const transcript = replies
     .map((reply) => `${reply.name}（${reply.role}）：${reply.text}`)
     .join("\n\n")
     .slice(0, CHANNEL_MEMORY_TRANSCRIPT_LIMIT);
   if (!transcript || userText.length + transcript.length < CHANNEL_MEMORY_MIN_CHARS) return;
+  // 细粒度开关：用户可在记忆页关闭该频道的自动沉淀。
+  if (await isMemorySettleMuted(deps.db, owner, channel.id)) return;
   const speaker = channelLeader(members, channel.leaderId) ?? members[0];
   if (!speaker) return;
   try {
@@ -1655,6 +1668,7 @@ async function settleChannelMemories(
       await saveChannelMemory(deps, owner, channel.id, {
         text: candidate.text,
         category: candidate.category,
+        tags: [AUTO_MEMORY_TAG],
       });
     }
   } catch {

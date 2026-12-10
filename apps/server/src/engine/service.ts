@@ -70,7 +70,8 @@ import { HindsightClient, type RecallMemory } from "./hindsight.ts";
 import { saveLongformArtifact } from "./longform.ts";
 import { generateMarketBriefing } from "./market-briefing.ts";
 import { recallMemories } from "./memory-recall.ts";
-import { SHARED_MEMORY_KEY } from "./memory-scope.ts";
+import { memoryAgentKey, SHARED_MEMORY_KEY } from "./memory-scope.ts";
+import { AUTO_MEMORY_TAG } from "./memory-settle.ts";
 import { executeModelTask } from "./model.ts";
 import { readMonitoredPrice } from "./monitor-price.ts";
 import { NotesService } from "./notes.ts";
@@ -976,6 +977,27 @@ export class AgentService {
     const agentId = (memory.agentId ?? "").trim() || "default";
     await this.memory.deleteDocument(owner, agentId, id).catch(() => {});
     return true;
+  }
+
+  /**
+   * 一键清理自动沉淀产生的记忆（按 `AUTO_MEMORY_TAG` 识别，不误删用户手动添加的）。
+   *
+   * 传入 `key` 只清理该归属（agentId / channelId）的自动记忆；不传则清理账户下全部。
+   * 逐条走 `forgetMemory`，保证本地删除与 Hindsight 删除一致。返回实际删除条数。
+   */
+  async purgeAutoMemories(owner: string, key?: string): Promise<number> {
+    const trimmedKey = key?.trim();
+    const rows = await this.db.list<AgentMemoryV2>(owner, "memories");
+    const targets = rows.filter(
+      (memory) =>
+        (memory.tags ?? []).includes(AUTO_MEMORY_TAG) &&
+        (!trimmedKey || memoryAgentKey(memory) === trimmedKey),
+    );
+    let removed = 0;
+    for (const memory of targets) {
+      if (await this.forgetMemory(owner, memory.id)) removed += 1;
+    }
+    return removed;
   }
 
   /**

@@ -1,5 +1,9 @@
 import type { MemoryCategory } from "../../../../packages/domain/src/agent.ts";
-import { MEMORY_CATEGORIES } from "../../../../packages/domain/src/agent.ts";
+import { AUTO_MEMORY_TAG, MEMORY_CATEGORIES } from "../../../../packages/domain/src/agent.ts";
+import type { Store } from "../db.ts";
+
+/** 自动沉淀标记：与前端「记忆」页共用的来源标识，见 domain 的 `AUTO_MEMORY_TAG`。 */
+export { AUTO_MEMORY_TAG };
 
 /**
  * 对话自动沉淀记忆的共享组件。
@@ -20,6 +24,35 @@ export const MEMORY_SETTLE_MIN_CHARS = 80;
 
 /** 送入整理提示词的对话正文上限，避免长报告把上下文撑爆。 */
 export const MEMORY_SETTLE_TRANSCRIPT_LIMIT = 12_000;
+
+/** settings 表里保存「自动沉淀静音名单」的记录 id（读 / 写同一口径）。 */
+export const MEMORY_SETTLE_SETTINGS_ID = "memory-settle";
+
+/** 「自动沉淀静音名单」的用户级设置：记录被用户关闭自动沉淀的归属键。 */
+export interface MemorySettleSettings {
+  id: string;
+  /** 被关闭自动沉淀的记忆归属键（单聊为 agentId，频道为 channelId）。 */
+  muted: string[];
+}
+
+/** 读取账户下被关闭自动沉淀的归属键集合；未设置时返回空集。 */
+export async function readMutedMemorySettleKeys(
+  db: Pick<Store, "get">,
+  owner: string,
+): Promise<Set<string>> {
+  const record = await db.get<MemorySettleSettings>(owner, "settings", MEMORY_SETTLE_SETTINGS_ID);
+  return new Set(record?.muted ?? []);
+}
+
+/** 某归属键（agentId / channelId）是否被用户关闭了自动沉淀。 */
+export async function isMemorySettleMuted(
+  db: Pick<Store, "get">,
+  owner: string,
+  key: string,
+): Promise<boolean> {
+  const trimmed = key.trim();
+  return trimmed ? (await readMutedMemorySettleKeys(db, owner)).has(trimmed) : false;
+}
 
 /** 记忆去重用的归一化文本：忽略大小写、空白、标点与符号。 */
 export function normalizeMemoryText(text: string): string {

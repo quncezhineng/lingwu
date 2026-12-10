@@ -370,6 +370,25 @@ const app = {
     "Start with your investment horizon, acceptable drawdown, or the areas you want to understand better.",
   "preferences.analysisStyle": "How LingWu analyzes",
   "preferences.manageAssistant": "Manage assistant",
+  "preferences.settleTitle": "Auto-save memories",
+  "preferences.settleDetail":
+    "After each conversation, LingWu turns anything worth reusing into a memory. You can turn that off here, or clear memories that were auto-saved.",
+  "preferences.settleDetailChannel":
+    "After each channel conversation, LingWu turns anything worth reusing into a channel memory. You can turn that off here, or clear auto-saved memories.",
+  "preferences.settleDisabled":
+    "This deployment has auto-saving disabled on the server, so no Agent or channel will write memories automatically.",
+  "preferences.settleToggleLabel": "Auto-save memories on this page",
+  "preferences.settleOnNotice": "Auto-saving turned on.",
+  "preferences.settleOffNotice": "Auto-saving turned off.",
+  "preferences.settlePurge": "Clear auto-saved",
+  "preferences.settlePurgeAll": "Clear all auto-saved",
+  "preferences.settlePurgeConfirm":
+    "This removes memories auto-saved on this page. Memories you added yourself are kept.",
+  "preferences.settlePurgeAllConfirm":
+    "This removes every auto-saved memory in your account. Memories you added yourself are kept.",
+  "preferences.settlePurgedNotice": "Cleared {count} auto-saved memories.",
+  "preferences.settlePurgedNone": "No auto-saved memories to clear.",
+  "preferences.autoTag": "Auto-saved",
 } satisfies Dictionary;
 
 export default app;

@@ -134,6 +134,11 @@ export const MEMORY_CATEGORIES = [
 ] as const;
 export type MemoryCategory = (typeof MEMORY_CATEGORIES)[number];
 export const DEFAULT_MEMORY_CATEGORY: MemoryCategory = "投资目标";
+/**
+ * 自动沉淀标记：对话结束后的自动记忆沉淀会把这个字符串写进记忆的 `tags`，
+ * 用来在「记忆」页标注来源，也是一键清理自动记忆的唯一依据（手动写入不带此标记）。
+ */
+export const AUTO_MEMORY_TAG = "自动沉淀";
 export interface AgentMemory {
   id: string;
   text: string;

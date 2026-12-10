@@ -18,6 +18,7 @@ before(() => {
     "SUPABASE_SECRET_KEY",
     "WORKSPACE_MODE",
     "AGENT_BACKEND",
+    "MEMORY_SETTLE_ENABLED",
   ]) {
     saved[k] = process.env[k];
   }
@@ -65,4 +66,16 @@ test("readConfig 拒绝非法的 SESSION_TTL_MS", () => {
   process.env.CPK_INTELLIGENCE_API_KEY = "test-key";
   process.env.SESSION_TTL_MS = "abc";
   assert.throws(() => readConfig(), /SESSION_TTL_MS must be a positive integer/);
+});
+
+test("readConfig 默认开启自动沉淀，MEMORY_SETTLE_ENABLED=false 时关闭", () => {
+  process.env.CPK_INTELLIGENCE_API_KEY = "test-key";
+  // 上一条用例把 SESSION_TTL_MS 改成了非法值，这里恢复成默认再验证自动沉淀开关。
+  delete process.env.SESSION_TTL_MS;
+  delete process.env.MEMORY_SETTLE_ENABLED;
+  assert.equal(readConfig().memorySettleEnabled, true);
+  process.env.MEMORY_SETTLE_ENABLED = "false";
+  assert.equal(readConfig().memorySettleEnabled, false);
+  process.env.MEMORY_SETTLE_ENABLED = "true";
+  assert.equal(readConfig().memorySettleEnabled, true);
 });

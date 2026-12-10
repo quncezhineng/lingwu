@@ -60,6 +60,8 @@ import { compactThreadHistory } from "./history-compaction.ts";
 import { readArtifact, readArtifactDescription, threadLongformContext } from "./longform.ts";
 import { filterMemoriesForScope, memoryAgentKey, memoryScopeKeys } from "./memory-scope.ts";
 import {
+  AUTO_MEMORY_TAG,
+  isMemorySettleMuted,
   MEMORY_SETTLE_LIMIT,
   MEMORY_SETTLE_MIN_CHARS,
   MEMORY_SETTLE_TRANSCRIPT_LIMIT,
@@ -996,6 +998,10 @@ export class ConversationAgent extends AbstractAgent {
    *
    * 尽力而为的后置动作：整理失败只丢弃本轮沉淀，不打断已经完成的对话；刻意不接
    * signal，避免用户回落页面时把已经开始的整理一并取消。
+   *
+   * 可控性：先看服务端总闸（config.memorySettleEnabled），再看该 Agent 是否被用户
+   * 关闭（settings 表的 memory-settle 静音名单）；写库时统一打 `AUTO_MEMORY_TAG`
+   * 标记，便于「一键清理自动记忆」区分于用户手动添加的记忆。
    */
   private settleConversationMemories(
     model: ResolvedModel,
@@ -1003,12 +1009,16 @@ export class ConversationAgent extends AbstractAgent {
     userText: string,
     replyText: string,
   ): Promise<void> {
+    // 总闸：服务端配置关闭后，所有归属都不再自动沉淀。
+    if (this.config.memorySettleEnabled === false) return Promise.resolve();
     const transcript = replyText.trim().slice(0, MEMORY_SETTLE_TRANSCRIPT_LIMIT);
     if (!transcript || userText.length + transcript.length < MEMORY_SETTLE_MIN_CHARS) {
       return Promise.resolve();
     }
     return (async () => {
       const agentId = (await agentIdForThread(this.service.db, this.owner, threadId)) ?? "default";
+      // 细粒度开关：用户可在记忆页关闭该 Agent 的自动沉淀。
+      if (await isMemorySettleMuted(this.service.db, this.owner, agentId)) return;
       const known = await this.service.db.list<AgentMemoryV2>(this.owner, "memories");
       const seen = new Set(
         known
@@ -1038,6 +1048,7 @@ export class ConversationAgent extends AbstractAgent {
           text: candidate.text,
           source: "Conversation summary",
           category: candidate.category,
+          tags: [AUTO_MEMORY_TAG],
           threadId,
         });
       }

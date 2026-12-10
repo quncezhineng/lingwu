@@ -108,6 +108,12 @@ export interface Config {
   historyCompactTriggerTokens?: number;
   /** 压缩时保留最近多少 token 的原文（默认 12000），更早的轮次进摘要。 */
   historyCompactKeepTokens?: number;
+  /**
+   * 对话自动沉淀记忆的总开关（默认开启，`MEMORY_SETTLE_ENABLED=false` 关闭）。
+   * 关闭后单聊与频道都不再自动把对话内容沉淀进记忆；用户仍可在记忆页按
+   * 智能体 / 频道单独关闭（见 settings 表的 memory-settle 静音名单）。
+   */
+  memorySettleEnabled?: boolean;
 }
 
 /** 单聊长对话压缩的默认阈值：超过即触发。 */
@@ -284,6 +290,7 @@ export function readConfig(): Config {
     historyCompactKeepTokens:
       positiveInt(process.env.HISTORY_COMPACT_KEEP_TOKENS, "HISTORY_COMPACT_KEEP_TOKENS") ??
       defaultHistoryCompactKeepTokens,
+    memorySettleEnabled: process.env.MEMORY_SETTLE_ENABLED !== "false",
   };
   if (mode === "live" && !config.encryptionKey)
     throw new Error("Live mode requires TOKEN_ENCRYPTION_KEY (32-byte base64)");
