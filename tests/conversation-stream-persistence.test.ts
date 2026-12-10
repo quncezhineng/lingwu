@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import type { BaseEvent } from "@ag-ui/core";
 import { EventType } from "@ag-ui/core";
-import { createStore, type Store } from "../apps/server/src/db.ts";
+import { PGlite } from "@electric-sql/pglite";
+import { applySchema, createStore, type Store } from "../apps/server/src/db.ts";
 import { ConversationStream, type StreamEnvelope } from "../apps/server/src/engine/stream.ts";
 
 const OWNER = "owner-1";
@@ -249,4 +251,30 @@ test("each flush writes only the new events and the metadata row only on run or 
   // Every event is written once (plus the JSON array punctuation).
   assert.ok(appendBytes < eventBytes * 1.05, `${appendBytes} bytes for ${eventBytes}`);
   await db.close();
+});
+
+test("the 0005 Supabase migration matches the startup schema and enables RLS", async () => {
+  const sql = await readFile(
+    new URL("../supabase/migrations/0005_conversation_stream_events.sql", import.meta.url),
+    "utf8",
+  );
+  const db = new PGlite();
+  try {
+    await db.exec(sql);
+    // The server's own CREATE TABLE IF NOT EXISTS must be a no-op on a migrated database.
+    await applySchema((statement) => db.query(statement));
+    const columns = await db.query<{ column_name: string; data_type: string }>(
+      "SELECT column_name, data_type FROM information_schema.columns WHERE table_name='conversation_stream_events' ORDER BY ordinal_position",
+    );
+    assert.deepEqual(
+      columns.rows.map((row) => `${row.column_name}:${row.data_type}`),
+      ["owner:text", "thread_id:text", "seq:bigint", "ts:text", "run_id:text", "event:jsonb"],
+    );
+    const rls = await db.query<{ relrowsecurity: boolean }>(
+      "SELECT relrowsecurity FROM pg_class WHERE relname='conversation_stream_events'",
+    );
+    assert.equal(rls.rows[0]?.relrowsecurity, true);
+  } finally {
+    await db.close();
+  }
 });

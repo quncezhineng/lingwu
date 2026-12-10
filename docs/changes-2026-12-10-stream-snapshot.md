@@ -23,7 +23,7 @@
 
 ## 方案：按事件追加
 
-- **新表 `conversation_stream_events`**（`owner, thread_id, seq` 主键，`ts` 存原始 ISO 文本，`event jsonb`）。DDL 加在 [db.ts](../apps/server/src/db.ts) 的 `SCHEMA_STATEMENTS`（PGlite 与 Postgres 启动时都会 `CREATE TABLE IF NOT EXISTS`），并单独给出 [supabase/migrations/0004_conversation_stream_events.sql](../supabase/migrations/0004_conversation_stream_events.sql)（额外开启 RLS，不建策略）。
+- **新表 `conversation_stream_events`**（`owner, thread_id, seq` 主键，`ts` 存原始 ISO 文本，`event jsonb`）。DDL 加在 [db.ts](../apps/server/src/db.ts) 的 `SCHEMA_STATEMENTS`（PGlite 与 Postgres 启动时都会 `CREATE TABLE IF NOT EXISTS`），并单独给出 [supabase/migrations/0005_conversation_stream_events.sql](../supabase/migrations/0005_conversation_stream_events.sql)（额外开启 RLS，不建策略）。
 - **`Store` 新增三个方法**：`appendStreamEvents`（一条 `INSERT … SELECT FROM jsonb_array_elements … ON CONFLICT DO UPDATE` 写完一批，同 seq 以后写为准）、`readStreamEvents`（取最新 N 条、升序返回）、`pruneStreamEvents`（删 seq 小于窗口起点的行）。
 - **flush 只写变化**（仍是 400ms 防抖，崩溃丢失窗口与原来相同）：
   - 只追加 `seq > persistedSeq` 的新事件；
@@ -57,12 +57,13 @@
   - 窗口外的行按批删除，表行数有界，关闭后只剩窗口内的行，重载可续看；
   - 每次 flush 只写新事件：一轮 602 个事件，元数据行最多写 4 次，追加字节不超过事件字节的 1.05 倍。
 - [conversation-stream.test.ts](../tests/conversation-stream.test.ts) 原有 21 个用例不改断言，只让内存假库实现三个新方法；旧格式快照（排序、去重、内部空洞、无时间表）相关的用例继续通过。
+- 新增用例在 PGlite 上执行 `0005_conversation_stream_events.sql`，校验列定义与启动建表一致、RLS 已开启。
 - 另外在本机 Postgres 16 上手工验证了追加、续看、剪枝、重建正文，以及两个进程同时 `createStore` 不报错（未提交脚本）。
 - `pnpm lint`、`pnpm typecheck` 通过；`pnpm test` 1411/1411 通过。
 
 ## 上线需要人工做的事
 
-1. **建表（推荐上线前手工执行）**：在 Supabase SQL Editor 执行 `supabase/migrations/0004_conversation_stream_events.sql`。不执行也行，服务启动会自动建表（并发冲突已忽略）；手工建表可以让 RLS 一起生效，自动建表不会开 RLS。
+1. **建表（推荐上线前手工执行）**：在 Supabase SQL Editor 执行 `supabase/migrations/0005_conversation_stream_events.sql`。不执行也行，服务启动会自动建表（并发冲突已忽略）；手工建表可以让 RLS 一起生效，自动建表不会开 RLS。编号用 0005，是为了排在安全加固 PR #30 的 `0004_shares_private.sql` 之后；两者互不依赖，执行顺序不影响结果。
 2. **确认身份**：服务端 `DATABASE_URL` 用的角色要么是表属主，要么带 BYPASSRLS（Supabase 默认的 `postgres` 角色满足），否则开启 RLS 后读写会被挡。
 3. **无需数据迁移**：旧线程的快照在下一次写入时自动搬进新表。
 4. **观察**：上线后看 Supabase 的数据库写入 / 磁盘 IO 与 `records` 表膨胀，以及日志里 `conversation.stream.flush` / `conversation.stream.prune` 是否报错。
