@@ -608,6 +608,51 @@ export class Store {
     }
     return state;
   }
+  /**
+   * 追加（或覆盖同 seq 的）对话流事件，一条 SQL 写完一批。
+   *
+   * 回放窗口原先每 400ms 把整个事件数组（最多 2000 条 / 8MB）重写成 records 里的一行；
+   * 改成按事件追加后，每次只写这一批新事件。同一 seq 以后写为准，与旧快照「重复 seq
+   * 保留最后一份」的语义一致。
+   */
+  async appendStreamEvents(
+    owner: string,
+    threadId: string,
+    events: readonly { seq: number; ts: string; runId: string; event: unknown }[],
+  ): Promise<void> {
+    if (events.length === 0) return;
+    await this.db.query(
+      `INSERT INTO conversation_stream_events(owner,thread_id,seq,ts,run_id,event)
+       SELECT $1,$2,(item->>'seq')::bigint,item->>'ts',COALESCE(item->>'runId',''),item->'event'
+       FROM jsonb_array_elements($3::jsonb) AS item
+       ON CONFLICT(owner,thread_id,seq) DO UPDATE SET ts=excluded.ts,run_id=excluded.run_id,event=excluded.event`,
+      [owner, threadId, JSON.stringify(events)],
+    );
+  }
+  /** 读回某线程最新的 `limit` 条对话流事件，按 seq 升序返回。 */
+  async readStreamEvents<T = Record<string, unknown>>(
+    owner: string,
+    threadId: string,
+    limit: number,
+  ): Promise<T[]> {
+    if (limit <= 0) return [];
+    const result = await this.db.query(
+      `SELECT data FROM (
+         SELECT seq, jsonb_build_object('seq',seq,'ts',ts,'runId',run_id,'event',event) AS data
+         FROM conversation_stream_events WHERE owner=$1 AND thread_id=$2
+         ORDER BY seq DESC LIMIT $3
+       ) tail ORDER BY seq ASC`,
+      [owner, threadId, limit],
+    );
+    return result.rows.map((row) => row.data as T);
+  }
+  /** 删掉已滑出回放窗口的事件（seq 小于 `beforeSeq`）。 */
+  async pruneStreamEvents(owner: string, threadId: string, beforeSeq: number): Promise<void> {
+    await this.db.query(
+      "DELETE FROM conversation_stream_events WHERE owner=$1 AND thread_id=$2 AND seq<$3",
+      [owner, threadId, beforeSeq],
+    );
+  }
   close(): Promise<void> {
     return this.db.close();
   }
@@ -728,7 +773,7 @@ async function openRemote(databaseUrl: string): Promise<Store> {
       close: () => pool.end(),
     };
     try {
-      for (const statement of SCHEMA_STATEMENTS) await database.query(statement);
+      await applySchema((sql) => database.query(sql));
       return new Store(database);
     } catch (error) {
       lastError = error;
@@ -846,7 +891,7 @@ async function openEmbedded(dataDir: string | undefined): Promise<PGlite> {
 }
 
 /**
- * 建表语句（records / events），幂等（IF NOT EXISTS）。
+ * 建表语句（records / events / usage_counters / conversation_stream_events），幂等（IF NOT EXISTS）。
  *
  * 独立抽出来是为了让「建库」只有一个来源：`createStore` 启动时执行它，
  * 数据迁移脚本（`migrate-to-postgres.ts`）也执行它，避免两处 DDL 各写一份而漂移。
@@ -856,7 +901,28 @@ export const SCHEMA_STATEMENTS = [
   "CREATE TABLE IF NOT EXISTS records(owner text NOT NULL,kind text NOT NULL,id text NOT NULL,data jsonb NOT NULL,updated_at timestamptz NOT NULL DEFAULT now(),PRIMARY KEY(owner,kind,id))",
   "CREATE TABLE IF NOT EXISTS events(seq BIGSERIAL PRIMARY KEY,owner text NOT NULL,stream_kind text NOT NULL,stream_id text NOT NULL,version integer NOT NULL,event_type text NOT NULL,payload jsonb NOT NULL,occurred_at timestamptz NOT NULL DEFAULT now(),UNIQUE(stream_kind,stream_id,version))",
   "CREATE TABLE IF NOT EXISTS usage_counters(id text PRIMARY KEY,count bigint NOT NULL DEFAULT 0,updated_at timestamptz NOT NULL DEFAULT now())",
+  // 对话流回放窗口的逐事件存储；`ts` 存原始 ISO 文本，回放时与写入时逐字一致。
+  "CREATE TABLE IF NOT EXISTS conversation_stream_events(owner text NOT NULL,thread_id text NOT NULL,seq bigint NOT NULL,ts text NOT NULL,run_id text NOT NULL DEFAULT '',event jsonb NOT NULL,PRIMARY KEY(owner,thread_id,seq))",
 ] as const;
+
+/**
+ * 依次执行建表语句。
+ *
+ * 托管 Postgres 上 server 与 worker 同时首次启动时，并发的 `CREATE TABLE IF NOT EXISTS`
+ * 仍可能撞出 pg_type 唯一键（23505）或「表已存在」（42P07）。对方已经建好了表，
+ * 这两种错误可以安全忽略，不该让进程启动失败。
+ */
+export async function applySchema(query: (sql: string) => Promise<unknown>): Promise<void> {
+  for (const statement of SCHEMA_STATEMENTS) {
+    try {
+      await query(statement);
+    } catch (error) {
+      const code = (error as { code?: unknown } | null)?.code;
+      if (code === "23505" || code === "42P07") continue;
+      throw error;
+    }
+  }
+}
 
 export async function createStore(
   options: { dataDir?: string; databaseUrl?: string } = {},
@@ -867,6 +933,6 @@ export async function createStore(
     query: (sql, params) => embedded.query<Row>(sql, params),
     close: () => embedded.close(),
   };
-  for (const statement of SCHEMA_STATEMENTS) await database.query(statement);
+  await applySchema((sql) => database.query(sql));
   return new Store(database);
 }

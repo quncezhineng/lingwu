@@ -180,8 +180,13 @@ messages but keep proxies and the client watchdog from treating an idle connecti
   triggers `ready.reset = true` and replays the retained tail (or the active run from its start).
   The client clears its previous drafts and cursor before applying that replay.
 - Retention is 2000 events or 8 MiB of UTF-8 JSON per owner/thread, whichever is reached first.
-  Dirty ledgers are coalesced and written to the existing `Store` under `conversation-streams`
-  after 400 ms. A restart can therefore replay the recent tail. On load, events are filtered,
+  Dirty ledgers are coalesced every 400 ms: new events are appended to the
+  `conversation_stream_events` table (one row per event, primary key `owner, thread_id, seq`), and
+  the small `conversation-streams` metadata row in `records` (run, message times, cursor) is
+  rewritten only when a run starts or ends or a message time is first recorded. Rows that slide out
+  of the window are deleted in batches of 200 and on shutdown. Older builds stored the whole event
+  array inside the metadata row; such rows are still read, and the next write moves them into the
+  table. A restart can therefore replay the recent tail. On load, events are filtered,
   sorted and deduplicated; only the newest contiguous suffix is exposed, and the publish cursor is
   derived from its last event. This prevents a stale or damaged persisted record from creating an
   internal sequence hole that would make every client resync forever.

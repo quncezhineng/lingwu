@@ -24,14 +24,38 @@ import {
   conversationStreamRoutes,
 } from "../apps/server/src/engine/stream-routes.ts";
 
+type StreamRow = { seq: number; ts: string; runId: string; event: unknown };
+
 class MemoryStore {
   readonly records = new Map<string, unknown>();
+  readonly streamRows = new Map<string, Map<number, StreamRow>>();
   async get<T>(owner: string, kind: string, id: string): Promise<T | null> {
     return (this.records.get(`${owner}\u0000${kind}\u0000${id}`) as T | undefined) ?? null;
   }
   async put<T extends { id: string }>(owner: string, kind: string, value: T): Promise<T> {
     this.records.set(`${owner}\u0000${kind}\u0000${value.id}`, structuredClone(value));
     return value;
+  }
+  private rows(owner: string, threadId: string) {
+    const key = `${owner}\u0000${threadId}`;
+    let rows = this.streamRows.get(key);
+    if (!rows) {
+      rows = new Map();
+      this.streamRows.set(key, rows);
+    }
+    return rows;
+  }
+  async appendStreamEvents(owner: string, threadId: string, events: readonly StreamRow[]) {
+    const rows = this.rows(owner, threadId);
+    for (const item of events) rows.set(item.seq, structuredClone(item));
+  }
+  async readStreamEvents<T>(owner: string, threadId: string, limit: number): Promise<T[]> {
+    const rows = [...this.rows(owner, threadId).values()].sort((a, b) => a.seq - b.seq);
+    return structuredClone(rows.slice(-limit)) as T[];
+  }
+  async pruneStreamEvents(owner: string, threadId: string, beforeSeq: number) {
+    const rows = this.rows(owner, threadId);
+    for (const seq of [...rows.keys()]) if (seq < beforeSeq) rows.delete(seq);
   }
 }
 
@@ -451,9 +475,12 @@ test("close drains a batch that becomes dirty while the previous write is in fli
   const base = db as unknown as MemoryStore;
   const slow = {
     get: base.get.bind(base),
-    put: async <T extends { id: string }>(owner: string, kind: string, value: T) => {
+    put: base.put.bind(base),
+    readStreamEvents: base.readStreamEvents.bind(base),
+    pruneStreamEvents: base.pruneStreamEvents.bind(base),
+    appendStreamEvents: async (owner: string, threadId: string, events: readonly StreamRow[]) => {
       await gate;
-      return base.put(owner, kind, value);
+      return base.appendStreamEvents(owner, threadId, events);
     },
   } as unknown as Store;
   const stream = new ConversationStream(slow, { flushMs: 0 });
