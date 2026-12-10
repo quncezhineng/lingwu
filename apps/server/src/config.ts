@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { parseEnv } from "node:util";
+import { parseTrustProxy, type TrustProxy } from "./rate-limit.ts";
 
 /** .env keys whose file value loses to a different value already set in the environment. */
 export function shadowedEnvKeys(
@@ -87,7 +88,12 @@ export interface Config {
    */
   sessionSigningKey?: string;
   allowedOrigins: string[];
-  trustProxy?: boolean;
+  trustProxy?: TrustProxy;
+  /**
+   * 允许用户可填的出站地址（自定义模型 baseUrl、钉钉 MCP 地址）指向内网、回环、链路本地等
+   * 非公网地址。仅供本地开发连 localhost 模型；默认 false，线上不要打开。
+   */
+  allowPrivateOutboundUrls?: boolean;
   /** 覆盖 /api/* 全局限流的每分钟请求数（默认 120）。 */
   rateLimitMaxRequests?: number;
   /** Hindsight 记忆引擎基地址（未配置时记忆引擎降级为本地关键词召回）。 */
@@ -247,9 +253,10 @@ export function readConfig(): Config {
     allowedOrigins: (
       process.env.ALLOWED_ORIGINS ?? "http://localhost:8081,http://127.0.0.1:8081"
     ).split(","),
-    // Only trust X-Forwarded-For/X-Real-IP when the deployment is known to sit
-    // behind a proxy that sets them; otherwise a direct caller can spoof them.
-    trustProxy: process.env.TRUST_PROXY === "true",
+    // Proxy headers are only trusted when the deployment is known to sit behind a
+    // proxy that sets them; otherwise a direct caller can spoof them.
+    trustProxy: parseTrustProxy(process.env.TRUST_PROXY),
+    allowPrivateOutboundUrls: process.env.ALLOW_PRIVATE_OUTBOUND_URLS === "true",
     rateLimitMaxRequests: positiveInt(
       process.env.RATE_LIMIT_MAX_REQUESTS,
       "RATE_LIMIT_MAX_REQUESTS",

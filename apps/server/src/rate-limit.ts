@@ -43,20 +43,49 @@ export function createRateLimitStore(options: RateLimitStoreOptions = {}) {
   return { take, size: () => entries.size };
 }
 
-// This limiter runs before authentication, so the key must never be derived from
-// caller-supplied credentials (e.g. Authorization): any string would mint a new bucket.
-export function resolveClientKey(input: {
-  trustProxy: boolean;
+/**
+ * Which proxy headers carry the real client address:
+ * - `false`: none; use the socket address (direct exposure, local development).
+ * - `true`: a reverse proxy that overwrites X-Forwarded-For / X-Real-IP (nginx, Caddy).
+ * - `"cloudflare"`: Cloudflare's edge (Render web services, Cloudflare Tunnel). The edge
+ *   appends to a client-sent X-Forwarded-For, so only CF-Connecting-IP is trustworthy.
+ */
+export type TrustProxy = boolean | "cloudflare";
+
+export function parseTrustProxy(value: string | undefined): TrustProxy {
+  const normalized = value?.trim().toLowerCase() ?? "";
+  if (!normalized || normalized === "false") return false;
+  if (normalized === "true") return true;
+  if (normalized === "cloudflare") return "cloudflare";
+  throw new Error('TRUST_PROXY must be "false", "true" or "cloudflare"');
+}
+
+interface ClientAddressInput {
+  trustProxy: TrustProxy;
   forwardedFor?: string;
   realIp?: string;
+  cfConnectingIp?: string;
   connectionAddress?: string;
-}): string {
-  if (input.trustProxy) {
+}
+
+export function resolveClientIp(input: ClientAddressInput): { ip: string; viaProxy: boolean } {
+  if (input.trustProxy === "cloudflare") {
+    const connecting = input.cfConnectingIp?.trim();
+    if (connecting) return { ip: connecting, viaProxy: true };
+  } else if (input.trustProxy) {
     const forwarded = input.forwardedFor?.split(",")[0]?.trim();
-    if (forwarded) return `proxy:${forwarded}`;
-    if (input.realIp) return `proxy:${input.realIp}`;
+    if (forwarded) return { ip: forwarded, viaProxy: true };
+    const realIp = input.realIp?.trim();
+    if (realIp) return { ip: realIp, viaProxy: true };
   }
-  return `conn:${input.connectionAddress ?? "unknown"}`;
+  return { ip: input.connectionAddress ?? "unknown", viaProxy: false };
+}
+
+// This limiter runs before authentication, so the key must never be derived from
+// caller-supplied credentials (e.g. Authorization): any string would mint a new bucket.
+export function resolveClientKey(input: ClientAddressInput): string {
+  const { ip, viaProxy } = resolveClientIp(input);
+  return `${viaProxy ? "proxy" : "conn"}:${ip}`;
 }
 
 // getConnInfo reads the raw Node socket, which only exists behind a real
@@ -70,20 +99,48 @@ function connectionAddress(c: Context): string | undefined {
   }
 }
 
+type AddressReader = (c: Context) => string | undefined;
+
+function addressInput(
+  c: Context,
+  trustProxy: TrustProxy,
+  getAddress: AddressReader,
+): ClientAddressInput {
+  return {
+    trustProxy,
+    forwardedFor: c.req.header("x-forwarded-for"),
+    realIp: c.req.header("x-real-ip"),
+    cfConnectingIp: c.req.header("cf-connecting-ip"),
+    connectionAddress: getAddress(c),
+  };
+}
+
+/** The caller's address under the deployment's proxy trust, e.g. for audit logs. */
+export function clientIp(
+  c: Context,
+  trustProxy: TrustProxy,
+  getAddress: AddressReader = connectionAddress,
+): string {
+  return resolveClientIp(addressInput(c, trustProxy, getAddress)).ip;
+}
+
+/** The rate-limit bucket key for this request. */
+export function clientKey(
+  c: Context,
+  trustProxy: TrustProxy,
+  getAddress: AddressReader = connectionAddress,
+): string {
+  return resolveClientKey(addressInput(c, trustProxy, getAddress));
+}
+
 export function rateLimit(
-  trustProxy: boolean,
-  options: RateLimitStoreOptions & { getAddress?: (c: Context) => string | undefined } = {},
+  trustProxy: TrustProxy,
+  options: RateLimitStoreOptions & { getAddress?: AddressReader } = {},
 ) {
   const store = createRateLimitStore(options);
   const getAddress = options.getAddress ?? connectionAddress;
   return async (c: Context, next: () => Promise<void>) => {
-    const key = resolveClientKey({
-      trustProxy,
-      forwardedFor: c.req.header("x-forwarded-for"),
-      realIp: c.req.header("x-real-ip"),
-      connectionAddress: getAddress(c),
-    });
-    if (!store.take(key, Date.now()))
+    if (!store.take(clientKey(c, trustProxy, getAddress), Date.now()))
       throw new AppError("Too many requests. Try again in a minute.", 429);
     await next();
   };

@@ -375,3 +375,74 @@ test("a connector selected in the composer becomes a hard requirement for the tu
   );
   assert.equal(selectedConnectorGuidance({}), "");
 });
+
+/**
+ * 钉钉的个人 MCP 地址由用户粘贴，服务端会代为请求：内网、回环、元数据地址一律拒绝，
+ * 公网域名还要看 DNS 解析结果，避免借域名把请求打到内网。
+ */
+test("a pasted MCP address must stay on the public internet", async () => {
+  const { db, rows } = memoryDb();
+  let calls = 0;
+  const fetcher = (async (...args: Parameters<typeof fetch>) => {
+    calls += 1;
+    return mcpFetch("")(...args);
+  }) as typeof fetch;
+  const publicDns = async () => [{ address: "47.96.1.2", family: 4 }];
+  const privateDns = async () => [{ address: "10.0.0.3", family: 4 }];
+  for (const url of [
+    "https://127.0.0.1/server/abc?key=k",
+    "https://169.254.169.254/server/abc?key=k",
+    "https://[::1]/server/abc?key=k",
+    "https://localhost/server/abc?key=k",
+    "https://metadata.google.internal/server/abc?key=k",
+  ]) {
+    await assert.rejects(
+      connectConnector({ db, config, fetcher, resolveHost: publicDns }, "owner-1", "dingtalk", {
+        url,
+      }),
+      { status: 422 },
+      url,
+    );
+  }
+  await assert.rejects(
+    connectConnector({ db, config, fetcher, resolveHost: privateDns }, "owner-1", "dingtalk", {
+      url: "https://mcp.dingtalk.example/server/abc?key=k",
+    }),
+    { status: 422 },
+  );
+  assert.equal(calls, 0);
+  assert.equal(rows.size, 0);
+
+  const deps = { db, config, fetcher, resolveHost: publicDns };
+  await connectConnector(deps, "owner-1", "dingtalk", {
+    url: "https://mcp.dingtalk.example/server/abc?key=k",
+  });
+  assert.ok(rows.get("dingtalk"));
+  // 已保存的地址在每次调用前都会重新解析：域名改指内网后不再发出请求。
+  const before = calls;
+  const result = await invokeConnection(
+    { ...deps, resolveHost: privateDns },
+    "owner-1",
+    "dingtalk",
+    "income",
+    {},
+  );
+  assert.match(JSON.stringify(result), /公网 https/);
+  assert.equal(calls, before);
+});
+
+test("ALLOW_PRIVATE_OUTBOUND_URLS lets local development reach a private MCP address", async () => {
+  const { db, rows } = memoryDb();
+  await connectConnector(
+    {
+      db,
+      config: { ...config, allowPrivateOutboundUrls: true },
+      fetcher: mcpFetch(""),
+      resolveHost: async () => [{ address: "127.0.0.1", family: 4 }],
+    },
+    "owner-1",
+    "dingtalk",
+    { url: "https://localhost/server/abc?key=k" },
+  );
+  assert.ok(rows.get("dingtalk"));
+});

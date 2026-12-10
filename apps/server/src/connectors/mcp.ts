@@ -1,5 +1,12 @@
 /** Streamable HTTP MCP. Tokens stay in the request, never in thrown messages. */
 
+import {
+  assertPublicUrlLiteral,
+  PublicUrlError,
+  type Resolver,
+  validatePublicUrl,
+} from "../../../../packages/integrations/src/public-url.ts";
+
 const PROTOCOL = "2025-03-26";
 
 export type McpAuth = "query" | "bearer" | "header" | "url";
@@ -27,9 +34,31 @@ function redact(text: string, secrets: string[]): string {
   return out.replace(/(token|apikey|api_key|key)=[^&\s"']+/gi, "$1=***").slice(0, 400);
 }
 
-function endpointUrl(endpoint: string, auth: McpAuth, token: string): string {
-  const url = new URL(endpoint);
-  if (url.protocol !== "https:") throw new McpError("连接只接受 https 地址");
+export type McpSessionOptions = {
+  /** 放开内网目标（ALLOW_PRIVATE_OUTBOUND_URLS），仅供本地开发。 */
+  allowPrivate?: boolean;
+  /** 用户粘贴的地址要按 DNS 解析结果再校验一次；目录里写死的官方端点只做字面量检查。 */
+  verifyDns?: boolean;
+  resolve?: Resolver;
+};
+
+const BLOCKED_ENDPOINT = "连接地址必须是公网 https 地址";
+
+function endpointUrl(
+  endpoint: string,
+  auth: McpAuth,
+  token: string,
+  options: McpSessionOptions,
+): string {
+  let url: URL;
+  try {
+    url = assertPublicUrlLiteral(endpoint, {
+      protocols: ["https:"],
+      allowPrivate: options.allowPrivate,
+    });
+  } catch {
+    throw new McpError(BLOCKED_ENDPOINT, "blocked_url");
+  }
   if (auth === "query") {
     if (!url.pathname.endsWith("/")) url.pathname += "/";
     url.searchParams.delete("token");
@@ -118,11 +147,25 @@ export async function mcpSession(
   token: string,
   auth: McpAuth,
   fetcher: McpFetch = fetch,
+  options: McpSessionOptions = {},
 ): Promise<{
   tools: () => Promise<McpTool[]>;
   call: (name: string, args: Record<string, unknown>) => Promise<string>;
 }> {
-  const url = endpointUrl(endpoint, auth, token);
+  const url = endpointUrl(endpoint, auth, token, options);
+  if (options.verifyDns) {
+    try {
+      await validatePublicUrl(url, {
+        protocols: ["https:"],
+        allowPrivate: options.allowPrivate,
+        resolve: options.resolve,
+      });
+    } catch (error) {
+      if (error instanceof PublicUrlError && error.code === "DNS_UNAVAILABLE")
+        throw new McpError("MCP 地址无法解析", "network");
+      throw new McpError(BLOCKED_ENDPOINT, "blocked_url");
+    }
+  }
   const secrets = [token, url];
   let sessionId = "";
   let nextId = 0;

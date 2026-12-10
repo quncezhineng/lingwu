@@ -46,8 +46,9 @@ type RemoteShare = { owner: string; value: ShareRecord };
 /**
  * Supabase 侧的分享表客户端。
  *
- * 直接用 service_role 密钥调 PostgREST：表上启用了 RLS 且只放开 select，
- * 服务端写入靠 service_role 绕过策略，与账号体系那边的做法一致。
+ * 直接用 service_role 密钥调 PostgREST：表上启用了 RLS 且不对 anon / authenticated
+ * 开放任何权限（0004_shares_private.sql），读写都靠 service_role 绕过策略，
+ * 公开链接只能经由服务端按 id 精确取数，不能被列出全部。
  */
 class SupabaseShares {
   constructor(

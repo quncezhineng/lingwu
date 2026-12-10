@@ -144,6 +144,7 @@ docker run --rm --entrypoint pdftotext lingwu-api:test -v
   - [ ] `HOST=0.0.0.0`、`WORKSPACE_MODE=live`、`AGENT_BACKEND=model`
   - [ ] `MODEL=deepseek/deepseek-flash`、`DEEPSEEK_BASE_URL=https://api.deepseek.com/v1`
   - [ ] `TASK_WORKER_ENABLED=true`、`RATE_LIMIT_MAX_REQUESTS=1200`
+  - [ ] `TRUST_PROXY`：入口是 Cloudflare（含 Cloudflare 隧道）时填 `cloudflare`；入口是会**覆盖** `X-Forwarded-For` 的反向代理时填 `true`；不确定就先不填，上线后按 [2026-12-10 安全变更](./changes-2026-12-10-security.md#上线前需要人工做的事) 的方法核实后再定
   - [ ] `BRIEFING_SCHEDULE_ENABLED=true`、`BRIEFING_SCHEDULE_UTC_HOUR=0`、`EVENT_JUDGE=rules`
   - [ ] `MARKET_DATA_AKSHARE_TIMEOUT_MS=10000`、`MARKET_DATA_HEALTH_TTL_MS=300000`
   - [ ] `PDFTOTEXT_BIN=pdftotext`、`PDF_HEALTH_TTL_MS=300000`、`PDF_HEALTH_TIMEOUT_MS=3000`

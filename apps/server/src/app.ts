@@ -5,7 +5,7 @@ import { resolve } from "node:path";
 import { type Message, MessageSchema } from "@ag-ui/core";
 import { CopilotKitIntelligence } from "@copilotkit/runtime/v2";
 import { serveStatic } from "@hono/node-server/serve-static";
-import { Hono } from "hono";
+import { type Context, Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { compress } from "hono/compress";
 import { cors } from "hono/cors";
@@ -77,7 +77,7 @@ import { getMarketDataHealth } from "./market-data-health.ts";
 import { applyModel, isOfferedModel } from "./models.ts";
 import { resolveTaskNotifications } from "./notifications.ts";
 import { getPdfHealth } from "./pdf-health.ts";
-import { createRateLimitStore, rateLimit } from "./rate-limit.ts";
+import { clientIp, clientKey, createRateLimitStore, rateLimit } from "./rate-limit.ts";
 import type { SearchService } from "./search.ts";
 import { shareApiRoutes, sharePageRoutes } from "./share-routes.ts";
 import { createShareStore } from "./share-store.ts";
@@ -616,7 +616,7 @@ export async function createApp(
   );
   app.use(
     "/api/*",
-    rateLimit(Boolean(config.trustProxy), { maxRequests: config.rateLimitMaxRequests }),
+    rateLimit(config.trustProxy ?? false, { maxRequests: config.rateLimitMaxRequests }),
   );
   app.onError((error, c) => {
     if (error instanceof z.ZodError)
@@ -667,35 +667,22 @@ export async function createApp(
     maxRequests: 10,
     maxEntries: 100_000,
   });
-  const clientIp = (c: { req: { header: (name: string) => string | undefined } }) => {
-    if (config.trustProxy) {
-      const forwarded = c.req.header("x-forwarded-for")?.split(",")[0]?.trim();
-      if (forwarded) return forwarded;
-    }
-    return c.req.header("x-real-ip") ?? "unknown";
-  };
+  const trustProxy = config.trustProxy ?? false;
   const device = (c: { req: { header: (name: string) => string | undefined } }) =>
     c.req.header("user-agent")?.slice(0, 200) || undefined;
-  const guardSignIn = (
-    c: { req: { header: (name: string) => string | undefined } },
-    email?: string,
-  ) => {
-    if (!signInByIp.take(clientIp(c), Date.now()))
+  const guardSignIn = (c: Context, email?: string) => {
+    if (!signInByIp.take(clientKey(c, trustProxy), Date.now()))
       throw new AppError("Too many sign-in attempts. Try again in a minute.", 429);
     if (email && !signInByAccount.take(email, Date.now()))
       throw new AppError("Too many attempts for this account. Try again in a minute.", 429);
   };
   /** 旁路写入操作行为日志；未配置 Supabase 时静默跳过。 */
-  const audit = (
-    userId: string,
-    action: string,
-    c: { req: { header: (name: string) => string | undefined } },
-  ) => {
+  const audit = (userId: string, action: string, c: Context) => {
     if (!supabaseData) return;
     void supabaseData.writeAuditLog({
       user_id: userId,
       action,
-      ip: clientIp(c),
+      ip: clientIp(c, trustProxy),
       user_agent: c.req.header("user-agent"),
     });
   };

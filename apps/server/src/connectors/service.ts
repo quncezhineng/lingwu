@@ -1,3 +1,4 @@
+import type { Resolver } from "../../../../packages/integrations/src/public-url.ts";
 import { decryptSecret, encryptSecret } from "../../../../packages/integrations/src/vault.ts";
 import type { Config } from "../config.ts";
 import type { Store } from "../db.ts";
@@ -70,6 +71,7 @@ type Deps = {
   config: Config;
   files?: FileReader;
   fetcher?: McpFetch;
+  resolveHost?: Resolver;
   owner?: string;
 };
 
@@ -114,6 +116,17 @@ export function missingConfig(entry: CatalogEntry, config: Config): string[] {
       "Gmail 官方 MCP 登录还不可用。请用「Gmail 邮箱」的应用专用密码，或已有的 Google 邮件连接。",
     ];
   return [`登录授权需要回调 ${callback}，当前还没有接上。`];
+}
+
+/**
+ * 目录里的端点是写死的官方地址；`url` 模式的地址由用户粘贴，必须按 DNS 结果再拦一次内网。
+ */
+function openMcp(deps: Deps, endpoint: string, token: string, auth: McpAuth) {
+  return mcpSession(endpoint, token, auth, deps.fetcher, {
+    allowPrivate: deps.config.allowPrivateOutboundUrls,
+    verifyDns: auth === "url",
+    resolve: deps.resolveHost,
+  });
 }
 
 function authMode(entry: CatalogEntry): McpAuth {
@@ -256,7 +269,10 @@ function requireToken(entry: CatalogEntry, token: string) {
 function asAppError(error: unknown): never {
   if (error instanceof AppError) throw error;
   if (error instanceof McpError)
-    throw new AppError(error.message, error.code === "invalid_token" ? 400 : 502);
+    throw new AppError(
+      error.message,
+      error.code === "invalid_token" ? 400 : error.code === "blocked_url" ? 422 : 502,
+    );
   throw error;
 }
 
@@ -287,7 +303,7 @@ async function connectReady(deps: Deps, owner: string, entry: CatalogEntry, inpu
   ) {
     const token = (input.token ?? "").trim();
     requireToken(entry, token);
-    const session = await mcpSession(entry.endpoint ?? "", token, authMode(entry), deps.fetcher);
+    const session = await openMcp(deps, entry.endpoint ?? "", token, authMode(entry));
     const tools = (await session.tools()).filter((tool) => !overlapsBuiltin(entry.slug, tool.name));
     if (entry.slug === "tushare" && tools.some((tool) => tool.name === "trade_cal"))
       await session.call("trade_cal", {
@@ -310,7 +326,7 @@ async function connectReady(deps: Deps, owner: string, entry: CatalogEntry, inpu
     let firstError: unknown = null;
     for (const endpoint of endpoints) {
       try {
-        const session = await mcpSession(endpoint, token, "header", deps.fetcher);
+        const session = await openMcp(deps, endpoint, token, "header");
         for (const tool of await session.tools()) {
           // 同名工具只在第一个域里记一次，路由保持先到先得。
           if (routes[tool.name] || overlapsBuiltin(entry.slug, tool.name)) continue;
@@ -330,7 +346,7 @@ async function connectReady(deps: Deps, owner: string, entry: CatalogEntry, inpu
   }
   if (entry.transport === "mcp-url") {
     const url = assertDingUrl(input.url ?? "");
-    const session = await mcpSession(url, "", "url", deps.fetcher);
+    const session = await openMcp(deps, url, "", "url");
     const tools = await session.tools();
     if (!tools.length) throw new AppError("没有发现可用的只读工具。");
     await remember(deps, owner, entry, { url }, tools);
@@ -546,7 +562,7 @@ async function refreshToolParams(
   }
   if (!endpoint) return undefined;
   try {
-    const session = await mcpSession(endpoint, token, auth, deps.fetcher);
+    const session = await openMcp(deps, endpoint, token, auth);
     const hit = (await session.tools()).find((item) => item.name === tool);
     if (!hit?.params) return undefined;
     const tools = saved.tools.map((item) =>
@@ -594,12 +610,7 @@ async function dispatch(
     entry.transport === "mcp-bearer" ||
     entry.transport === "mcp-header"
   ) {
-    const session = await mcpSession(
-      entry.endpoint ?? "",
-      secret.token ?? "",
-      authMode(entry),
-      deps.fetcher,
-    );
+    const session = await openMcp(deps, entry.endpoint ?? "", secret.token ?? "", authMode(entry));
     return session.call(tool, args);
   }
   if (entry.transport === "mcp-multi") {
@@ -609,11 +620,11 @@ async function dispatch(
         `这条连接里没有 ${tool}。不带 tool 再调一次可以看到当前可用的工具清单。`,
         400,
       );
-    const session = await mcpSession(endpoint, secret.token ?? "", "header", deps.fetcher);
+    const session = await openMcp(deps, endpoint, secret.token ?? "", "header");
     return session.call(tool, args);
   }
   if (entry.transport === "mcp-url") {
-    const session = await mcpSession(secret.url ?? "", "", "url", deps.fetcher);
+    const session = await openMcp(deps, secret.url ?? "", "", "url");
     return session.call(tool, args);
   }
   if (entry.transport === "fmp") return fmpCall(deps, secret.token ?? "", tool, args);
