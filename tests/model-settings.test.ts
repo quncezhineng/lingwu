@@ -10,6 +10,7 @@ import { createApp } from "../apps/server/src/app.ts";
 import type { Config } from "../apps/server/src/config.ts";
 import { createStore, type Store } from "../apps/server/src/db.ts";
 import { ConversationAgent } from "../apps/server/src/engine/conversation.ts";
+import { ModelSettingsService } from "../apps/server/src/model-settings.ts";
 import { modelProviders } from "../apps/server/src/models.ts";
 import type { ModelLibrary, ModelSettings } from "../packages/domain/src/model-settings.ts";
 import { decryptSecret } from "../packages/integrations/src/vault.ts";
@@ -119,6 +120,8 @@ before(async () => {
     intelligenceApiKey: "test-project-key-never-sent",
     allowedOrigins: [],
     webSearchEnabled: false,
+    // The fixture gateway listens on 127.0.0.1, which is only reachable with the opt-in.
+    allowPrivateOutboundUrls: true,
   };
   server = await createApp(db, config);
   alice = (await server.auth.issue("alice")).token;
@@ -528,6 +531,74 @@ test("provider presets discover models and add them in one batch", async () => {
     ((await rejected.json()) as { error: string }).error,
     "modelSettings.modelUnavailable",
   );
+});
+
+test("custom endpoints on private, loopback, link-local or metadata addresses are blocked by default", async () => {
+  config.allowPrivateOutboundUrls = false;
+  try {
+    for (const url of [
+      baseUrl,
+      "https://127.0.0.1/v1",
+      "https://localhost/v1",
+      "https://169.254.169.254/latest",
+      "https://100.100.100.200/latest",
+      "https://10.0.0.8/v1",
+      "https://192.168.0.2/v1",
+      "https://[::1]/v1",
+      "https://metadata.google.internal/v1",
+    ]) {
+      for (const [method, path, body] of [
+        ["POST", "/api/model/library/discover", { baseUrl: url, apiKey: "sk-ssrf" }],
+        ["PUT", "/api/model/library", { model: "deepseek-flash", baseUrl: url, apiKey: "sk-ssrf" }],
+        [
+          "POST",
+          "/api/model/library/batch",
+          { baseUrl: url, apiKey: "sk-ssrf", models: ["deepseek-flash"] },
+        ],
+      ] as const) {
+        const response = await request(alice, method, body, path);
+        assert.equal(response.status, 422, `${method} ${path} ${url}`);
+        assert.deepEqual(await response.json(), { error: "modelSettings.baseUrlNotAllowed" });
+      }
+    }
+    assert.equal(requests.length, 0);
+  } finally {
+    config.allowPrivateOutboundUrls = true;
+  }
+});
+
+test("custom endpoints whose hostname resolves to a private address are blocked", async () => {
+  const models = new ModelSettingsService(
+    db,
+    { ...config, allowPrivateOutboundUrls: false },
+    async () => [{ address: "10.0.0.7", family: 4 }],
+  );
+  await assert.rejects(
+    models.discover("alice", { baseUrl: "https://rebind.example.com/v1", apiKey: "sk-ssrf" }),
+    { message: "modelSettings.baseUrlNotAllowed" },
+  );
+  assert.equal(requests.length, 0);
+});
+
+test("a stored custom endpoint that now points at a private address is not used", async () => {
+  await request(
+    alice,
+    "PUT",
+    { model: "deepseek-v4-pro", baseUrl, apiKey: "sk-custom-private" },
+    "/api/model/library",
+  );
+  try {
+    assert.equal(
+      (await server.workspace.models.resolve("alice", "custom/deepseek-v4-pro")).model,
+      "custom/deepseek-v4-pro",
+    );
+    config.allowPrivateOutboundUrls = false;
+    const resolved = await server.workspace.models.resolve("alice", "custom/deepseek-v4-pro");
+    assert.equal(resolved.model, config.model);
+    assert.equal(resolved.connection, undefined);
+  } finally {
+    config.allowPrivateOutboundUrls = true;
+  }
 });
 
 test("personal settings work without a server model key", async () => {

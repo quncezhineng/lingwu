@@ -59,6 +59,13 @@ services:
       # 429s. Value mirrors .env.
       - key: RATE_LIMIT_MAX_REQUESTS
         value: "1200"
+      # 客户端 IP 的来源（全局限流、登录限流、审计日志都用它）。Render 的入口是
+      # Cloudflare：连接地址是 Render 内部代理（10.x），X-Forwarded-For 会保留客户端
+      # 自带的伪造值、只在后面追加真实地址，不能用；Cloudflare 会把 CF-Connecting-IP
+      # 设成真实客户端，并拒绝客户端自己带这个头。所以这里固定为 cloudflare。
+      # 不设（false）会让所有用户共用一个限流桶：登录 30 次/分钟就是全站上限。
+      - key: TRUST_PROXY
+        value: cloudflare
       # Daily market briefing scheduler (O2): the embedded task worker creates one
       # durable `market_briefing` task per owner with a watchlist per UTC date
       # (catch-up after downtime, at most 3 attempts/day). Must stay true for

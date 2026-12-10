@@ -3,6 +3,9 @@ import { lookup } from "node:dns/promises";
 import { isIP } from "node:net";
 import { WorkerError } from "./errors.ts";
 
+// Same rules as packages/integrations/src/public-url.ts, which the API server uses.
+// The worker image builds from apps/worker alone and cannot import it, so
+// tests/public-url.test.ts checks that both copies agree.
 // Conservative global-unicast allowlist: transition, documentation, private,
 // loopback, multicast and reserved networks are never browser destinations.
 export function isPublicIp(address: string): boolean {

@@ -5,6 +5,11 @@ import type {
   ModelLibraryEntry,
   ModelSettings,
 } from "../../../packages/domain/src/model-settings.ts";
+import {
+  PublicUrlError,
+  type Resolver,
+  validatePublicUrl,
+} from "../../../packages/integrations/src/public-url.ts";
 import { decryptSecret, encryptSecret } from "../../../packages/integrations/src/vault.ts";
 import type { Config } from "./config.ts";
 import type { Store } from "./db.ts";
@@ -107,6 +112,7 @@ export class ModelSettingsService {
   constructor(
     private readonly db: Store,
     private readonly config: Config,
+    private readonly resolveHost?: Resolver,
   ) {}
 
   private saved(owner: string, provider = "deepseek") {
@@ -160,7 +166,7 @@ export class ModelSettingsService {
         record && this.config.encryptionKey
           ? decryptSecret(record.secret, this.config.encryptionKey)
           : "";
-      if (record?.enabled && apiKey)
+      if (record?.enabled && apiKey && !(await this.storedBaseUrlBlocked(record.baseUrl)))
         return {
           model: `${CUSTOM_MODEL_PREFIX}${record.id}`,
           connection: {
@@ -306,7 +312,7 @@ export class ModelSettingsService {
       throw new AppError("modelSettings.backendUnavailable", 400);
     this.encryptionKey();
     const input = customModelSchema.parse(raw);
-    const baseUrl = this.customBaseUrl(input.baseUrl);
+    const baseUrl = await this.customBaseUrl(input.baseUrl);
     const existing = await this.customRecord(owner, input.model);
     const apiKey =
       input.apiKey || (existing ? decryptSecret(existing.secret, this.encryptionKey()) : "");
@@ -419,16 +425,42 @@ export class ModelSettingsService {
     return { ok: true };
   }
 
-  /** 自定义模型只接受可公网访问的 https 地址；sample 模式放开 http 便于本地联调。 */
-  private customBaseUrl(raw: string) {
+  /**
+   * 自定义模型只接受公网 https 地址（DNS 解析后的每个地址都必须是公网）。
+   * sample 模式或 ALLOW_PRIVATE_OUTBOUND_URLS=true 时放开 http；
+   * 指向内网/localhost 只能由 ALLOW_PRIVATE_OUTBOUND_URLS 显式放开。
+   */
+  private async customBaseUrl(raw: string) {
     const baseUrl = canonicalUrl(raw);
+    const allowHttp = this.config.mode === "sample" || this.config.allowPrivateOutboundUrls;
     if (
       !baseUrl ||
-      (!baseUrl.startsWith("https://") &&
-        !(this.config.mode === "sample" && baseUrl.startsWith("http://")))
+      (!baseUrl.startsWith("https://") && !(allowHttp && baseUrl.startsWith("http://")))
     )
       throw new AppError("modelSettings.baseUrlNotAllowed", 422);
+    try {
+      await validatePublicUrl(baseUrl, {
+        allowPrivate: this.config.allowPrivateOutboundUrls,
+        resolve: this.resolveHost,
+      });
+    } catch (error) {
+      if (error instanceof PublicUrlError && error.code === "DNS_UNAVAILABLE")
+        throw new AppError("modelSettings.connectionFailed", 422);
+      throw new AppError("modelSettings.baseUrlNotAllowed", 422);
+    }
     return baseUrl;
+  }
+
+  /** 已保存的自定义端点在使用时重新校验，挡住改过 DNS 指向内网的域名与本次改动前存下的内网地址。 */
+  private async storedBaseUrlBlocked(baseUrl: string) {
+    if (this.config.allowPrivateOutboundUrls) return false;
+    try {
+      await validatePublicUrl(baseUrl, { resolve: this.resolveHost });
+      return false;
+    } catch (error) {
+      // 临时解析失败不改变模型选择：真正的请求同样会失败并给出连接错误。
+      return !(error instanceof PublicUrlError && error.code === "DNS_UNAVAILABLE");
+    }
   }
 
   /** 读取端点声明的模型列表；错误统一映射成文案，绝不回传服务商响应体。 */
@@ -502,7 +534,9 @@ export class ModelSettingsService {
       })
       .strict()
       .parse(raw);
-    return { models: await this.fetchModels(this.customBaseUrl(input.baseUrl), input.apiKey) };
+    return {
+      models: await this.fetchModels(await this.customBaseUrl(input.baseUrl), input.apiKey),
+    };
   }
 
   /** 一次写入同一端点下的多个模型（同一密钥只校验一次）。 */
@@ -524,7 +558,7 @@ export class ModelSettingsService {
       })
       .strict()
       .parse(raw);
-    const baseUrl = this.customBaseUrl(input.baseUrl);
+    const baseUrl = await this.customBaseUrl(input.baseUrl);
     const models = [...new Set(input.models)];
     const available = await this.fetchModels(baseUrl, input.apiKey);
     if (models.some((model) => !available.includes(model)))
