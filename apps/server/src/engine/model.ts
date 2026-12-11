@@ -10,7 +10,7 @@ import {
   ORCHESTRATION_REQUIRED_MARKER,
 } from "../../../../packages/domain/src/index.ts";
 import { orchestrationPlanInputSchema } from "../../../../packages/domain/src/orchestration.ts";
-import { agentModelForThread } from "../agent-space.ts";
+import { agentIdForThread, agentModelForThread } from "../agent-space.ts";
 import { computerInstructions, computerTools } from "../computer-tools.ts";
 import { connectionGuidance, invokeConnection } from "../connectors/service.ts";
 import { searchDescription, searchInputSchema, searchInstructions } from "../search.ts";
@@ -357,7 +357,11 @@ export async function executeModelTask(
     ),
   ];
   const skillGuide = await skillGuidanceForThread(service.db, owner, task.threadId);
-  const connectedGuide = await connectionGuidance(service.db, owner);
+  const taskAgentId = await agentIdForThread(service.db, owner, task.threadId);
+  const connectedGuide = await connectionGuidance(service.db, owner, {
+    agentId: taskAgentId,
+    config,
+  });
   // 频道投研：成员子任务带着频道选定的连接器 slug（由 createSubtask 下传）。这里把它
   // 升级成硬性要求，避免模型只把连接器当可选提示而继续凭记忆作答。
   const scopedConnectors = Array.isArray(initial.input?.channelConnectorSlugs)
@@ -390,7 +394,7 @@ export async function executeModelTask(
       }),
       async ({ slug, tool: toolName, arguments: toolArgs }) =>
         invokeConnection(
-          { db: service.db, config, files: service.files },
+          { db: service.db, config, files: service.files, agentId: taskAgentId },
           owner,
           slug,
           toolName,

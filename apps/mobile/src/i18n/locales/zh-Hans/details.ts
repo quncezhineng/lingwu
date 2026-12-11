@@ -32,6 +32,8 @@ const details = {
   "details.newMessage": "新邮件",
   "details.emailFrom": "来自 {email} · 私密保存在灵悟",
   "details.to": "收件人",
+  "details.fromAddress": "发件地址",
+  "details.mailReceipt": "发送回执",
   "details.toPlaceholder": "person@example.com",
   "details.cc": "抄送",
   "details.optional": "选填",

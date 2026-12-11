@@ -11,6 +11,7 @@ import { Link2, Plus } from "../icons";
 import { StatusBadge } from "../status-badge";
 import { Button, colors, s } from "../ui";
 import { useWorkspace } from "../workspace";
+import { AGENT_MAIL_CONNECTOR, AgentMailAddressCard } from "./agent-mail";
 import { BotInlineBack, BotPage, type BotPageProps } from "./shared";
 
 /**
@@ -138,6 +139,9 @@ export function BotConnectorsPage({ onClose, embedded }: BotPageProps) {
             {t("agentSpace.addConnector")}
           </Button>
         </View>
+        {installedIds.includes(AGENT_MAIL_CONNECTOR) && (
+          <AgentMailAddressCard api={api} agentId={current.id} />
+        )}
         {assigned.length ? (
           <CardGrid
             items={cards}

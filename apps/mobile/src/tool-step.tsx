@@ -34,6 +34,7 @@ const toolIcons: Record<string, IconComponent> = {
   search_web: Search,
   search_mail: Mail,
   read_mail_thread: Mail,
+  draft_email: Mail,
   browse_web: Globe2,
   use_desktop: Monitor,
   present_choices: ListChecks,
@@ -161,6 +162,8 @@ function toolTitle(tool: string, args: ToolArguments, result: unknown, t: Transl
     }
     case "present_choices":
       return t("tools.toolStepChoices");
+    case "draft_email":
+      return t("tools.toolStepDraftEmail");
     case "delegate_task": {
       const title = textArgument(args, "title") || textArgument(args, "prompt");
       return title

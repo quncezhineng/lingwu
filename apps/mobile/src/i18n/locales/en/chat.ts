@@ -10,6 +10,9 @@ const chat = {
   "chat.serverToolMemory": "Memory",
   "chat.serverToolSaving": "Saving {name}…",
   "chat.serverToolWaiting": "Waiting for the server.",
+  "chat.draftEmailReady": "Email draft ready, from {from}. Nothing is sent until you approve it.",
+  "chat.draftEmailOpen": "Open review",
+  "chat.draftEmailFailed": "Could not draft the email: {error}",
   "chat.serverToolOpenWorkspace": "Open the workspace to see the saved result.",
   "chat.taskCreationIncomplete":
     "This task was not created. You can continue describing what you need in the conversation.",

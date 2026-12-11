@@ -8,6 +8,7 @@ import {
 import type { Store } from "./db.ts";
 import { AppError } from "./errors.ts";
 import { backgroundFailure } from "./log.ts";
+import type { MailSenderRegistry, ProposalContext, ResolvedSender } from "./mail-senders.ts";
 
 interface Options {
   execute: (
@@ -31,7 +32,13 @@ interface Options {
    * 复核有结果后回调（已批准、已拒绝、已过期）。通知清理失败不能影响复核本身。
    */
   decided?: (owner: string, action: ActionProposal) => Promise<void>;
+  /** Senders other than the connected Google account, chosen by the draft's `sender`. */
+  senders?: MailSenderRegistry;
   now?: () => number;
+}
+
+function botSender(input: ProposalInput): boolean {
+  return input.kind === "email.send" && Boolean(input.data.sender);
 }
 export class ActionService {
   private readonly now: () => number;
@@ -46,6 +53,7 @@ export class ActionService {
     raw: unknown,
     idempotencyKey?: string,
     taskId?: string,
+    context: ProposalContext = {},
   ): Promise<ActionProposal> {
     const id =
       idempotencyKey === undefined
@@ -56,6 +64,8 @@ export class ActionService {
       if (existing) return existing;
     }
     const parsed = proposalSchema.parse(raw);
+    if (botSender(parsed))
+      return this.proposeFromBot(owner, parsed, id, idempotencyKey, taskId, context);
     const connection = await this.options.connection?.(owner);
     if (this.options.connection && !connection)
       throw new AppError("Connect Google before preparing an action", 409);
@@ -104,6 +114,52 @@ export class ActionService {
     await this.record(owner, saved, "Ready for your review");
     return saved;
   }
+  /** A bot-mailbox draft: the sender registry decides the identity instead of Google. */
+  private async proposeFromBot(
+    owner: string,
+    input: ProposalInput,
+    id: string,
+    idempotencyKey: string | undefined,
+    taskId: string | undefined,
+    context: ProposalContext,
+  ): Promise<ActionProposal> {
+    if (input.kind !== "email.send") throw new AppError("Only email can use a bot sender", 400);
+    if (!this.options.senders) throw new AppError("Bot email is not available.", 404);
+    const origin = context.origin ?? (taskId ? "task" : "client");
+    const sender: ResolvedSender = await this.options.senders.resolve(owner, input.data, {
+      ...context,
+      origin,
+    });
+    const createdAt = new Date(this.now()).toISOString();
+    const proposal: ActionProposal = {
+      id,
+      taskId,
+      title: `Send “${input.data.subject}”`,
+      kind: input.kind,
+      data: input.data,
+      account: sender.account,
+      connectionId: sender.connectionId,
+      provider: sender.provider,
+      senderAgentId: sender.agentId,
+      status: "awaiting_review",
+      hash: createHash("sha256")
+        .update(JSON.stringify({ input, provider: sender.provider, connection: sender }))
+        .digest("hex"),
+      createdAt,
+      expiresAt: new Date(this.now() + 30 * 60 * 1000).toISOString(),
+    };
+    const saved =
+      idempotencyKey === undefined
+        ? await this.db.put(owner, "actions", proposal)
+        : await this.db.insertIfAbsent(owner, "actions", proposal);
+    if (!saved) {
+      const existing = await this.db.get<ActionProposal>(owner, "actions", id);
+      if (!existing) throw new AppError("Prepared action could not be loaded", 409);
+      return existing;
+    }
+    await this.record(owner, saved, `Ready for your review · from ${sender.account}`);
+    return saved;
+  }
   async decide(
     owner: string,
     id: string,
@@ -139,9 +195,14 @@ export class ActionService {
       await this.resolveReview(owner, expired);
       throw new AppError("This review expired. Create a fresh proposal.", 409);
     }
-    if (decision === "approve" && !(await this.options.connected(owner)))
+    const fromBot = proposal.provider === "agentmail";
+    if (decision === "approve" && fromBot) {
+      if (!this.options.senders) throw new AppError("Bot email is not available.", 404);
+      await this.options.senders.verify(owner, proposal);
+    }
+    if (decision === "approve" && !fromBot && !(await this.options.connected(owner)))
       throw new AppError("Google is disconnected. Reconnect before approving this action.", 409);
-    if (decision === "approve" && this.options.connection) {
+    if (decision === "approve" && !fromBot && this.options.connection) {
       const connection = await this.options.connection(owner);
       if (
         !connection ||
@@ -187,16 +248,37 @@ export class ActionService {
         );
       }
     }
+    let ticket: Awaited<ReturnType<MailSenderRegistry["reserve"]>> | undefined;
+    if (fromBot && this.options.senders) {
+      try {
+        ticket = await this.options.senders.reserve(owner, claimed);
+      } catch (error) {
+        // Nothing was sent: hand the review back so it can still be approved later.
+        await this.db.compareAndSwap<ActionProposal>(
+          owner,
+          "actions",
+          id,
+          { status: "executing" },
+          { status: "awaiting_review" },
+        );
+        throw error;
+      }
+    }
     let finished: ActionProposal;
     try {
-      const input = proposalSchema.parse({ kind: claimed.kind, data: claimed.data });
-      const result = await this.options.execute(
-        owner,
-        input,
-        claimed.connectionId,
-        claimed.targetVersion,
-      );
-      finished = { ...claimed, status: "succeeded", result };
+      if (fromBot && this.options.senders && ticket) {
+        const sent = await this.options.senders.execute(owner, claimed, ticket);
+        finished = { ...claimed, status: "succeeded", result: sent.text, receipt: sent.receipt };
+      } else {
+        const input = proposalSchema.parse({ kind: claimed.kind, data: claimed.data });
+        const result = await this.options.execute(
+          owner,
+          input,
+          claimed.connectionId,
+          claimed.targetVersion,
+        );
+        finished = { ...claimed, status: "succeeded", result };
+      }
     } catch (error) {
       const unknown =
         error instanceof Error &&

@@ -22,6 +22,7 @@ export type ConnectorTransport =
   | "files"
   | "ledger"
   | "docling"
+  | "agentmail"
   | "oauth";
 
 export type CatalogEntry = {
@@ -326,6 +327,17 @@ export const APP_CONNECTORS: readonly CatalogEntry[] = [
     48,
     guide,
   ),
+  {
+    slug: "agentmail",
+    name: "bot 邮箱",
+    summary: "给 bot 一个自己的发件地址。只在单聊里由你发起，你确认后才发出。",
+    category: "office",
+    featured: false,
+    auth: "platform",
+    transport: "agentmail",
+    hint: "在 bot 的连接页为它申领地址，再把这个连接分配给它。",
+    sort: 49,
+  },
   {
     slug: "gmail-mcp",
     name: "Gmail 官方 MCP",

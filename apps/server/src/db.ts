@@ -270,7 +270,10 @@ export class Store {
    * 存量单聊历史回填进归档。只读、去重。
    */
   async allOwners(): Promise<string[]> {
-    const result = await this.db.query("SELECT DISTINCT owner FROM records ORDER BY owner");
+    // `system:` 开头的是平台内部的全局登记（例如 bot 邮箱地址索引），不是用户。
+    const result = await this.db.query(
+      "SELECT DISTINCT owner FROM records WHERE owner NOT LIKE 'system:%' ORDER BY owner",
+    );
     return result.rows.map((row) => (row as unknown as { owner: string }).owner);
   }
   async put<T extends { id: string }>(owner: string, kind: string, value: T): Promise<T> {

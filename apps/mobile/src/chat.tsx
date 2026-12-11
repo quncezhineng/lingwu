@@ -242,6 +242,16 @@ export function WorkspaceTools() {
     ),
   });
   useRenderTool({
+    name: "draft_email",
+    description: "Show the email draft waiting for the user's review",
+    parameters: displayParameters,
+    render: ({ args, result, status }) => (
+      <ToolStep tool="draft_email" args={args} result={result} status={status} defaultOpen>
+        <DraftEmailCard result={result} loading={status !== "complete"} />
+      </ToolStep>
+    ),
+  });
+  useRenderTool({
     name: "read_mail_thread",
     description: "Show the email the agent read",
     parameters: displayParameters,
@@ -671,6 +681,43 @@ function ServerToolCard({
           }
         >
           {t("chat.serverToolView", { name: label.toLowerCase() })}
+        </Button>
+      )}
+    </Card>
+  );
+}
+/** bot 起草的邮件只是一条待复核记录：卡片只给入口，确认发送在复核页里做。 */
+function DraftEmailCard({ result, loading }: { result: unknown; loading: boolean }) {
+  const { workspace, open } = useWorkspace();
+  const { t } = useTranslation();
+  let value = result;
+  if (typeof value === "string") {
+    try {
+      value = JSON.parse(value);
+    } catch {
+      value = undefined;
+    }
+  }
+  const parsed = z
+    .object({
+      actionId: z.string().optional(),
+      from: z.string().optional(),
+      error: z.string().optional(),
+    })
+    .safeParse(value);
+  const data = parsed.success ? parsed.data : {};
+  const action = workspace.actions.find((item) => item.id === data.actionId);
+  if (loading) return null;
+  return (
+    <Card style={{ padding: 16, gap: 10 }}>
+      <Text style={s.muted}>
+        {data.error
+          ? t("chat.draftEmailFailed", { error: data.error })
+          : t("chat.draftEmailReady", { from: data.from ?? "" })}
+      </Text>
+      {!!action && (
+        <Button small onPress={() => open({ type: "review", action })}>
+          {t("chat.draftEmailOpen")}
         </Button>
       )}
     </Card>
