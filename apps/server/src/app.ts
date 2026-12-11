@@ -11,6 +11,7 @@ import { compress } from "hono/compress";
 import { cors } from "hono/cors";
 import { z } from "zod";
 import {
+  type ActionProposal,
   type Channel,
   type ChannelMessage,
   calendarRangeSchema,
@@ -31,6 +32,8 @@ import {
   makeRuntime,
   observeRun,
 } from "./agent.ts";
+import { retireDeletedAgentAddresses } from "./agent-mail/addresses.ts";
+import { agentMailRoutes } from "./agent-mail/routes.ts";
 import {
   agentSpaceSchema,
   type MarketAgentRecord,
@@ -73,6 +76,7 @@ import { AppError } from "./errors.ts";
 import { Files } from "./files.ts";
 import { GoogleAuth } from "./google-auth.ts";
 import { backgroundFailure } from "./log.ts";
+import { createMailSenders } from "./mail-senders.ts";
 import { getMarketDataHealth } from "./market-data-health.ts";
 import { applyModel, isOfferedModel } from "./models.ts";
 import { resolveTaskNotifications } from "./notifications.ts";
@@ -455,6 +459,8 @@ export async function createApp(
     docker?: DockerRunner;
     market?: MarketDataService;
     search?: SearchService;
+    /** Replaces the network call to Cloudflare Email Service; tests use it so nothing is sent. */
+    mailFetch?: typeof fetch;
   } = {},
 ) {
   assertApiDeploymentConfig(config);
@@ -469,6 +475,23 @@ export async function createApp(
   // 分享是「对外承诺长期有效」的链接，单独一套持久化：本地库 + Supabase 双写，
   // 避免数据目录重建后已发出去的链接集体失效（见 share-store.ts）。
   const shares = createShareStore({ db, config });
+  const auditMail = (owner: string, action: string, metadata: Record<string, unknown>) => {
+    if (!supabaseData) return;
+    void supabaseData.writeAuditLog({
+      user_id: owner,
+      action,
+      resource_type: "agentmail",
+      resource_id: typeof metadata.actionId === "string" ? metadata.actionId : undefined,
+      metadata,
+    });
+  };
+  const senders = createMailSenders({
+    db,
+    config,
+    files,
+    audit: auditMail,
+    fetch: options.mailFetch,
+  });
   const actions = new ActionService(db, {
     execute: (owner, input, connectionId, targetVersion) =>
       workspace.execute(owner, input, connectionId, targetVersion),
@@ -476,6 +499,7 @@ export async function createApp(
     connected: (owner) => workspace.connected(owner),
     connection: (owner) => workspace.connection(owner),
     decided: (owner, action) => resolveTaskNotifications(db, owner, action.taskId),
+    senders,
   });
   const browser = new BrowserService(db, config, auth, files);
   const computer = new ComputerService(db, config, options.docker);
@@ -793,6 +817,7 @@ export async function createApp(
     await next();
   });
   appConnectorRoutes(app, { db, config, files });
+  agentMailRoutes(app, { db, config, audit: auditMail });
   usageRoutes(app, { db });
   /**
    * 当前登录用户；账号模式下 owner 就是 Supabase 用户 uuid。
@@ -934,6 +959,8 @@ export async function createApp(
     await db.put(owner, "agent-settings", { id: "space", ...state });
     // 已公开到市场的智能体会随空间一并同步（公开/撤回/改名/删除都走这里）。
     await syncAgentMarket(db, owner, state, accounts);
+    // 被删除的 bot 的邮箱地址随之停用，且永不再分配。
+    await retireDeletedAgentAddresses(db, owner, state);
     return c.json({ ok: true });
   });
   // 备份状态：前端据此决定是否展示「恢复」入口（只在确有一份更完整的备份时有意义）。
@@ -1335,10 +1362,17 @@ export async function createApp(
       for (const id of input.data.attachmentIds) await files.get(c.get("owner"), id);
     return c.json(await actions.propose(c.get("owner"), input), 201);
   });
+  // bot 邮箱的确认发送再按账号限一次突发，挡住脚本连点；其他复核不受影响。
+  const botMailApprovals = createRateLimitStore({ windowMs: 60_000, maxRequests: 5 });
   app.post("/api/actions/:id/decide", async (c) => {
     const body = z
       .object({ hash: z.string(), decision: z.enum(["approve", "deny"]) })
       .parse(await c.req.json());
+    if (body.decision === "approve") {
+      const pending = await db.get<ActionProposal>(c.get("owner"), "actions", c.req.param("id"));
+      if (pending?.provider === "agentmail" && !botMailApprovals.take(c.get("owner"), Date.now()))
+        throw new AppError("Too many emails approved at once. Try again in a minute.", 429);
+    }
     return c.json(
       await actions.decide(c.get("owner"), c.req.param("id"), body.hash, body.decision),
     );

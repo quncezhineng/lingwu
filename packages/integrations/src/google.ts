@@ -126,7 +126,7 @@ function calendarPath(calendarId: string): string {
     throw new Error("Invalid Google calendar ID");
   return `${CALENDAR}/calendars/${encodeURIComponent(calendarId)}/events`;
 }
-function singleLine(value: string, field: string): string {
+export function singleLine(value: string, field: string): string {
   if (Array.from(value).some((char) => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127))
     throw new Error(`Invalid ${field}: header control characters are not allowed`);
   return value;
@@ -416,7 +416,7 @@ function wrapBase64(bytes: Uint8Array): string {
       ?.join("\r\n") ?? ""
   );
 }
-function validateAttachments(attachments: MailAttachment[]): void {
+export function validateAttachments(attachments: MailAttachment[]): void {
   if (attachments.length > 10) throw new Error("Attachment count exceeds the limit of 10");
   let total = 0;
   for (const attachment of attachments) {

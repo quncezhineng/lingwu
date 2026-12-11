@@ -130,6 +130,11 @@ export interface BrowserSession {
   previewUrl?: string;
   consoleUrl?: string;
 }
+export const emailSenderSchema = z.object({
+  type: z.literal("agent"),
+  agentId: z.string().trim().min(1).max(128),
+});
+export type EmailSender = z.infer<typeof emailSenderSchema>;
 export const emailDraftSchema = z.object({
   to: z.array(z.email()).min(1).max(50),
   cc: z.array(z.email()).max(50).default([]),
@@ -144,6 +149,8 @@ export const emailDraftSchema = z.object({
   attachmentIds: z.array(z.string()).max(10).default([]),
   threadId: z.string().optional(),
   replyToMessageId: z.string().optional(),
+  /** 用某个 bot 的邮箱发信。只带 agentId，发件地址由服务端决定。缺省时走已连接的 Gmail。 */
+  sender: emailSenderSchema.optional(),
 });
 export const eventDraftSchema = z
   .object({
@@ -226,6 +233,19 @@ export interface ActionProposal {
   expiresAt: string;
   result?: string;
   error?: string;
+  /** 邮件由谁发出；旧记录没有该字段，按已连接的 Gmail（或本地示例）处理。 */
+  provider?: "gmail" | "agentmail" | "local";
+  /** 用 bot 邮箱发信时的 bot id。 */
+  senderAgentId?: string;
+  /** bot 邮箱发信的结构化回执。 */
+  receipt?: EmailReceipt;
+}
+export interface EmailReceipt {
+  messageId?: string;
+  delivered: string[];
+  queued: string[];
+  permanentBounces: string[];
+  suppressed: string[];
 }
 export interface ActivityEntry {
   id: string;

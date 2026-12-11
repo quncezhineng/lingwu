@@ -1098,6 +1098,18 @@ const agent = {
   "agentSpace.connectors": "连接器",
   "agentSpace.connectorsHint": "连接器属于当前账号。这里只列出分配给这个智能体的连接器。",
   "agentSpace.connectorsEmpty": "还没有分配给这个智能体的连接器。",
+  "agentSpace.agentMailTitle": "bot 邮箱地址",
+  "agentSpace.agentMailClaimHint":
+    "给这个 bot 起一个名字，地址会落在 {domain} 下。申领后不能改名。",
+  "agentSpace.agentMailRetiredHint":
+    "原地址 {address} 已停用，不会再分配给任何人。可以换个名字重新申领。",
+  "agentSpace.agentMailHandle": "地址名",
+  "agentSpace.agentMailClaim": "申领地址",
+  "agentSpace.agentMailShownAs": "收件人看到的发件地址：{address}",
+  "agentSpace.agentMailActiveHint":
+    "只能在和这个 bot 的单聊里由你发起起草，每封都要你确认后才发出。",
+  "agentSpace.agentMailRetire": "停用地址",
+  "agentSpace.agentMailRetireConfirm": "确认停用（不可恢复）",
   "agentSpace.addConnector": "添加连接器",
   "agentSpace.connectorCount": "{count} 个连接器",
   "agentSpace.addConnectorHint": "只列出账户里已连接的连接器。点一下添加，再点一下移除。",

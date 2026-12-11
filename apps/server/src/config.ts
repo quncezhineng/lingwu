@@ -108,6 +108,88 @@ export interface Config {
   historyCompactTriggerTokens?: number;
   /** 压缩时保留最近多少 token 的原文（默认 12000），更早的轮次进摘要。 */
   historyCompactKeepTokens?: number;
+  /** bot 邮箱（Cloudflare Email Service）。缺省视为关闭，见 `agentMailConfig`。 */
+  agentMail?: AgentMailConfig;
+  /**
+   * 其他连接也按 bot 的分配（installedConnectors）放行。默认 false：只有 bot 邮箱强制按 bot 检查，
+   * 老用户已在用的连接不受影响。
+   */
+  connectorAgentScopeEnforced?: boolean;
+}
+
+export interface AgentMailConfig {
+  enabled: boolean;
+  domain: string;
+  /** 收信规则地址的本地部分；正式地址形如 `bot+<bot>.<用户码>@domain`。 */
+  inboundLocal: string;
+  /** plus：发件人用带「+」的正式地址；plain：发件人去掉「+」，reply_to 仍是正式地址。 */
+  fromMode: "plus" | "plain";
+  cfAccountId?: string;
+  cfToken?: string;
+  apiBase: string;
+  dailyPerUser: number;
+  dailyPerAgent: number;
+  newRecipientsPerDay: number;
+  maxRecipients: number;
+  timeoutMs: number;
+}
+
+export const defaultAgentMailConfig: AgentMailConfig = {
+  enabled: false,
+  domain: "agent.invstbot.com",
+  inboundLocal: "bot",
+  fromMode: "plus",
+  apiBase: "https://api.cloudflare.com/client/v4",
+  dailyPerUser: 20,
+  dailyPerAgent: 10,
+  newRecipientsPerDay: 5,
+  maxRecipients: 5,
+  timeoutMs: 15_000,
+};
+
+export function agentMailConfig(config: Pick<Config, "agentMail">): AgentMailConfig {
+  return config.agentMail ?? defaultAgentMailConfig;
+}
+
+export function readAgentMailConfig(env: NodeJS.ProcessEnv = process.env): AgentMailConfig {
+  const fromMode = env.AGENT_MAIL_FROM_MODE?.trim() || defaultAgentMailConfig.fromMode;
+  if (fromMode !== "plus" && fromMode !== "plain")
+    throw new Error("AGENT_MAIL_FROM_MODE must be plus or plain");
+  const domain = (env.AGENT_MAIL_DOMAIN?.trim() || defaultAgentMailConfig.domain).toLowerCase();
+  if (!/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$/.test(domain))
+    throw new Error("AGENT_MAIL_DOMAIN must be a domain name such as agent.example.com");
+  const inboundLocal = (
+    env.AGENT_MAIL_INBOUND_LOCAL?.trim() || defaultAgentMailConfig.inboundLocal
+  ).toLowerCase();
+  if (!/^[a-z][a-z0-9-]{0,30}$/.test(inboundLocal))
+    throw new Error("AGENT_MAIL_INBOUND_LOCAL must be a short lowercase local part");
+  const maxRecipients =
+    positiveInt(env.AGENT_MAIL_MAX_RECIPIENTS, "AGENT_MAIL_MAX_RECIPIENTS") ??
+    defaultAgentMailConfig.maxRecipients;
+  if (maxRecipients > 50) throw new Error("AGENT_MAIL_MAX_RECIPIENTS cannot exceed 50");
+  const value: AgentMailConfig = {
+    enabled: env.AGENT_MAIL_ENABLED === "true",
+    domain,
+    inboundLocal,
+    fromMode,
+    cfAccountId: env.CF_ACCOUNT_ID?.trim() || undefined,
+    cfToken: env.CF_EMAIL_SENDING_TOKEN?.trim() || undefined,
+    apiBase: (env.CF_API_BASE?.trim() || defaultAgentMailConfig.apiBase).replace(/\/+$/, ""),
+    dailyPerUser:
+      positiveInt(env.AGENT_MAIL_DAILY_PER_USER, "AGENT_MAIL_DAILY_PER_USER") ??
+      defaultAgentMailConfig.dailyPerUser,
+    dailyPerAgent:
+      positiveInt(env.AGENT_MAIL_DAILY_PER_AGENT, "AGENT_MAIL_DAILY_PER_AGENT") ??
+      defaultAgentMailConfig.dailyPerAgent,
+    newRecipientsPerDay:
+      positiveInt(env.AGENT_MAIL_NEW_RECIPIENTS_PER_DAY, "AGENT_MAIL_NEW_RECIPIENTS_PER_DAY") ??
+      defaultAgentMailConfig.newRecipientsPerDay,
+    maxRecipients,
+    timeoutMs:
+      positiveInt(env.AGENT_MAIL_TIMEOUT_MS, "AGENT_MAIL_TIMEOUT_MS") ??
+      defaultAgentMailConfig.timeoutMs,
+  };
+  return value;
 }
 
 /** 单聊长对话压缩的默认阈值：超过即触发。 */
@@ -284,7 +366,15 @@ export function readConfig(): Config {
     historyCompactKeepTokens:
       positiveInt(process.env.HISTORY_COMPACT_KEEP_TOKENS, "HISTORY_COMPACT_KEEP_TOKENS") ??
       defaultHistoryCompactKeepTokens,
+    agentMail: readAgentMailConfig(),
+    connectorAgentScopeEnforced: process.env.CONNECTOR_AGENT_SCOPE_ENFORCED === "true",
   };
+  if (
+    mode === "live" &&
+    config.agentMail?.enabled &&
+    (!config.agentMail.cfAccountId || !config.agentMail.cfToken)
+  )
+    throw new Error("AGENT_MAIL_ENABLED=true requires CF_ACCOUNT_ID and CF_EMAIL_SENDING_TOKEN");
   if (mode === "live" && !config.encryptionKey)
     throw new Error("Live mode requires TOKEN_ENCRYPTION_KEY (32-byte base64)");
   if (

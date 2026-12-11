@@ -16,6 +16,7 @@ import {
   type BrowserSession,
   type CalendarEvent,
   type EmailDraft,
+  type EmailReceipt,
   type EventDraft,
   emailDraftSchema,
   eventDraftSchema,
@@ -485,6 +486,7 @@ function EmailEditor({ draft }: { draft?: Partial<EmailDraft> & { id?: string } 
         attachmentIds: attachments,
         threadId: draft?.threadId,
         replyToMessageId: draft?.replyToMessageId,
+        sender: draft?.sender,
       });
       if (!parsed.success)
         throw new Error(
@@ -855,7 +857,11 @@ function ReviewDetail({ initial }: { initial: ActionProposal }) {
         <Chip tint={pending ? colors.surface : colors.green}>{statusLabel(action.status)}</Chip>
       </View>
       <Card style={{ gap: 13 }}>
-        <ReviewLine label={t("details.account")} value={action.account || w.profile.email} />
+        {action.provider === "agentmail" ? (
+          <ReviewLine label={t("details.fromAddress")} value={action.account || ""} />
+        ) : (
+          <ReviewLine label={t("details.account")} value={action.account || w.profile.email} />
+        )}
         {email ? (
           <>
             <ReviewLine label={t("details.to")} value={arrayText(d.to)} />
@@ -939,6 +945,11 @@ function ReviewDetail({ initial }: { initial: ActionProposal }) {
           <Text selectable style={s.text}>
             {resultSummary(action.result)}
           </Text>
+          {!!action.receipt && (
+            <Text selectable style={[s.small, { marginTop: 8 }]}>
+              {receiptText(action.receipt, t("details.mailReceipt"))}
+            </Text>
+          )}
         </Card>
       )}
       {pending ? (
@@ -980,6 +991,16 @@ function ReviewDetail({ initial }: { initial: ActionProposal }) {
       )}
     </Sheet>
   );
+}
+function receiptText(receipt: EmailReceipt, label: string) {
+  const parts = [
+    receipt.messageId && `id ${receipt.messageId}`,
+    receipt.delivered.length && `delivered ${receipt.delivered.join(", ")}`,
+    receipt.queued.length && `queued ${receipt.queued.join(", ")}`,
+    receipt.permanentBounces.length && `bounced ${receipt.permanentBounces.join(", ")}`,
+    receipt.suppressed.length && `blocked ${receipt.suppressed.join(", ")}`,
+  ].filter(Boolean);
+  return `${label}: ${parts.join(" · ")}`;
 }
 function arrayText(value: unknown) {
   return Array.isArray(value) ? value.map(String).join(", ") : "";

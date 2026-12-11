@@ -1253,6 +1253,18 @@ const agent = {
   "agentSpace.connectorsHint":
     "Connectors belong to this account. This list is only the ones assigned to this agent.",
   "agentSpace.connectorsEmpty": "No connectors are assigned to this agent yet.",
+  "agentSpace.agentMailTitle": "Bot email address",
+  "agentSpace.agentMailClaimHint":
+    "Pick a name for this bot. The address lives under {domain} and cannot be renamed later.",
+  "agentSpace.agentMailRetiredHint":
+    "The old address {address} is retired and will never be reused. You can claim a new name.",
+  "agentSpace.agentMailHandle": "Address name",
+  "agentSpace.agentMailClaim": "Claim address",
+  "agentSpace.agentMailShownAs": "Recipients see it as {address}",
+  "agentSpace.agentMailActiveHint":
+    "Drafts start only from your direct chat with this bot, and every email waits for your approval.",
+  "agentSpace.agentMailRetire": "Retire address",
+  "agentSpace.agentMailRetireConfirm": "Confirm retire (permanent)",
   "agentSpace.addConnector": "Add connector",
   "agentSpace.connectorCount": "{count} connectors",
   "agentSpace.addConnectorHint":

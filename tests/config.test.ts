@@ -18,6 +18,9 @@ before(() => {
     "SUPABASE_SECRET_KEY",
     "WORKSPACE_MODE",
     "AGENT_BACKEND",
+    "AGENT_MAIL_ENABLED",
+    "CF_ACCOUNT_ID",
+    "CF_EMAIL_SENDING_TOKEN",
   ]) {
     saved[k] = process.env[k];
   }
@@ -65,4 +68,18 @@ test("readConfig 拒绝非法的 SESSION_TTL_MS", () => {
   process.env.CPK_INTELLIGENCE_API_KEY = "test-key";
   process.env.SESSION_TTL_MS = "abc";
   assert.throws(() => readConfig(), /SESSION_TTL_MS must be a positive integer/);
+});
+
+test("readConfig 默认关闭 bot 邮箱，live 模式打开时必须有 Cloudflare 凭据", () => {
+  process.env.CPK_INTELLIGENCE_API_KEY = "test-key";
+  process.env.SESSION_TTL_MS = "1800000";
+  delete process.env.AGENT_MAIL_ENABLED;
+  delete process.env.CF_ACCOUNT_ID;
+  delete process.env.CF_EMAIL_SENDING_TOKEN;
+  assert.equal(readConfig().agentMail?.enabled, false);
+  process.env.WORKSPACE_MODE = "live";
+  process.env.AGENT_MAIL_ENABLED = "true";
+  assert.throws(() => readConfig(), /requires CF_ACCOUNT_ID and CF_EMAIL_SENDING_TOKEN/);
+  delete process.env.AGENT_MAIL_ENABLED;
+  delete process.env.WORKSPACE_MODE;
 });

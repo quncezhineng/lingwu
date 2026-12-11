@@ -1245,7 +1245,7 @@ export async function runChannelChat(
               }),
               execute: async ({ slug, tool: toolName, arguments: toolArgs }) =>
                 invokeConnection(
-                  { db, config, files: deps.files },
+                  { db, config, files: deps.files, agentId: member.id },
                   owner,
                   slug,
                   toolName,

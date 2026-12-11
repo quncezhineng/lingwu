@@ -103,6 +103,9 @@ function previewRows(
     const bcc = listOf(data.bcc);
     const attachmentIds = listOf(data.attachmentIds);
     return [
+      ...(action.provider === "agentmail" && action.account
+        ? [{ label: t("details.fromAddress"), value: action.account }]
+        : []),
       { label: t("details.to"), value: to.join(", ") || t("details.none") },
       ...(cc.length ? [{ label: t("details.cc"), value: cc.join(", ") }] : []),
       ...(bcc.length ? [{ label: t("details.bcc"), value: bcc.join(", ") }] : []),
@@ -319,7 +322,11 @@ export function ApprovalCard({
           <View style={styles.warning}>
             <AlertTriangle size={13} color={colors.danger} />
             <Text style={styles.warningText}>
-              {destructive ? t("tools.approvalDeleteWarning") : t("tools.approvalEmailWarning")}
+              {destructive
+                ? t("tools.approvalDeleteWarning")
+                : action.provider === "agentmail"
+                  ? t("tools.approvalBotEmailWarning", { address: action.account ?? "" })
+                  : t("tools.approvalEmailWarning")}
             </Text>
           </View>
         )}

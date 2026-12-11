@@ -34,6 +34,8 @@ const details = {
   "details.newMessage": "A new message",
   "details.emailFrom": "From {email} · saved privately in LingWu",
   "details.to": "To",
+  "details.fromAddress": "From",
+  "details.mailReceipt": "Delivery receipt",
   "details.toPlaceholder": "person@example.com",
   "details.cc": "Cc",
   "details.optional": "Optional",

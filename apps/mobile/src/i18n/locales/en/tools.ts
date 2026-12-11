@@ -21,6 +21,7 @@ const tools = {
   "tools.toolStepDesktopWait": "Waited for the desktop",
   "tools.toolStepChoices": "Prepared choices",
   "tools.toolStepDelegate": "Task",
+  "tools.toolStepDraftEmail": "Draft email",
   "tools.toolStepDelegateTitle": "Task · {title}",
   "tools.toolStepAgentStatus": "Checked agent progress",
   "tools.toolStepRecallMemory": "Recalled relevant memories",
@@ -80,6 +81,8 @@ const tools = {
   "tools.approvalShowAll": "Show all",
   "tools.approvalShowLess": "Show less",
   "tools.approvalEmailWarning": "This sends an email from your connected account.",
+  "tools.approvalBotEmailWarning":
+    "This sends an email from the bot mailbox {address}. Recipients will see this address.",
   "tools.approvalDeleteWarning": "This removes the event and may notify its attendees.",
   "tools.approvalExecuting": "Approved · executing",
   "tools.approvalSucceeded": "Approved and completed",

@@ -192,6 +192,20 @@ services:
         sync: false
       - key: GOOGLE_CLIENT_SECRET
         sync: false
+      # bot 邮箱（Cloudflare Email Service 发信）。默认关闭；全部在 Render 控制台填，
+      # 不在仓库里写值。上线前步骤见 docs/changes-2026-12-11-bot邮箱第一阶段.md。
+      - key: AGENT_MAIL_ENABLED
+        sync: false
+      - key: AGENT_MAIL_DOMAIN
+        sync: false
+      - key: AGENT_MAIL_FROM_MODE
+        sync: false
+      - key: CF_ACCOUNT_ID
+        sync: false
+      - key: CF_EMAIL_SENDING_TOKEN
+        sync: false
+      - key: CONNECTOR_AGENT_SCOPE_ENFORCED
+        sync: false
       - key: WEB_SEARCH_ENABLED
         value: "true"
       # 公共网页搜索的 Parallel API Key（https://platform.parallel.ai）。
