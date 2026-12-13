@@ -30,3 +30,6 @@ artifacts/
 # Desktop app build artifacts
 apps/desktop/release/
 !apps/desktop/build/
+
+# 常驻技能评测结果：每次运行的模型输出与打分，只作本地观测，不入库。
+tests/evals/pinned-skills/results/

@@ -660,6 +660,7 @@ export function SkillPickerSheet({
   customSkills,
   installedCatalogIds,
   installedCustomIds,
+  pinnedIds,
   selectedIds,
   onToggle,
   onConfirm,
@@ -676,6 +677,8 @@ export function SkillPickerSheet({
   installedCatalogIds?: readonly string[];
   /** 当前 Agent/频道已引用的自建技能 id（skillRefs）。「我的技能」据此显示默认已勾选 + 锁定。 */
   installedCustomIds?: readonly string[];
+  /** 已常驻的技能 id：显示「常驻」标记且不可再勾选，避免重复注入。 */
+  pinnedIds?: readonly string[];
   selectedIds: readonly string[];
   onToggle: (id: string) => void;
   onConfirm: () => void;
@@ -698,6 +701,8 @@ export function SkillPickerSheet({
   // 已添加的技能默认勾选且锁定（不能在这里取消，移除要去 Agent/频道设置页）。
   const installedCatalog = installedCatalogIds ? new Set(installedCatalogIds) : new Set<string>();
   const installedCustom = installedCustomIds ? new Set(installedCustomIds) : new Set<string>();
+  // 已常驻的技能同样锁定：它们每次回答前都会注入，这里再勾选只会重复。
+  const pinnedSet = pinnedIds ? new Set(pinnedIds) : new Set<string>();
   const custom = customSkills.filter((skill) => matches(skill.name, skill.purpose));
   // 目录展示技能库全量技能；已添加的并入勾选态并锁定。
   const filtered = skillCatalog.filter((skill) =>
@@ -730,17 +735,24 @@ export function SkillPickerSheet({
               {(cellWidth) =>
                 custom.map((skill) => {
                   const locked = installedCustom.has(skill.id);
-                  const checked = selectedIds.includes(skill.id) || locked;
+                  const pinned = pinnedSet.has(skill.id);
+                  const checked = selectedIds.includes(skill.id) || locked || pinned;
                   return (
                     <OptionCard
                       key={skill.id}
                       cellWidth={cellWidth}
                       checked={checked}
-                      disabled={locked}
+                      disabled={locked || pinned}
                       icon={Brain}
                       title={skill.name}
                       detail={skill.purpose}
-                      status={skill.enabled ? undefined : t("agentSpace.skillDisabled")}
+                      status={
+                        pinned
+                          ? t("agent.skillPinnedGroup")
+                          : skill.enabled
+                            ? undefined
+                            : t("agentSpace.skillDisabled")
+                      }
                       accessibilityLabel={skill.name}
                       onPress={() => onToggle(skill.id)}
                       onViewDetail={onInspectSkill ? () => onInspectSkill(skill.id) : undefined}
@@ -759,17 +771,19 @@ export function SkillPickerSheet({
               {(cellWidth) =>
                 visible.map((skill) => {
                   const locked = installedCatalog.has(skill.id);
-                  const checked = selectedIds.includes(skill.id) || locked;
+                  const pinned = pinnedSet.has(skill.id);
+                  const checked = selectedIds.includes(skill.id) || locked || pinned;
                   const title = zh ? skill.titleZh : skill.titleEn;
                   return (
                     <OptionCard
                       key={skill.id}
                       cellWidth={cellWidth}
                       checked={checked}
-                      disabled={locked}
+                      disabled={locked || pinned}
                       icon={Brain}
                       title={title}
                       detail={zh ? skill.descriptionZh : skill.descriptionEn}
+                      status={pinned ? t("agent.skillPinnedGroup") : undefined}
                       accessibilityLabel={title}
                       onPress={() => onToggle(skill.id)}
                       onViewDetail={onInspectSkill ? () => onInspectSkill(skill.id) : undefined}

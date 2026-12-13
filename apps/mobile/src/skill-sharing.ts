@@ -10,8 +10,9 @@
  */
 import type { AgentDefinition, AgentSkill } from "./agent-space-model";
 
-/** 技能的可复制内容：名称 / 用途 / 工作提示词 / 输出格式。 */
-type SkillContent = Pick<AgentSkill, "name" | "purpose" | "instructions" | "outputFormat">;
+/** 技能的可复制内容：名称 / 用途 / 工作提示词 / 输出格式（+ 技能包文件清单，T24）。 */
+type SkillContent = Pick<AgentSkill, "name" | "purpose" | "instructions" | "outputFormat"> &
+  Pick<AgentSkill, "files">;
 
 /** 需要的最小存储能力，便于两个页面直接传入自己的 agent-space 方法。 */
 type SkillStore = {
@@ -19,9 +20,22 @@ type SkillStore = {
   deleteSkill: (agentId: string, skillId: string) => void;
 };
 
-/** 内容指纹：四项全等即视为同一份技能（副本 id 不同，不能按 id 判重）。 */
+/**
+ * 内容指纹：四项文本 + 技能包文件 sha 列表（排序后拼接）全等即视为同一份技能
+ * （副本 id 不同，不能按 id 判重）。口径与 agent-space-model 的 skillContentKey、
+ * 服务端 app.ts 的 skillContentKey 一致（T24）。
+ */
 export function skillFingerprint(skill: SkillContent) {
-  return [skill.name, skill.purpose, skill.instructions, skill.outputFormat].join("\u0000");
+  return [
+    skill.name,
+    skill.purpose,
+    skill.instructions,
+    skill.outputFormat,
+    (skill.files ?? [])
+      .map((file) => file.sha256 ?? "")
+      .sort()
+      .join(","),
+  ].join("\u0000");
 }
 
 /** 目标 Agent 里已有的同名同内容技能副本，没有则返回 undefined。 */

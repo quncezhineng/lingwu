@@ -6,6 +6,7 @@ import {
   agentSpaceRemoteSettled,
   agentSpaceStorageKey,
   applySkillEdits,
+  copySkillsIntoLibrary,
   createAgentFromTemplate,
   createCustomSkill,
   createSystemAgent,
@@ -269,6 +270,130 @@ test("custom skills version forward while preserving identity and enabled state"
   assert.equal(second.updatedAt, "2026-01-02T00:00:00.000Z");
   assert.equal(second.version, 2);
   assert.equal(second.enabled, false);
+});
+
+test("custom skills keep package files and drop scriptsAllowed when turned off", () => {
+  const input = {
+    name: "现金流检查",
+    purpose: "核对利润与现金流",
+    instructions: "读取财报并比较利润与经营现金流。",
+    outputFormat: "结论、数据、疑点",
+    files: [
+      {
+        path: "references/source.md",
+        size: 128,
+        sha256: "a".repeat(64),
+        kind: "reference" as const,
+        mime: "text/markdown",
+      },
+      {
+        path: "scripts/check.py",
+        size: 96,
+        sha256: "b".repeat(64),
+        kind: "script" as const,
+        mime: "text/x-python",
+      },
+    ],
+    scriptsAllowed: true,
+  };
+  const first = createCustomSkill(input, undefined, "2026-01-01T00:00:00.000Z");
+  const second = createCustomSkill(
+    {
+      name: input.name,
+      purpose: input.purpose,
+      instructions: "只更新正文，不替换文件。",
+      outputFormat: input.outputFormat,
+      scriptsAllowed: false,
+    },
+    first,
+    "2026-01-02T00:00:00.000Z",
+  );
+  assert.deepEqual(second.files, first.files);
+  assert.equal("scriptsAllowed" in second, false);
+});
+
+test("custom skills replace package files when a new package is uploaded", () => {
+  const first = createCustomSkill(
+    {
+      name: "现金流检查",
+      purpose: "核对利润与现金流",
+      instructions: "先看旧版资料。",
+      outputFormat: "结论、数据、疑点",
+      files: [
+        {
+          path: "references/old.md",
+          size: 64,
+          sha256: "c".repeat(64),
+          kind: "reference" as const,
+          mime: "text/markdown",
+        },
+      ],
+    },
+    undefined,
+    "2026-01-01T00:00:00.000Z",
+  );
+  const replaced = createCustomSkill(
+    {
+      name: first.name,
+      purpose: first.purpose,
+      instructions: "换成新版技能包。",
+      outputFormat: first.outputFormat,
+      files: [
+        {
+          path: "references/new.md",
+          size: 72,
+          sha256: "d".repeat(64),
+          kind: "reference" as const,
+          mime: "text/markdown",
+        },
+      ],
+    },
+    first,
+    "2026-01-02T00:00:00.000Z",
+  );
+  assert.deepEqual(
+    replaced.files?.map((file) => file.path),
+    ["references/new.md"],
+  );
+});
+
+test("market-imported package skills keep files but require the user to re-enable scripts", () => {
+  const published = createCustomSkill(
+    {
+      name: "分红校验",
+      purpose: "核对股息与现金流",
+      instructions: "先读 references/dividend.md，再决定是否跑脚本。",
+      outputFormat: "结论、数据、疑点",
+      files: [
+        {
+          path: "references/dividend.md",
+          size: 128,
+          sha256: "a".repeat(64),
+          kind: "reference",
+          mime: "text/markdown",
+        },
+        {
+          path: "scripts/check.py",
+          size: 64,
+          sha256: "b".repeat(64),
+          kind: "script",
+          mime: "text/x-python",
+        },
+      ],
+      scriptsAllowed: true,
+    },
+    undefined,
+    "2026-01-01T00:00:00.000Z",
+  );
+
+  const copied = copySkillsIntoLibrary([published], [], "2026-01-02T00:00:00.000Z");
+  assert.deepEqual(copied.refs.length, 1);
+  assert.equal(copied.skillLibrary.length, 1);
+  assert.deepEqual(
+    copied.skillLibrary[0]?.files?.map((file) => file.path),
+    ["references/dividend.md", "scripts/check.py"],
+  );
+  assert.equal(copied.skillLibrary[0] && "scriptsAllowed" in copied.skillLibrary[0], false);
 });
 
 test("installed catalog skills are per Agent, deduped and idempotent on reload", () => {

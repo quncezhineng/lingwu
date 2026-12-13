@@ -55,6 +55,41 @@ test("plain frontmatter without locale suffixes still works", () => {
   assert.equal(parsed.instructions, "Body.");
 });
 
+test("YAML block scalars fold into the description", () => {
+  const folded = parseSkillMarkdown(
+    [
+      "---",
+      "name_zh: 持仓体检",
+      "description_zh: >",
+      "  Weekly report on a research base — stale profiles,",
+      "  thesis drift, orphan pages.",
+      "---",
+      "# Health check",
+      "Body.",
+    ].join("\n"),
+    { locale: "zh-Hans" },
+  );
+  assert.equal(folded.name, "持仓体检");
+  assert.equal(
+    folded.purpose,
+    "Weekly report on a research base — stale profiles, thesis drift, orphan pages.",
+  );
+
+  const literal = parseSkillMarkdown(
+    [
+      "---",
+      "name: vix",
+      "description: |",
+      "  Line one.",
+      "  Line two.",
+      "---",
+      "# VIX",
+      "Body.",
+    ].join("\n"),
+  );
+  assert.equal(literal.purpose, "Line one.\nLine two.");
+});
+
 test("a quoted description keeps its inner punctuation", () => {
   const parsed = parseSkillMarkdown(
     ["---", 'description: "Use S&P data, then format."', "---", "# Tear sheet", "Steps."].join(

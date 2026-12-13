@@ -108,12 +108,33 @@ export interface Config {
   historyCompactTriggerTokens?: number;
   /** 压缩时保留最近多少 token 的原文（默认 12000），更早的轮次进摘要。 */
   historyCompactKeepTokens?: number;
+  /**
+   * 常驻技能（pinned skill）灰度开关（`PINNED_SKILLS`）。
+   * 关闭时构建器不产出常驻段，`/api/skills/*` 相关接口返回 404；P1 全部完成并评测通过后再默认打开。
+   */
+  pinnedSkills?: boolean;
+  /** 系统提示词整体预算（token），超出即按设计 §9.3 顺序降级。默认 24000。 */
+  promptSystemBudget?: number;
+  /** 常驻段单独预算（token）。默认 6000。 */
+  promptPinnedBudget?: number;
+  /** 单份技能用全文注入的 token 上限，超过改用要点。默认 3000。 */
+  pinnedFullMax?: number;
+  /** 记忆注入的 Top-K 条数（`MEMORY_TOP_K`）。默认 8。 */
+  memoryTopK?: number;
 }
 
 /** 单聊长对话压缩的默认阈值：超过即触发。 */
 export const defaultHistoryCompactTriggerTokens = 48_000;
 /** 单聊长对话压缩默认保留的最近原文 token 数，更早的轮次进摘要。 */
 export const defaultHistoryCompactKeepTokens = 12_000;
+/** 系统提示词整体预算默认值（设计 §9.2）。 */
+export const defaultPromptSystemBudget = 24_000;
+/** 常驻段单独预算默认值（设计 §9.2）。 */
+export const defaultPromptPinnedBudget = 6_000;
+/** 单份技能用全文注入的 token 上限默认值（设计 §9.2）。 */
+export const defaultPinnedFullMax = 3_000;
+/** 记忆注入 Top-K 默认值（设计 §9.2）。 */
+export const defaultMemoryTopK = 8;
 
 export type ComputerProvider = "docker" | "e2b-desktop";
 
@@ -284,6 +305,16 @@ export function readConfig(): Config {
     historyCompactKeepTokens:
       positiveInt(process.env.HISTORY_COMPACT_KEEP_TOKENS, "HISTORY_COMPACT_KEEP_TOKENS") ??
       defaultHistoryCompactKeepTokens,
+    pinnedSkills: process.env.PINNED_SKILLS === "true",
+    promptSystemBudget:
+      positiveInt(process.env.PROMPT_SYSTEM_BUDGET, "PROMPT_SYSTEM_BUDGET") ??
+      defaultPromptSystemBudget,
+    promptPinnedBudget:
+      positiveInt(process.env.PROMPT_PINNED_BUDGET, "PROMPT_PINNED_BUDGET") ??
+      defaultPromptPinnedBudget,
+    pinnedFullMax:
+      positiveInt(process.env.PINNED_FULL_MAX, "PINNED_FULL_MAX") ?? defaultPinnedFullMax,
+    memoryTopK: positiveInt(process.env.MEMORY_TOP_K, "MEMORY_TOP_K") ?? defaultMemoryTopK,
   };
   if (mode === "live" && !config.encryptionKey)
     throw new Error("Live mode requires TOKEN_ENCRYPTION_KEY (32-byte base64)");

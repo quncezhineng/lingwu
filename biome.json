@@ -14,7 +14,8 @@
       "!**/artifacts",
       "!**/.qoder",
       "!**/.qoder-collab-runtime",
-      "!**/skills/**/assets"
+      "!**/skills/**/assets",
+      "!**/evals/**/results"
     ]
   },
   "formatter": { "enabled": true, "indentStyle": "space", "lineWidth": 100 },

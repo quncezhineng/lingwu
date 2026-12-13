@@ -29,6 +29,7 @@ export function floatingHeaderClearance() {
  *
  * 窄屏不再放右侧展开按钮，整页侧栏只从这颗头像进入。
  * 只有胶囊带一层极淡阴影（表示浮在对话之上）。
+ * 常驻技能入口不在这里，改到右侧栏身份区（见 pinned-skills-tag.tsx）。
  */
 export function AgentFloatingHeader({
   name,

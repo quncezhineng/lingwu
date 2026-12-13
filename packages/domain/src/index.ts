@@ -291,6 +291,8 @@ export type {
   AgentActionTarget,
 } from "./audit.ts";
 export { AGENT_ACTION_KINDS, AGENT_ACTION_LABELS, agentActionQuerySchema } from "./audit.ts";
+export type { BuiltinAgentKey } from "./builtin-agents.ts";
+export { BUILTIN_AGENT_KEYS, builtinMarketSourceFor } from "./builtin-agents.ts";
 export type {
   Channel,
   ChannelAvatarId,
@@ -348,3 +350,19 @@ export type {
   OrchestrationPlanStatus,
 } from "./orchestration.ts";
 export { ORCHESTRATION_REQUIRED_MARKER } from "./orchestration.ts";
+export type { ParsedSkill, ParseSkillOptions } from "./skill-markdown.ts";
+export {
+  parseSkillMarkdown,
+  SkillMarkdownError,
+  skillNameFromFile,
+} from "./skill-markdown.ts";
+export type {
+  EffectiveSkillsResponse,
+  EffectiveSkillView,
+  PinnedMode,
+  PinnedPreviewResponse,
+  PinnedPreviewSection,
+  SkillFileRef,
+  SkillOrigin,
+} from "./skills.ts";
+export { PINNED_LIMIT_AGENT, PINNED_LIMIT_CHANNEL } from "./skills.ts";

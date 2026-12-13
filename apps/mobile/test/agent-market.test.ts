@@ -117,8 +117,29 @@ test("builtinMarketEntries：统一成卡片形态且字段透传", () => {
     // 内置条目的技能本身就是技能目录 id，导入时作为 installedSkills 预置。
     assert.deepEqual(entry.installedSkills, [...source.skills]);
     assert.deepEqual(entry.customSkills, []);
+    // 常驻技能随条目透传，供详情页「常驻技能」展示（多数内置智能体为空）。
+    assert.deepEqual(entry.pinnedSkills, [...(source.pinnedSkills ?? [])]);
     assert.equal(entry.instructions, source.instructions);
     assert.equal(entry.source, "@灵悟 · 官方");
+  }
+});
+
+test("builtinMarketEntries：只有红利策略分析师带默认常驻技能，且常驻项已预置", () => {
+  const entries = builtinMarketEntries("@灵悟 · 官方");
+  const dividend = entries.find((entry) => entry.builtinId === "dividend-analyst");
+  assert.ok(dividend);
+  assert.deepEqual(dividend.pinnedSkills, ["high-dividend-analysis"]);
+  // 常驻项必须是该智能体已预置的技能，避免详情页展示出未安装的技能。
+  for (const entry of entries) {
+    assert.ok(
+      entry.pinnedSkills.every((id) => entry.installedSkills.includes(id)),
+      `${entry.key} 的常驻技能未预置`,
+    );
+  }
+  // 其余内置智能体没有默认常驻项。
+  for (const entry of entries) {
+    if (entry.builtinId === "dividend-analyst") continue;
+    assert.deepEqual(entry.pinnedSkills, []);
   }
 });
 
@@ -332,4 +353,60 @@ test("remoteMarketEntries：透传发布方的目录技能与自建技能快照"
   // 其他用户公开的智能体：目录技能 id 与自建技能快照必须随卡片透传，供展示与导入。
   assert.deepEqual(entry.installedSkills, ["external-skill-x"]);
   assert.deepEqual(entry.customSkills, [custom]);
+});
+
+test("userMarketEntries：公开时同步常驻技能 id", () => {
+  const agent = fakeAgent({
+    id: "pinned",
+    public: true,
+    installedSkills: ["quote"],
+    pinnedSkillIds: ["quote"],
+  });
+  const [entry] = userMarketEntries([agent], "@我");
+  // 发布方的常驻技能随卡片透传，供详情页「常驻技能」展示。
+  assert.deepEqual(entry.pinnedSkills, ["quote"]);
+});
+
+test("userMarketEntries：未配置常驻时为空数组", () => {
+  const [entry] = userMarketEntries([fakeAgent({ id: "none", public: true })], "@我");
+  assert.deepEqual(entry.pinnedSkills, []);
+});
+
+test("remoteMarketEntries：透传发布方的常驻技能 id", () => {
+  const records: RemoteMarketAgent[] = [
+    {
+      id: "alice:remote-pinned",
+      agentId: "remote-pinned",
+      name: "常驻智能体",
+      role: "观察员",
+      persona: "一段人设",
+      avatar: "bloom",
+      connectors: [],
+      pinnedSkillIds: ["brief"],
+      instructions: "",
+      createdAt: "2026-01-01T00:00:00.000Z",
+      updatedAt: "2026-01-01T00:00:00.000Z",
+    },
+  ];
+  const [entry] = remoteMarketEntries(records, new Set(), "@某用户");
+  assert.deepEqual(entry.pinnedSkills, ["brief"]);
+});
+
+test("remoteMarketEntries：历史快照没有常驻字段时为空数组", () => {
+  const records: RemoteMarketAgent[] = [
+    {
+      id: "alice:remote-old",
+      agentId: "remote-old",
+      name: "旧快照智能体",
+      role: "观察员",
+      persona: "一段人设",
+      avatar: "orb",
+      connectors: [],
+      instructions: "",
+      createdAt: "2026-01-01T00:00:00.000Z",
+      updatedAt: "2026-01-01T00:00:00.000Z",
+    },
+  ];
+  const [entry] = remoteMarketEntries(records, new Set(), "@某用户");
+  assert.deepEqual(entry.pinnedSkills, []);
 });

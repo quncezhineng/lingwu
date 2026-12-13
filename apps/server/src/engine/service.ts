@@ -2167,18 +2167,10 @@ export class AgentService {
     node: { id: string; agentTemplate: string; title: string; prompt: string },
   ): Promise<string> {
     // 按「执行方」解析具体成员 Agent：模板值匹配首个非系统 Agent，频道成员 id/threadId
-    // 精确匹配。命中后：子任务用该成员的 threadId（走其专属模型），并把其人设注入 prompt，
-    // 让子任务真正以该专家视角执行，而非统一用默认模型 + 全局身份。
+    // 精确匹配。命中后：子任务用该成员的 threadId（走其专属模型）。成员的 role/persona/
+    // instructions 不再拼进 user 消息——`executeModelTask` 会按该 threadId 解析出成员，
+    // 经构建器把「身份 + 人设」作为系统提示词段注入（T08），避免 user 消息被当作可信指令。
     const assigned = await resolveAgentForAssignment(this.db, owner, node.agentTemplate);
-    const personaGuidance = assigned
-      ? [
-          assigned.role ? `You are acting as: ${assigned.role}.` : "",
-          assigned.persona ? `Persona: ${assigned.persona}` : "",
-          assigned.instructions ? `Standing instructions: ${assigned.instructions}` : "",
-        ]
-          .filter(Boolean)
-          .join("\n")
-      : "";
     // 频道投研：顶层任务在 input 里带了频道选定的连接器 slug 清单。把它们下传给每个
     // 成员子任务，既写进 prompt（让成员知道该用哪些连接器取真实数据），也写进 input
     // （供 executeModelTask 在工具引导里强约束），保证「频道里选的连接器」真的被调用。
@@ -2195,7 +2187,7 @@ export class AgentService {
     const connectorGuidance = channelConnectorSlugs.length
       ? `This task is part of a channel research run. The user selected these connectors for the run: ${channelConnectorSlugs.join(", ")}. Use use_connection with these slugs to fetch real data (omit the tool argument to list a connector's tools first) instead of inventing data.`
       : "";
-    const guidance = [personaGuidance, connectorGuidance].filter(Boolean).join("\n");
+    const guidance = [connectorGuidance].filter(Boolean).join("\n");
     const prompt = guidance ? `${guidance}\n\nTask: ${node.prompt}` : node.prompt;
     const task = await this.createTask(
       owner,

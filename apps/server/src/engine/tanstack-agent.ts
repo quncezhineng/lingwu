@@ -320,6 +320,12 @@ export function unknownProvider(
   );
 }
 
+/**
+ * 旧客户端会把人设作为 application context 传给模型。服务端改注入人设（T05）后，
+ * 这条 context 会与人设重复，用 `dropLegacyAgentContext` 时按前缀过滤掉。
+ */
+const LEGACY_AGENT_CONTEXT = "The currently selected LingWu Agent";
+
 // The classic BuiltInAgent always offers these two state tools. The converter turns their
 // results into STATE_SNAPSHOT / STATE_DELTA events.
 const stateTools = [
@@ -359,6 +365,16 @@ export function tanstackAgent(options: {
   maxSteps: number;
   tools: ToolDefinition[];
   prompt: string;
+  /**
+   * 系统提示词的最后一段（第 15 段）。常驻技能正文放在所有 context 与 state 之后，
+   * 保证它离「当前这一轮」最近，且不会被 application context 冲淡。无内容时不追加。
+   */
+  trailer?: string;
+  /**
+   * 只由单聊（T05）打开：丢弃旧客户端塞进 context 的人设项，人设改由服务端注入，
+   * 避免同一份人设出现两次。
+   */
+  dropLegacyAgentContext?: boolean;
   /** Checked between model turns, after the current turn's tools have settled. */
   shouldContinue?: () => boolean;
   /** Said when the step limit, not the model, ends a run; otherwise the reply just stops. */
@@ -374,9 +390,12 @@ export function tanstackAgent(options: {
       attachReplayReasoning(converted.messages, messages);
       // Build the system prompt like the classic mode. It does not forward system messages.
       let system = options.prompt;
-      if (input.context.length) {
+      const contexts = options.dropLegacyAgentContext
+        ? input.context.filter((ctx) => !ctx.description?.startsWith(LEGACY_AGENT_CONTEXT))
+        : input.context;
+      if (contexts.length) {
         system += "\n## Context from the application\n";
-        for (const ctx of input.context) system += `${ctx.description}:\n${ctx.value}\n`;
+        for (const ctx of contexts) system += `${ctx.description}:\n${ctx.value}\n`;
       }
       if (
         input.state !== undefined &&
@@ -384,6 +403,7 @@ export function tanstackAgent(options: {
         !(typeof input.state === "object" && Object.keys(input.state).length === 0)
       )
         system += `\n## Application State\nThis is state from the application that you can edit by calling AGUISendStateSnapshot or AGUISendStateDelta.\n\`\`\`json\n${JSON.stringify(input.state, null, 2)}\n\`\`\`\n`;
+      if (options.trailer) system += `\n${options.trailer}`;
       return chat({
         adapter: adapter(options.model, options.connection),
         messages: converted.messages,

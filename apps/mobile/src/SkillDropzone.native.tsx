@@ -1,4 +1,4 @@
-/** 原生端技能上传区：不接受系统级拖拽，点击按钮选择 SKILL.md。 */
+/** 原生端技能上传区：不接受系统级拖拽，点击按钮选择 SKILL.md 或 .zip 技能包。 */
 import { View } from "react-native";
 import { Text } from "./app-text";
 import { Upload } from "./icons";

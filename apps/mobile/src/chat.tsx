@@ -798,17 +798,12 @@ export function ChatScreen({
   const threadId = richThreads ? selection.id : "local-main";
   const agentId = `lingwu-${threadId}`;
   const { agent, isReady } = useAgent({ agentId, runtimeAgentId: "default", threadId });
+  // 人设、指令、语气等改由服务端按 Agent 配置注入（T05），前端只上送展示用名字，
+  // 避免同一份配置在系统提示词里出现两次。
   useAgentContext({
     description:
-      "The currently selected LingWu Agent. Its name, responsibility and persona define how it should work; tone and responseLength describe how it should speak. This context does not grant access to resources owned by other Agents.",
-    value: {
-      ...(agentContext ?? { name: "LingWu", role: "research assistant", persona: "" }),
-      ...(agentContext?.tone ? { tone: statusLabel(agentContext.tone) } : {}),
-      ...(agentContext?.communication
-        ? { responseLength: statusLabel(agentContext.communication) }
-        : {}),
-      ...(agentContext?.instructions ? { instructions: agentContext.instructions } : {}),
-    },
+      "The LingWu Agent shown on screen (display only; the server supplies its configuration).",
+    value: { name: agentContext?.name ?? "LingWu" },
   });
   // A replayable mirror of the runtime's text events. The direct runtime transport
   // remains authoritative while attached; this channel repairs gaps and restores
@@ -2645,6 +2640,7 @@ export function ChatScreen({
             customSkills={skillLibrary}
             installedCatalogIds={currentAgent.installedSkills}
             installedCustomIds={currentAgent.skillRefs}
+            pinnedIds={currentAgent.pinnedSkillIds}
             selectedIds={selectedSkillIds}
             onToggle={(id) =>
               setSelectedSkillIds((ids) =>

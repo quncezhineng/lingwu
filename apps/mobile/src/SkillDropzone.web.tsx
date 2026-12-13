@@ -2,11 +2,11 @@
 import { createElement, useState } from "react";
 import { Text } from "./app-text";
 import { Upload } from "./icons";
-import { type PickedSkillFile, pickSkillFile } from "./skill-file";
+import { type PickedSkillFile, pickSkillFile, readPickedSkillFile } from "./skill-file";
 import { colors, s } from "./ui";
 
-/** 只接受文本类技能文件；拖进图片或 PDF 时直接给出可读提示。 */
-const SKILL_EXTENSIONS = /\.(md|markdown|txt)$/i;
+/** Web 拖拽与选择统一支持纯文本 SKILL.md 和 .zip 技能包。 */
+const SKILL_EXTENSIONS = /\.(md|markdown|txt|zip)$/i;
 
 export function SkillDropzone({
   onPick,
@@ -57,7 +57,11 @@ export function SkillDropzone({
           onError?.(hint);
           return;
         }
-        onPick({ name: file.name, text: await file.text() });
+        try {
+          onPick(await readPickedSkillFile(file));
+        } catch (error) {
+          onError?.(error instanceof Error ? error.message : String(error));
+        }
       },
       onClick: () => void open(),
       onKeyDown: (event: KeyboardEvent) => {

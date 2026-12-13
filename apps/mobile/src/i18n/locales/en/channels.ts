@@ -94,6 +94,9 @@ const channels = {
     "Skills that belong to the channel, separate from each member's own. The member who answers reads one when it applies.",
   "channels.skillsEmpty":
     'This channel has no skills yet. Use "Add skill" in the top right to pick from the library; every member can then use it.',
+  "channels.skillPinLimit": "Up to {n} always-on skills per channel",
+  "channels.skillMemberPinned": "Members' own always-on skills",
+  "channels.skillPreviewAssign": "When the lead assigns work",
   "channels.tasksEmpty": "This channel has no tasks yet.",
   "channels.railTasksEmpty":
     "This channel doesn't have any tasks yet. Go back to the channel chat to start one.",

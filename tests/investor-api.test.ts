@@ -97,44 +97,50 @@ test("自选与论点决定事件是否相关", async () => {
   assert.equal(unrelated.level1, "not_relevant");
 });
 
-test("事件接入后按判级落库：重要进通知，一般只进信息流", async () => {
-  const pushed = await post<EventFeedItem>(
-    "/investor/events",
-    {
-      type: "thesis_risk",
-      symbol: "300750.SZ",
-      title: "宁德时代 论点受威胁",
-      body: "周检发现关键假设走弱",
-    },
-    201,
-  );
-  assert.equal(pushed.decision, "push");
-  assert.ok(pushed.notificationId);
-  assert.ok(pushed.reasons.length > 0);
+test("事件接入后按判级落库：重要进通知，一般只进信息流", async (t) => {
+  // 判级服务会在周末把 push 静默降级为 feed；这里固定到工作日，避免测试依赖当天日期。
+  t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-12-11T08:00:00.000Z") });
+  try {
+    const pushed = await post<EventFeedItem>(
+      "/investor/events",
+      {
+        type: "thesis_risk",
+        symbol: "300750.SZ",
+        title: "宁德时代 论点受威胁",
+        body: "周检发现关键假设走弱",
+      },
+      201,
+    );
+    assert.equal(pushed.decision, "push");
+    assert.ok(pushed.notificationId);
+    assert.ok(pushed.reasons.length > 0);
 
-  const notifications = await call<AgentNotification[]>("/agent/notifications");
-  assert.ok(notifications.some((item) => item.title === "宁德时代 论点受威胁"));
+    const notifications = await call<AgentNotification[]>("/agent/notifications");
+    assert.ok(notifications.some((item) => item.title === "宁德时代 论点受威胁"));
 
-  const fed = await post<EventFeedItem>(
-    "/investor/events",
-    { type: "news", symbol: "300750.SZ", title: "宁德时代 行业新闻" },
-    201,
-  );
-  assert.equal(fed.decision, "feed");
-  assert.equal(fed.notificationId, undefined);
+    const fed = await post<EventFeedItem>(
+      "/investor/events",
+      { type: "news", symbol: "300750.SZ", title: "宁德时代 行业新闻" },
+      201,
+    );
+    assert.equal(fed.decision, "feed");
+    assert.equal(fed.notificationId, undefined);
 
-  const feed = await call<EventFeedItem[]>("/investor/feed");
-  assert.ok(feed.some((item) => item.id === fed.id));
-  assert.ok(feed.every((item) => item.decision !== "silent"));
+    const feed = await call<EventFeedItem[]>("/investor/feed");
+    assert.ok(feed.some((item) => item.id === fed.id));
+    assert.ok(feed.every((item) => item.decision !== "silent"));
 
-  const counts = await call<{ push: number; feed: number; unread: number }>(
-    "/investor/feed/counts",
-  );
-  assert.ok(counts.push >= 1);
-  assert.ok(counts.feed >= 1);
+    const counts = await call<{ push: number; feed: number; unread: number }>(
+      "/investor/feed/counts",
+    );
+    assert.ok(counts.push >= 1);
+    assert.ok(counts.feed >= 1);
 
-  const read = await post<EventFeedItem>(`/investor/feed/${fed.id}/read`, {});
-  assert.equal(read.read, true);
+    const read = await post<EventFeedItem>(`/investor/feed/${fed.id}/read`, {});
+    assert.equal(read.read, true);
+  } finally {
+    t.mock.timers.reset();
+  }
 });
 
 test("少推点写入降噪偏好，同类事件随后只记日志", async () => {

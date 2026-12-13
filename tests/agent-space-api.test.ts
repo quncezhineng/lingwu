@@ -3,6 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
+import { strToU8, zipSync } from "fflate";
 import { createApp } from "../apps/server/src/app.ts";
 import type { Config } from "../apps/server/src/config.ts";
 import { createStore, type Store } from "../apps/server/src/db.ts";
@@ -220,6 +221,52 @@ test("the account-level skill library is accepted and persisted", async () => {
   );
 });
 
+test("the skill package upload route parses a zip package and returns package files", async () => {
+  const form = new FormData();
+  form.set(
+    "file",
+    new File(
+      [
+        zipSync({
+          "SKILL.md": strToU8(
+            "---\nname_zh: 分红校验\ndescription_zh: 核对股息数据\n---\n\n# 分红校验\n\n先读 references/dividend.md。\n",
+          ),
+          "references/dividend.md": strToU8("参考资料"),
+          "scripts/check.py": strToU8("print('ok')\n"),
+        }),
+      ],
+      "skill-package.zip",
+      { type: "application/zip" },
+    ),
+  );
+
+  const response = await server.app.request("/api/skill-library/package?locale=zh-Hans", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${alice}` },
+    body: form,
+  });
+  assert.equal(response.status, 201);
+  const body = (await response.json()) as {
+    name: string;
+    purpose: string;
+    instructions: string;
+    enabled: boolean;
+    version: number;
+    files: Array<{ path: string; kind: string; sha256?: string }>;
+  };
+  assert.equal(body.name, "分红校验");
+  assert.equal(body.purpose, "核对股息数据");
+  assert.ok(body.instructions.includes("references/dividend.md"));
+  assert.equal(body.enabled, true);
+  assert.equal(body.version, 1);
+  assert.deepEqual(
+    body.files.map((file) => file.path),
+    ["SKILL.md", "references/dividend.md", "scripts/check.py"],
+  );
+  assert.equal(body.files.find((file) => file.path === "scripts/check.py")?.kind, "script");
+  assert.match(body.files[0]?.sha256 ?? "", /^[a-f0-9]{64}$/);
+});
+
 test("market listing repairs stale public Agent snapshots so imports receive customSkills", async () => {
   const state = {
     ...agentState("Public", "public-thread", "public-agent"),
@@ -232,9 +279,12 @@ test("market listing repairs stale public Agent snapshots so imports receive cus
         id: "public-agent",
         threadId: "public-thread",
         public: true,
-        installedSkills: ["financial-model"],
+        installedSkills: ["3-statement-model"],
         skillRefs: ["library-skill"],
         customSkills: [],
+        // 发布方的常驻技能：随公开快照同步，广场详情页据此展示「常驻技能」。
+        // 用真实存在的内置技能 id，写入前才不会被 sanitizePinned 当作未安装剔除。
+        pinnedSkillIds: ["3-statement-model"],
       },
     ],
     skillLibrary: [
@@ -284,11 +334,14 @@ test("market listing repairs stale public Agent snapshots so imports receive cus
     id: string;
     installedSkills?: string[];
     customSkills?: Array<{ id: string; name: string }>;
+    pinnedSkillIds?: string[];
   }>;
   const repaired = records.find((record) => record.id === "alice:public-agent");
   assert.ok(repaired);
   // 读取市场时会先按当前 agent-space 自愈旧快照：导入方拿到的是修正后的完整技能数据。
-  assert.deepEqual(repaired.installedSkills, ["financial-model"]);
+  assert.deepEqual(repaired.installedSkills, ["3-statement-model"]);
+  // 发布方的常驻技能也随修复后的快照带出，供广场详情页展示。
+  assert.deepEqual(repaired.pinnedSkillIds, ["3-statement-model"]);
   assert.deepEqual(
     repaired.customSkills?.map((skill) => skill.id),
     ["library-skill"],
@@ -549,4 +602,146 @@ test("the saved Agent space survives an application restart", async () => {
   } finally {
     await rm(restartRoot, { recursive: true, force: true });
   }
+});
+
+/**
+ * 常驻技能（pinned skill）写侧验收。
+ *
+ * 覆盖 T10：读回一致 / 缺键沿用 / 显式清空 / 超上限 400 / 未安装剔除。
+ */
+test("pinned skill ids round-trip, survive missing keys, and are trimmed to installed ones", async () => {
+  const token = (await server.auth.issue("pinned-user")).token;
+  const auth = { Authorization: `Bearer ${token}`, "Content-Type": "application/json" };
+  const stateWith = (pinned?: string[]) => {
+    const base = agentState("Pinned", "pinned-thread");
+    return {
+      ...base,
+      agents: [
+        { ...base.agents[0] },
+        {
+          ...base.agents[1],
+          id: "agent-pinned",
+          threadId: "pinned-thread",
+          // 目录技能必须是真实存在的 id，否则会被当作「未安装」剔除。
+          installedSkills: ["3-statement-model", "high-dividend-analysis"],
+          customSkills: [],
+          ...(pinned ? { pinnedSkillIds: pinned } : {}),
+        },
+      ],
+    };
+  };
+  const save = (body: unknown) =>
+    server.app.request("/api/agent-space", {
+      method: "PUT",
+      headers: auth,
+      body: JSON.stringify(body),
+    });
+  const readPinned = async () => {
+    const state = (await (
+      await server.app.request("/api/agent-space", { headers: auth })
+    ).json()) as { agents: Array<{ id: string; pinnedSkillIds?: string[] }> };
+    return state.agents.find((agent) => agent.id === "agent-pinned")?.pinnedSkillIds;
+  };
+
+  // 已安装的技能可设为常驻，读回一致。
+  assert.equal((await save(stateWith(["3-statement-model"]))).status, 200);
+  assert.deepEqual(await readPinned(), ["3-statement-model"]);
+
+  // 旧客户端不带该键：不应清空，沿用库里的值。
+  assert.equal((await save(stateWith())).status, 200);
+  assert.deepEqual(await readPinned(), ["3-statement-model"]);
+
+  // 显式空数组表示清空。
+  assert.equal((await save(stateWith([]))).status, 200);
+  assert.deepEqual(await readPinned(), []);
+
+  // 超过上限：zod `max` 触发，映射为 400 + PINNED_LIMIT。
+  const overLimit = await save(
+    stateWith(["3-statement-model", "high-dividend-analysis", "dcf-model", "comps-analysis"]),
+  );
+  assert.equal(overLimit.status, 400);
+  assert.equal(((await overLimit.json()) as { code?: string }).code, "PINNED_LIMIT");
+
+  // 未安装 / 不存在的 id：200 且回传 sanitized，读回已剔除。
+  const trimmed = await save(stateWith(["not-a-real-skill"]));
+  assert.equal(trimmed.status, 200);
+  assert.equal(((await trimmed.json()) as { sanitized?: boolean }).sanitized, true);
+  assert.deepEqual(await readPinned(), []);
+});
+
+/**
+ * 常驻技能「导入来源」懒回填验收（T15）。
+ *
+ * 存量 Agent 缺少 `marketSource` 时，读时按 `name + role` 与内置条目精确比对回填
+ * `builtin:<id>`；名字被用户改过的匹配不上，保持原样。已带该字段的 Agent 不被改写。
+ */
+test("reading an Agent space backfills marketSource for legacy builtin imports", async () => {
+  const token = (await server.auth.issue("market-source-user")).token;
+  const auth = { Authorization: `Bearer ${token}`, "Content-Type": "application/json" };
+  const base = agentState("MarketSource", "ms-main-thread");
+  // 与内置「基本面分析师」的 name + role 完全一致，但缺 marketSource（模拟存量数据）。
+  const legacyBuiltin = {
+    ...base.agents[1],
+    id: "legacy-builtin",
+    threadId: "ms-builtin-thread",
+    name: "基本面分析师",
+    role: "拆解财务三表与盈利质量，评估公司基本面与估值合理性。",
+    skills: [],
+    customSkills: [],
+  };
+  // 名字被用户改过：name 不再与内置条目相等，不应回填。
+  const renamedLegacy = {
+    ...base.agents[1],
+    id: "legacy-renamed",
+    threadId: "ms-renamed-thread",
+    name: "我的基本面助手",
+    role: "拆解财务三表与盈利质量，评估公司基本面与估值合理性。",
+    skills: [],
+    customSkills: [],
+  };
+  // 已显式带 marketSource 的 Agent：读时回填不应覆盖它。
+  const alreadyTagged = {
+    ...base.agents[1],
+    id: "already-tagged",
+    threadId: "ms-tagged-thread",
+    name: "红利策略分析师",
+    role: "分析高股息与红利资产的可持续派息，识别分红陷阱与估值分位。",
+    skills: [],
+    customSkills: [],
+    marketSource: "builtin:dividend-analyst",
+  };
+  const state = {
+    ...base,
+    agents: [base.agents[0], legacyBuiltin, renamedLegacy, alreadyTagged],
+  };
+  const save = (body: unknown) =>
+    server.app.request("/api/agent-space", {
+      method: "PUT",
+      headers: auth,
+      body: JSON.stringify(body),
+    });
+  const read = async () =>
+    (await (await server.app.request("/api/agent-space", { headers: auth })).json()) as {
+      agents: Array<{ id: string; marketSource?: string }>;
+    };
+  const source = (agents: Array<{ id: string; marketSource?: string }>, id: string) =>
+    agents.find((agent) => agent.id === id)?.marketSource;
+
+  assert.equal((await save(state)).status, 200);
+
+  const first = await read();
+  // 命中内置条目：回填 `builtin:<id>`。
+  assert.equal(source(first.agents, "legacy-builtin"), "builtin:fundamentals-analyst");
+  // 名字被改过：匹配不上，保持无来源。
+  assert.equal(source(first.agents, "legacy-renamed"), undefined);
+  // 已带来源：原样保留。
+  assert.equal(source(first.agents, "already-tagged"), "builtin:dividend-analyst");
+
+  // 回填结果已持久化：再次读取仍然命中，且值稳定。
+  const again = await read();
+  assert.equal(source(again.agents, "legacy-builtin"), "builtin:fundamentals-analyst");
+  assert.equal(source(again.agents, "legacy-renamed"), undefined);
+
+  // 回填后的状态必须仍能通过服务端校验（客户端会照常把它保存回来）。
+  assert.equal((await save(again)).status, 200);
 });

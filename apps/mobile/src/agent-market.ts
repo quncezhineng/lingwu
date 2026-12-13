@@ -45,6 +45,12 @@ export interface BuiltinMarketAgent {
   category: MarketAgentCategory;
   /** 导入时预置到该智能体的技能目录 id（`skillCatalog` 里的 id）。 */
   skills: string[];
+  /**
+   * 导入时预置为「常驻」的技能目录 id（须是 `skills` 的子集）。
+   * 用于市场详情页「常驻技能」展示，并在导入时写入 Agent 的 `pinnedSkillIds`，
+   * 导入后即为用户自己的常驻，可自行取消或卸载（不受平台锁定）。
+   */
+  pinnedSkills?: string[];
   /** 完整系统指令（含角色定位与分析框架），导入时写入 Agent.instructions。 */
   instructions: string;
 }
@@ -778,6 +784,22 @@ export const BUILTIN_MARKET_AGENTS: readonly BuiltinMarketAgent[] = [
     instructions: BUILTIN_AGENT_INSTRUCTIONS["tracking-monitor"],
     avatar: "bloom",
   },
+  {
+    id: "dividend-analyst",
+    name: "红利策略分析师",
+    role: "红利策略",
+    persona:
+      "你是专注于高股息与红利资产的红利策略分析师。分析高股息股票、红利 ETF 与红利指数时，先统一股息率口径（TTM/静态/预期，剔除特别分红），再逐项核查派息率、自由现金流覆盖、分红连续性、ROE 与负债、股息率历史分位；警惕股价下跌造成的被动高股息、周期高点利润、一次性分红与「讨好式分红」；按市场与持有期说明分红税费；输出含指标表、陷阱检查与风险提示的结论。",
+    detail: "分析高股息与红利资产的可持续派息，识别分红陷阱与估值分位。",
+    tags: ["高股息", "红利", "股息率"],
+    category: "market-analysis",
+    // 导入后默认预装「高股息分析」。
+    skills: ["high-dividend-analysis"],
+    // 与「预装」配套：导入后默认把它设为常驻（用户可自行取消 / 卸载，非平台锁定）。
+    pinnedSkills: ["high-dividend-analysis"],
+    instructions: BUILTIN_AGENT_INSTRUCTIONS["dividend-analyst"],
+    avatar: "planet",
+  },
 ];
 
 /** 市场卡片展示所需的统一形态：内置智能体与用户公开智能体共用。 */
@@ -805,10 +827,21 @@ export interface MarketAgentEntry {
   customSkills: AgentSkill[];
   /** 用户公开的智能体同步的连接器引用 id（账户级资产，仅复制 id 引用）。 */
   connectors: string[];
+  /**
+   * 该智能体配置为常驻的技能 id（目录技能 id 或自建技能 id）。
+   * 详情页「技能」页签据此展示「常驻技能」；空数组表示未配置常驻。
+   */
+  pinnedSkills: string[];
   /** 内置智能体的完整系统指令。 */
   instructions: string;
   /** 来源标签：@灵悟（内置）或 @用户公开。 */
   source: string;
+  /**
+   * 导入来源标记：内置为 `builtin:<内置 id>`，其他用户公开的为 `market:<owner>:<agentId>`。
+   * 导入时写入 `AgentDefinition.marketSource`，平台策略据此定向锁定常驻技能。
+   * 自己公开的智能体不参与导入，无该字段。
+   */
+  marketSource?: string;
 }
 
 /** 把内置智能体转成市场卡片条目。 */
@@ -829,8 +862,11 @@ export function builtinMarketEntries(sourceLabel: string): MarketAgentEntry[] {
     installedSkills: [...item.skills],
     customSkills: [],
     connectors: [],
+    // 详情页「常驻技能」展示平台策略锁定的常驻项（仅红利策略分析师有）。
+    pinnedSkills: [...(item.pinnedSkills ?? [])],
     instructions: item.instructions,
     source: sourceLabel,
+    marketSource: `builtin:${item.id}`,
   }));
 }
 
@@ -858,8 +894,11 @@ export function userMarketEntries(
       installedSkills: [...(agent.installedSkills ?? [])],
       customSkills: heldCustomSkills(agent, skillLibrary ?? []),
       connectors: [...(agent.installedConnectors ?? [])],
+      // 发布方的常驻技能随公开卡片展示，导入时随技能分区一起同步到导入方。
+      pinnedSkills: [...(agent.pinnedSkillIds ?? [])],
       instructions: "",
       source: sourceLabel,
+      // 自己公开的智能体只用于展示与撤回，不会被自己导入，因此不带 `marketSource`。
     }));
 }
 
@@ -882,6 +921,8 @@ export interface RemoteMarketAgent {
   customSkills?: AgentSkill[];
   /** 发布方同步的连接器引用 id（账户级资产，导入方仅拿 id 引用）。 */
   connectors: string[];
+  /** 发布方配置的常驻技能 id（目录技能 id 或自建技能 id）；旧记录可能没有。 */
+  pinnedSkillIds?: string[];
   instructions: string;
   createdAt: string;
   updatedAt: string;
@@ -917,7 +958,11 @@ export function remoteMarketEntries(
       installedSkills: [...(record.installedSkills ?? [])],
       customSkills: [...(record.customSkills ?? [])],
       connectors: [...(record.connectors ?? [])],
+      // 发布方的常驻技能随卡片透传：详情页「常驻技能」展示，导入时随技能分区一起同步。
+      pinnedSkills: [...(record.pinnedSkillIds ?? [])],
       instructions: record.instructions || "",
       source: record.ownerName ? `@${record.ownerName}` : fallbackSource,
+      // record.id 已是 `${owner}:${agentId}`，拼成 `market:<owner>:<agentId>` 的来源标记。
+      marketSource: `market:${record.id}`,
     }));
 }

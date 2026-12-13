@@ -7,6 +7,13 @@
  * its presentation/skills, while user-level resources remain global.
  */
 
+import type { Channel, ChannelInput } from "../../../packages/domain/src/channel";
+import {
+  PINNED_LIMIT_AGENT,
+  PINNED_LIMIT_CHANNEL,
+  type SkillFileRef,
+} from "../../../packages/domain/src/skills";
+
 export type AgentTemplateId =
   | "general"
   | "market"
@@ -39,7 +46,25 @@ export interface AgentSkill {
   version: number;
   createdAt: string;
   updatedAt: string;
+  /**
+   * 技能包附带文件清单（T24，≤50）：`SKILL.md` 之外还带 `references/`、`scripts/` 等文件时写入。
+   * 内容按 `sha256` 存在服务端对象存储，这里只记元数据；纯文本技能与旧客户端不带该字段。
+   */
+  files?: SkillFileRef[];
+  /**
+   * 是否允许在我的电脑沙箱里运行这份技能的脚本（T24）。
+   * 默认不写即视为 false：只有用户主动打开开关、或本人上传的技能包才放行。
+   */
+  scriptsAllowed?: boolean;
 }
+
+/** 新建 / 编辑技能时可写的字段（T24 起技能包可携带文件与脚本开关）。 */
+export type SkillDraft = Pick<AgentSkill, "name" | "purpose" | "instructions" | "outputFormat"> & {
+  /** 技能包文件清单；未提供表示「沿用既有文件、只改正文」。 */
+  files?: SkillFileRef[];
+  /** 脚本执行开关；未提供表示「沿用既有设置」。 */
+  scriptsAllowed?: boolean;
+};
 
 export interface AgentDefinition {
   id: string;
@@ -63,6 +88,16 @@ export interface AgentDefinition {
   pinned?: boolean;
   /** 是否已公开到智能体市场（点击详情页「公开」后置为 true）。 */
   public?: boolean;
+  /**
+   * 从智能体市场导入的来源标记：`builtin:<内置 id>` 或 `market:<owner>:<agentId>`。
+   * 平台策略据此定向锁定常驻技能；用户自建的智能体不写该字段。
+   */
+  marketSource?: string;
+  /**
+   * 用户常驻技能 id：命中后每轮对话强制注入正文（上限 3）。不含平台锁定常驻项，
+   * 也不含频道常驻。旧客户端不带该字段，保持可选以兼容。
+   */
+  pinnedSkillIds?: string[];
   /** True once the server has created or already knows this thread. */
   threadExists: boolean;
   createdAt: string;
@@ -308,6 +343,46 @@ function stringArray(value: unknown) {
     : [];
 }
 
+/** 技能包文件清单上限，与服务端 `skillFileRefSchema` / agentSchema 的 ≤50 一致。 */
+const SKILL_FILES_MAX = 50;
+/** 单个技能包文件的字节上限（1 MB），与服务端上传校验一致。 */
+const SKILL_FILE_MAX_BYTES = 1_048_576;
+const SKILL_FILE_KINDS = new Set(["reference", "script", "asset"]);
+
+/** 与服务端同一口径：拒绝 `..` 越界、绝对路径与反斜杠。 */
+function safeSkillFilePath(path: string) {
+  if (!path || path.startsWith("/") || path.includes("\\")) return false;
+  return !path.split("/").some((segment) => segment === ".." || !segment);
+}
+
+/**
+ * 清洗技能包文件清单（T24）：逐项校验，非法项丢弃；按路径去重后截到 50。
+ * 全空时返回 undefined，让纯文本技能不产出多余的 `files` 键（幂等归一化风格）。
+ */
+function normalizeSkillFiles(value: unknown): SkillFileRef[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const byPath = new Map<string, SkillFileRef>();
+  for (const item of value) {
+    if (!isRecord(item)) continue;
+    const path = stringValue(item.path).trim().slice(0, 300);
+    const sha256 = stringValue(item.sha256).trim();
+    const mime = stringValue(item.mime).trim().slice(0, 120);
+    const kind = stringValue(item.kind);
+    if (!safeSkillFilePath(path) || !mime) continue;
+    if (!/^[a-f0-9]{64}$/.test(sha256) || !SKILL_FILE_KINDS.has(kind)) continue;
+    const size = Math.max(0, Math.min(Math.trunc(Number(item.size) || 0), SKILL_FILE_MAX_BYTES));
+    byPath.set(path, {
+      path,
+      size,
+      sha256,
+      kind: kind as SkillFileRef["kind"],
+      mime,
+    });
+  }
+  if (!byPath.size) return undefined;
+  return [...byPath.values()].slice(0, SKILL_FILES_MAX);
+}
+
 function normalizeSkill(value: unknown): AgentSkill | undefined {
   if (!isRecord(value)) return undefined;
   const id = stringValue(value.id);
@@ -315,7 +390,7 @@ function normalizeSkill(value: unknown): AgentSkill | undefined {
   const instructions = stringValue(value.instructions);
   if (!id || !name || !instructions) return undefined;
   const createdAt = stringValue(value.createdAt, new Date(0).toISOString());
-  return {
+  const skill: AgentSkill = {
     id,
     name: name.slice(0, 40),
     purpose: stringValue(value.purpose).slice(0, 120),
@@ -326,6 +401,12 @@ function normalizeSkill(value: unknown): AgentSkill | undefined {
     createdAt,
     updatedAt: stringValue(value.updatedAt, createdAt),
   };
+  // 技能包文件清单同理：有内容才写入，纯文本技能不产出多余字段。
+  const files = normalizeSkillFiles(value.files);
+  if (files) skill.files = files;
+  // 脚本执行开关只在开启时写入；缺省（含旧数据）视为 false。
+  if (value.scriptsAllowed === true) skill.scriptsAllowed = true;
+  return skill;
 }
 
 /** 模型标识：`provider/model-id`，与服务端模型目录的取值范围一致。 */
@@ -400,6 +481,15 @@ function normalizeAgent(value: unknown, mainThreadId: string): AgentDefinition |
   // 连接同理：只在有挂载记录时写入，空的 Agent 不产出多余字段（幂等归一化不会多出 key）。
   const installedConnectors = [...new Set(stringArray(value.installedConnectors))].slice(0, 20);
   if (installedConnectors.length) agent.installedConnectors = installedConnectors;
+  // 导入来源同理：只在有值时写入，未从市场导入的 Agent 不产出多余字段。
+  const marketSource = stringValue(value.marketSource).trim().slice(0, 300);
+  if (marketSource) agent.marketSource = marketSource;
+  // 常驻技能同理：非空才写入（去重后截到上限），未设常驻的 Agent 不产出多余字段。
+  const pinnedSkillIds = [...new Set(stringArray(value.pinnedSkillIds))].slice(
+    0,
+    PINNED_LIMIT_AGENT,
+  );
+  if (pinnedSkillIds.length) agent.pinnedSkillIds = pinnedSkillIds;
   return agent;
 }
 
@@ -415,9 +505,22 @@ function normalizePreferences(value: unknown): AgentUserPreferences {
   };
 }
 
-/** 与 skill-sharing 的 skillFingerprint 同口径：按内容去重，保留最近更新的一份。 */
+/**
+ * 与前端 skill-sharing 的 skillFingerprint、服务端 app.ts 的 skillContentKey 同口径：
+ * 四项文本 + 技能包文件的 sha 列表（排序后拼接）相同才算同一份技能。带上 sha 列表，
+ * 避免「同名同文但附带文件不同」的技能被误判为同一份（T24）。
+ */
 function skillContentKey(skill: AgentSkill) {
-  return [skill.name, skill.purpose, skill.instructions, skill.outputFormat].join("\u0000");
+  return [
+    skill.name,
+    skill.purpose,
+    skill.instructions,
+    skill.outputFormat,
+    (skill.files ?? [])
+      .map((file) => file.sha256 ?? "")
+      .sort()
+      .join(","),
+  ].join("\u0000");
 }
 
 /**
@@ -590,6 +693,8 @@ export function createAgentFromTemplate(
     customSkills?: AgentSkill[];
     /** 预置分配给该智能体的连接器引用 id（账户级资产，仅存 id 引用）。 */
     installedConnectors?: string[];
+    /** 从市场导入的来源标记（`builtin:<id>` / `market:<owner>:<agentId>`）。 */
+    marketSource?: string;
     now?: string;
   } = {},
 ): AgentDefinition {
@@ -621,15 +726,18 @@ export function createAgentFromTemplate(
   // 连接器引用在导入时才会有值；空时不产出多余字段（幂等归一化不会多出 key）。
   const installedConnectors = [...new Set(options.installedConnectors ?? [])].slice(0, 20);
   if (installedConnectors.length) agent.installedConnectors = installedConnectors;
+  // 导入来源同理：从市场导入时才会有值，非空才写入，避免普通创建的 Agent 多出空字段。
+  const marketSource = options.marketSource?.trim().slice(0, 300);
+  if (marketSource) agent.marketSource = marketSource;
   return agent;
 }
 
 export function createCustomSkill(
-  input: Pick<AgentSkill, "name" | "purpose" | "instructions" | "outputFormat">,
+  input: SkillDraft,
   existing?: AgentSkill,
   now = new Date().toISOString(),
 ): AgentSkill {
-  return {
+  const skill: AgentSkill = {
     id: existing?.id ?? nextThreadId(),
     name: input.name.trim().slice(0, 40),
     purpose: input.purpose.trim().slice(0, 120),
@@ -640,6 +748,13 @@ export function createCustomSkill(
     createdAt: existing?.createdAt ?? now,
     updatedAt: now,
   };
+  // 技能包文件清单：编辑正文时未提供 files 表示沿用原件；替换技能包时用新清单覆盖。
+  const files = input.files ?? existing?.files;
+  if (files?.length) skill.files = files.slice(0, SKILL_FILES_MAX);
+  // 脚本开关：false 与「未提供」都落到缺省（不写字段），只有主动开启才写入。
+  const scriptsAllowed = input.scriptsAllowed ?? existing?.scriptsAllowed;
+  if (scriptsAllowed === true) skill.scriptsAllowed = true;
+  return skill;
 }
 
 /** 账户级技能库的记录上限，与服务端 `agentSpaceSchema.skillLibrary`（≤200）保持一致。 */
@@ -656,23 +771,30 @@ const SKILL_LIBRARY_MAX = 200;
  *   内容指纹去重口径一致），重复导入同一智能体不会在技能库里堆出重复记录；
  * - 技能库已满（≥200，与服务端上限一致）时不再新增记录，避免整次保存被 422 拒绝；
  *   未新增的记录不进入 refs，绝不挂悬空的引用。
+ * - 技能包文件清单随记录一起复制（内容寻址，同 sha 不重复上传）；但**导入的他人技能
+ *   一律不写 `scriptsAllowed`**（缺省即 false）：脚本能不能在用户电脑里跑，必须由用户
+ *   在技能详情页自己打开开关，不能由发布方的快照代为放行（T24）。
  *
  * @param copies 发布方公开的自建技能快照（market 记录 customSkills，服务端已限 ≤60）
  * @param library 导入用户当前的账户级技能库
- * @returns 复制后（或复用后）的技能库，以及应按原顺序挂到导入 Agent 上的 `skillRefs`
+ * @returns 复制后（或复用后）的技能库、应按原顺序挂到导入 Agent 上的 `skillRefs`，
+ *   以及「发布方技能 id → 导入方技能库 id」的改号映射（`idMap`，供常驻配置改写用）
  */
 export function copySkillsIntoLibrary(
   copies: readonly AgentSkill[],
   library: readonly AgentSkill[],
   now = new Date().toISOString(),
-): { skillLibrary: AgentSkill[]; refs: string[] } {
+): { skillLibrary: AgentSkill[]; refs: string[]; idMap: Map<string, string> } {
   const next = [...library];
   const refs: string[] = [];
+  // 自建技能复制进技能库会换 id，记下改号映射；常驻配置里的自建技能 id 据此改写。
+  const idMap = new Map<string, string>();
   for (const copy of copies) {
     const key = skillContentKey(copy);
     const match = next.find((skill) => skillContentKey(skill) === key);
     if (match) {
       refs.push(match.id);
+      idMap.set(copy.id, match.id);
       continue;
     }
     if (next.length >= SKILL_LIBRARY_MAX) continue;
@@ -687,10 +809,41 @@ export function copySkillsIntoLibrary(
       createdAt: now,
       updatedAt: now,
     };
+    if (copy.files?.length) record.files = copy.files.slice(0, SKILL_FILES_MAX);
     next.push(record);
     refs.push(record.id);
+    idMap.set(copy.id, record.id);
   }
-  return { skillLibrary: next, refs };
+  return { skillLibrary: next, refs, idMap };
+}
+
+/**
+ * 导入市场智能体时常驻配置（`pinnedSkillIds`）的改写。
+ *
+ * 发布方的常驻 id 分两类，导入到新 Agent 上需要分别处理：
+ * - 技能目录 id：导入方本地同 id 可解析，原样保留；
+ * - 自建技能 id：复制进导入方技能库时会改号（见 `copySkillsIntoLibrary`），
+ *   用 `customIdMap`（发布方 id → 导入方新 id）改写。
+ *
+ * 只保留导入后本 Agent 实际生效技能（`effectiveSkillIds`，即已安装的目录技能 +
+ * 技能库引用）中的 id，其余（未随导入带来 / 未安装）丢弃；去重并截到 `PINNED_LIMIT_AGENT`。
+ * 结果为空时返回 `undefined`，表示该 Agent 无常驻配置（不写 `pinnedSkillIds`）。
+ */
+export function remapImportedPinnedSkills(
+  pinnedSkillIds: readonly string[] | undefined,
+  customIdMap: ReadonlyMap<string, string>,
+  effectiveSkillIds: readonly string[],
+): string[] | undefined {
+  if (!pinnedSkillIds?.length) return undefined;
+  const available = new Set(effectiveSkillIds);
+  const out: string[] = [];
+  for (const id of pinnedSkillIds) {
+    const mapped = customIdMap.get(id) ?? id;
+    if (!available.has(mapped) || out.includes(mapped)) continue;
+    out.push(mapped);
+    if (out.length >= PINNED_LIMIT_AGENT) break;
+  }
+  return out.length ? out : undefined;
 }
 
 /**
@@ -724,10 +877,17 @@ export function setCatalogSkillInstalled(
     ...state,
     agents: state.agents.map((agent) => {
       if (agent.id !== agentId) return agent;
-      const installedSkills = installed
-        ? [...agent.installedSkills, id].slice(0, 60)
-        : agent.installedSkills.filter((candidate) => candidate !== id);
-      return { ...agent, installedSkills };
+      if (installed) {
+        return { ...agent, installedSkills: [...agent.installedSkills, id].slice(0, 60) };
+      }
+      const installedSkills = agent.installedSkills.filter((candidate) => candidate !== id);
+      // 卸载即失去该技能：常驻列表里的同 id 一并剔除，避免残留一个未安装的常驻项。
+      if (!agent.pinnedSkillIds?.includes(id)) return { ...agent, installedSkills };
+      return {
+        ...agent,
+        installedSkills,
+        pinnedSkillIds: agent.pinnedSkillIds.filter((candidate) => candidate !== id),
+      };
     }),
   };
 }
@@ -760,33 +920,162 @@ export function setLibrarySkillRef(
             ].join("\u0000"),
       )
     : target.customSkills.filter((skill) => skill.id !== id);
-  if (
+  // 取消引用即失去该技能：常驻列表里的同 id 一并剔除，避免残留一个未引用的常驻项。
+  const pinnedSkillIds =
+    !linked && target.pinnedSkillIds?.includes(id)
+      ? target.pinnedSkillIds.filter((candidate) => candidate !== id)
+      : target.pinnedSkillIds;
+  const refsUnchanged =
     refs.size === target.skillRefs.length &&
     [...refs].every((item) => target.skillRefs.includes(item)) &&
-    customSkills.length === target.customSkills.length
-  ) {
+    customSkills.length === target.customSkills.length;
+  if (refsUnchanged && pinnedSkillIds === target.pinnedSkillIds) {
     return state;
   }
   return {
     ...state,
     agents: state.agents.map((agent) =>
-      agent.id === agentId ? { ...agent, skillRefs: [...refs].slice(0, 60), customSkills } : agent,
+      agent.id === agentId
+        ? { ...agent, skillRefs: [...refs].slice(0, 60), customSkills, pinnedSkillIds }
+        : agent,
     ),
   };
 }
 
+/**
+ * 标记 / 取消某个技能为「用户常驻」。
+ *
+ * 命中后每轮对话强制注入技能正文（见服务端 pinned-skills）。上限为
+ * `PINNED_LIMIT_AGENT`：已达上限时加入不生效、原样返回 state，调用方据此提示
+ * 「常驻已满」。取消、重复加入同为幂等操作，无变化时返回原 state。
+ * 平台锁定常驻项由服务端策略决定，不在此列表内，故不做存在性校验。
+ */
+export function setSkillPinned(
+  state: AgentSpaceState,
+  agentId: string,
+  skillId: string,
+  pinned: boolean,
+): AgentSpaceState {
+  const id = skillId.trim();
+  if (!id) return state;
+  const target = state.agents.find((agent) => agent.id === agentId);
+  if (!target) return state;
+  const current = target.pinnedSkillIds ?? [];
+  if (pinned) {
+    // 幂等：已在常驻列表中不重复追加。
+    if (current.includes(id)) return state;
+    // 超上限：返回原 state（调用方提示「常驻已满」）。
+    if (current.length >= PINNED_LIMIT_AGENT) return state;
+    return {
+      ...state,
+      agents: state.agents.map((agent) =>
+        agent.id === agentId ? { ...agent, pinnedSkillIds: [...current, id] } : agent,
+      ),
+    };
+  }
+  if (!current.includes(id)) return state;
+  const next = current.filter((candidate) => candidate !== id);
+  return {
+    ...state,
+    agents: state.agents.map((agent) =>
+      agent.id === agentId ? { ...agent, pinnedSkillIds: next } : agent,
+    ),
+  };
+}
+
+/**
+ * 按给定顺序重排用户常驻技能。
+ *
+ * `orderedIds` 是拖动/上移下移后的目标顺序，只取其中确实在常驻列表里的 id（去重）；
+ * 未被列出的常驻项按原相对顺序追加在后，保证拖动过程中不会丢项。顺序无变化时返回原 state。
+ */
+export function reorderPinnedSkills(
+  state: AgentSpaceState,
+  agentId: string,
+  orderedIds: readonly string[],
+): AgentSpaceState {
+  const target = state.agents.find((agent) => agent.id === agentId);
+  if (!target) return state;
+  const current = target.pinnedSkillIds ?? [];
+  if (current.length === 0) return state;
+  const present = new Set(current);
+  const seen = new Set<string>();
+  const next: string[] = [];
+  for (const raw of orderedIds) {
+    const id = raw.trim();
+    if (!id || !present.has(id) || seen.has(id)) continue;
+    seen.add(id);
+    next.push(id);
+  }
+  // 未被列出的常驻项按原顺序补回，避免拖动来源数据不全时丢项。
+  for (const id of current) {
+    if (!seen.has(id)) next.push(id);
+  }
+  if (next.length === current.length && next.every((id, index) => id === current[index])) {
+    return state;
+  }
+  return {
+    ...state,
+    agents: state.agents.map((agent) =>
+      agent.id === agentId ? { ...agent, pinnedSkillIds: next } : agent,
+    ),
+  };
+}
+
+/**
+ * 计算频道常驻技能变更后的 patch（配合 `PATCH /api/channels/:id` 使用）。
+ *
+ * 上限为 `PINNED_LIMIT_CHANNEL`：已达上限时加入不生效，返回与当前一致的数组，
+ * 调用方据此提示「频道常驻已满」。取消、重复加入同为幂等，返回当前值。
+ */
+export function channelPinnedPatch(
+  channel: Channel,
+  skillId: string,
+  pinned: boolean,
+): Pick<ChannelInput, "pinnedSkillIds"> {
+  const id = skillId.trim();
+  const current = channel.pinnedSkillIds ?? [];
+  if (!id) return { pinnedSkillIds: current };
+  if (pinned) {
+    if (current.includes(id) || current.length >= PINNED_LIMIT_CHANNEL) {
+      return { pinnedSkillIds: current };
+    }
+    return { pinnedSkillIds: [...current, id] };
+  }
+  if (!current.includes(id)) return { pinnedSkillIds: current };
+  return { pinnedSkillIds: current.filter((candidate) => candidate !== id) };
+}
+
+/**
+ * token 数量的紧凑展示：1234 → 1.2k，不足一千按整数。
+ *
+ * 只用于界面文案（页头统计、每卡约数、详情开关副文案），不改动实际预算计算。
+ */
+export function formatSkillTokens(tokens: number): string {
+  if (!Number.isFinite(tokens) || tokens <= 0) return "0";
+  if (tokens >= 1000) return `${(tokens / 1000).toFixed(1).replace(/\.0$/, "")}k`;
+  return String(Math.round(tokens));
+}
+
 export type SkillEdit =
   | { kind: "catalog"; agentId: string; skillId: string; installed: boolean }
-  | { kind: "ref"; agentId: string; skillId: string; linked: boolean };
+  | { kind: "ref"; agentId: string; skillId: string; linked: boolean }
+  | { kind: "pin"; agentId: string; skillId: string; pinned: boolean }
+  | { kind: "reorder"; agentId: string; orderedIds: string[] };
+
+/** 合并键：常驻开关按「Agent + 技能」去重，重排按「Agent」去重（后一次整体覆盖前一次）。 */
+function skillEditKey(edit: SkillEdit): string {
+  return edit.kind === "reorder"
+    ? `${edit.kind}\u0000${edit.agentId}`
+    : `${edit.kind}\u0000${edit.agentId}\u0000${edit.skillId}`;
+}
 
 /** The latest edit for each agent and skill wins. */
 export function collapseSkillEdits(edits: readonly SkillEdit[]): SkillEdit[] {
   const kept: SkillEdit[] = [];
   for (const edit of edits) {
-    const index = kept.findIndex(
-      (item) =>
-        item.kind === edit.kind && item.agentId === edit.agentId && item.skillId === edit.skillId,
-    );
+    const key = skillEditKey(edit);
+    const index = kept.findIndex((item) => skillEditKey(item) === key);
     if (index >= 0) kept.splice(index, 1);
     kept.push(edit);
   }
@@ -800,6 +1089,12 @@ export function applySkillEdits(
   return edits.reduce((current, edit) => {
     if (edit.kind === "catalog") {
       return setCatalogSkillInstalled(current, edit.agentId, edit.skillId, edit.installed);
+    }
+    if (edit.kind === "pin") {
+      return setSkillPinned(current, edit.agentId, edit.skillId, edit.pinned);
+    }
+    if (edit.kind === "reorder") {
+      return reorderPinnedSkills(current, edit.agentId, edit.orderedIds);
     }
     return setLibrarySkillRef(current, edit.agentId, edit.skillId, edit.linked);
   }, state);

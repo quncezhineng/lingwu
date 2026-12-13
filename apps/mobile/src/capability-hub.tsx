@@ -22,6 +22,7 @@ import {
 import { AgentOrb } from "./agent-orb";
 import { useAgentSpace } from "./agent-space";
 import type { AgentAvatarId, AgentDefinition, AgentSkill } from "./agent-space-model";
+import { formatSkillTokens } from "./agent-space-model";
 import { AppConnectorSheet, type AppConnectorView, useAppConnectors } from "./app-connectors";
 import { Text, TextInput } from "./app-text";
 import { assistantMarkdown } from "./assistant-markdown";
@@ -49,6 +50,7 @@ import {
   Search,
   ShieldCheck,
   Sparkles,
+  Star,
   Target,
   Terminal,
   Trash2,
@@ -61,11 +63,12 @@ import { ModalOverlay } from "./modal-overlay";
 import { SkillDropzone } from "./SkillDropzone";
 import { type SkillCatalogEntry, type SkillCategory, skillCatalog } from "./skill-catalog";
 import { SkillEditor } from "./skill-editor";
-import type { PickedSkillFile } from "./skill-file";
+import { type PickedSkillFile, uploadSkillPackage } from "./skill-file";
 import { parseSkillMarkdown, skillNameFromFile } from "./skill-markdown";
 import { deleteSkillEverywhere, skillHolderAgentIds, toggleSkillShare } from "./skill-sharing";
 import { StatusBadge, type StatusTone } from "./status-badge";
 import { breakpoints, radius, space, textScale, typography } from "./theme";
+import { Toggle } from "./toggle";
 import { appBrands, Button, Chip, colors, Empty, fonts, Sheet, s, serviceBrands } from "./ui";
 import { useUsageCounters } from "./usage";
 import { useWorkspace } from "./workspace";
@@ -87,8 +90,16 @@ type MarketImportTarget = {
   customSkills?: AgentSkill[];
   /** 发布方公开的连接器引用 id。 */
   connectors?: string[];
+  /**
+   * 常驻技能 id（目录技能 id 或自建技能 id）。
+   * 导入时随「技能分区」一起同步：目录技能原样、自建技能按改号映射落到导入方技能库。
+   * 内置智能体也走这条路径，导入后即为用户自己的常驻（可取消 / 卸载），不由平台锁定。
+   */
+  pinnedSkills?: string[];
   /** 来自其他用户公开的智能体：只导入基本内容，资料/记忆/模型/任务不导入（弹窗文案用「导入」）。 */
   remote?: boolean;
+  /** 导入来源标记（`builtin:<内置 id>` / `market:<owner>:<agentId>`），写入 Agent.marketSource。 */
+  marketSource?: string;
   /** 市场条目 key：导入成功后据此累计该智能体的「被导入次数」。 */
   usageId?: string;
 };
@@ -304,6 +315,33 @@ function chunk<T>(items: T[], size: number) {
     rows.push(items.slice(index, index + size));
   }
   return rows;
+}
+
+function formatSkillFileSize(bytes: number) {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function skillFileKindLabel(
+  locale: string,
+  kind: NonNullable<AgentSkill["files"]>[number]["kind"],
+) {
+  const zh = locale === "zh-Hans";
+  switch (kind) {
+    case "reference":
+      return zh ? "参考资料" : "Reference";
+    case "script":
+      return zh ? "脚本" : "Script";
+    case "asset":
+      return zh ? "资源" : "Asset";
+    default:
+      return kind;
+  }
+}
+
+function skillHasScripts(skill: Pick<AgentSkill, "files">) {
+  return skill.files?.some((file) => file.kind === "script") === true;
 }
 
 function ShortcutCard({
@@ -739,6 +777,27 @@ function resolveMarketEntrySkills(
 }
 
 /**
+ * 解析市场条目的常驻技能（详情页「常驻技能」展示用）。
+ *
+ * 常驻 id 既可能来自技能目录（内置智能体 / 目录技能），也可能来自自建技能快照
+ * （用户公开的智能体）。与详情页技能列表同源解析：解析不到时回退成原始 id，
+ * 避免因技能失效而丢掉常驻项。
+ */
+function resolveMarketPinnedSkills(
+  entry: MarketAgentEntry,
+  locale: string,
+): Array<{ id: string; title: string }> {
+  const zh = locale === "zh-Hans";
+  return entry.pinnedSkills.map((id) => {
+    const catalog = skillCatalog.find((item) => item.id === id);
+    if (catalog) return { id, title: zh ? catalog.titleZh : catalog.titleEn };
+    const custom = entry.customSkills.find((skill) => skill.id === id);
+    if (custom) return { id, title: custom.name };
+    return { id, title: id };
+  });
+}
+
+/**
  * 市场智能体详情弹窗。
  *
  * 视觉结构（2026 改版）：
@@ -777,6 +836,13 @@ function MarketAgentDetailSheet({
   // 用户公开的智能体带发布方同步的两类技能（技能目录技能 id + 自建技能快照），
   // 统一解析后再渲染；模板预置的内部能力键不展示（详情页技能区同样不展示）。
   const skills = resolveMarketEntrySkills(entry, locale);
+  // 该智能体配置为常驻的技能（内置来自平台策略、公开智能体来自发布方快照），
+  // 详情页「技能」页签单独展示；没有时给空态提示，保证所有卡片都有常驻展示区。
+  const pinnedSkills = resolveMarketPinnedSkills(entry, locale);
+  // 「技能」页签按常驻 / 非常驻分区，与智能体自己的技能页一致：
+  // 非常驻列表剔除已在「常驻技能」区展示的项，避免同一技能出现两次。
+  const pinnedSkillIds = new Set(entry.pinnedSkills);
+  const otherSkills = skills.filter((skill) => !pinnedSkillIds.has(skill.id));
   // 公开的智能体只带连接器 id 引用，映射成本地化的名称与简介（来自连接器市场）；
   // 未登记（卸载/失效）的 id 跳过。
   const connectorItems = entry.connectors
@@ -893,17 +959,68 @@ function MarketAgentDetailSheet({
 
   const skillsContent = (
     <View style={{ gap: space.lg }}>
+      {/* 常驻技能：该智能体每次回答前会先按这些技能做。所有卡片都展示，没有时给空态提示。 */}
       <View style={{ gap: space.compact }}>
-        {skills.length ? (
-          // 技能卡片双列排布：48% 基础宽度 + flexGrow 平分剩余空间，
-          // 两列铺满内容区；技能数量多时也只需一半的滚动长度。
+        <View style={{ flexDirection: "row", alignItems: "center", gap: space.xs }}>
+          <Star size={14} strokeWidth={1.8} color={colors.primaryStrong} />
+          <Text style={[textScale.markMedium, { color: colors.text, fontWeight: "600" }]}>
+            {t("agent.marketDetailPinnedSkills")}
+          </Text>
+        </View>
+        <Text style={[textScale.bodySmall, { color: colors.muted }]}>
+          {t("agent.marketDetailPinnedHint")}
+        </Text>
+        {pinnedSkills.length ? (
           <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space.xs }}>
-            {skills.map((skill) => (
+            {pinnedSkills.map((skill) => (
+              <View
+                key={skill.id}
+                testID="market-agent-pinned-skill"
+                style={{
+                  flexBasis: "48%",
+                  flexGrow: 0,
+                  minWidth: 0,
+                  flexDirection: "row",
+                  alignItems: "center",
+                  gap: space.xs,
+                  padding: space.sm,
+                  borderRadius: radius.control,
+                  backgroundColor: colors.sky,
+                }}
+              >
+                <Star size={14} strokeWidth={1.8} color={colors.primaryStrong} />
+                <Text
+                  numberOfLines={1}
+                  style={[textScale.markMedium, { flex: 1, color: colors.text, fontWeight: "600" }]}
+                >
+                  {skill.title}
+                </Text>
+              </View>
+            ))}
+          </View>
+        ) : (
+          <DetailNote icon={Star}>{t("agent.marketDetailNoPinnedSkills")}</DetailNote>
+        )}
+      </View>
+      <View style={{ height: 1, backgroundColor: colors.lineSoft }} />
+      {/* 非常驻技能：与智能体自己的技能页「其他技能」分组一致，常驻项已在上一区展示，这里不再重复。 */}
+      <View style={{ gap: space.compact }}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: space.xs }}>
+          <Brain size={14} strokeWidth={1.8} color={colors.primaryStrong} />
+          <Text style={[textScale.markMedium, { color: colors.text, fontWeight: "600" }]}>
+            {t("agent.marketDetailOtherSkills")}
+          </Text>
+        </View>
+        {otherSkills.length ? (
+          // 技能卡片固定双列宽度：48% 基础宽度，两列并排铺满内容区；
+          // 卡片数量为单数时，末尾单独一张保持 48% 宽度，不拉伸占满整行。
+          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space.xs }}>
+            {otherSkills.map((skill) => (
               <View
                 key={skill.id}
                 style={{
                   flexBasis: "48%",
-                  flexGrow: 1,
+                  flexGrow: 0,
                   minWidth: 0,
                   flexDirection: "row",
                   alignItems: "flex-start",
@@ -1592,10 +1709,80 @@ function InstallTargetPickerPanel({
 }
 
 /**
+ * 单份技能的常驻内容上限（token）：超过后常驻只带要点、全文按需读取。
+ * 与 server 的 `defaultPinnedFullMax` 默认值对齐，仅用于详情弹层的长度提示。
+ */
+const PINNED_FULL_MAX = 3_000;
+
+/** 详情弹层的常驻开关入参（四个入口共用同一形状）。 */
+export type SkillPinProps = {
+  /** 当前是否常驻。未传则视为不支持常驻，开关不渲染。 */
+  pinned?: boolean;
+  /** 平台锁定项：开关只读，并展示策略说明。 */
+  locked?: boolean;
+  /** 平台策略给出的中文说明（锁定项的只读替代文案）。 */
+  noteZh?: string;
+  /** 服务端估算的常驻 token 数，用于副文案与「过长」提示。 */
+  estTokens?: number;
+  /** 切换常驻。不传则不渲染开关（例如市场浏览态的只读详情）。 */
+  onTogglePin?: (next: boolean) => void;
+};
+
+/**
+ * 技能详情弹层顶部的「常驻」开关区。
+ *
+ * 与卡片上的勾选框共享同一状态：`pinned` 为当前值，`onTogglePin` 回写。
+ * 锁定项（平台策略 tier 1）只读：开关置灰，并把副文案换成策略说明 `noteZh`。
+ * 未传 `onTogglePin` 且非锁定时整体不渲染，退化为改动前的纯只读详情。
+ */
+function SkillPinSection({ pinned, locked, noteZh, estTokens, onTogglePin }: SkillPinProps) {
+  const { t } = useTranslation();
+  if (!onTogglePin && !locked) return null;
+  const hint = locked
+    ? noteZh || t("agent.skillPlatformNote")
+    : estTokens && estTokens > 0
+      ? t("agent.skillPinToggleHint", { tokens: formatSkillTokens(estTokens) })
+      : t("agent.skillPinToggleHintUnknown");
+  const tooLong = !locked && typeof estTokens === "number" && estTokens > PINNED_FULL_MAX;
+  return (
+    <View
+      style={{
+        gap: 10,
+        padding: 12,
+        borderRadius: radius.field,
+        backgroundColor: colors.surfaceSoft,
+      }}
+    >
+      <View style={[s.row, s.between, { gap: 12 }]}>
+        <View style={{ flex: 1, gap: 4 }}>
+          <View style={[s.row, { gap: 5, alignItems: "center" }]}>
+            <Text style={s.label}>{t("agent.skillPinnedGroup")}</Text>
+            {locked ? <ShieldCheck size={13} color={colors.faint} /> : null}
+          </View>
+          <Text style={s.small}>{hint}</Text>
+        </View>
+        <Toggle
+          value={Boolean(pinned)}
+          disabled={Boolean(locked)}
+          label={t("agent.skillPinCheckbox")}
+          onValueChange={(next) => onTogglePin?.(next)}
+        />
+      </View>
+      {tooLong ? (
+        <Text style={[s.small, { color: colors.alertVolumeText }]}>
+          {t("agent.skillPinLengthWarning")}
+        </Text>
+      ) : null}
+    </View>
+  );
+}
+
+/**
  * 技能目录条目的详情弹层。
  *
  * 传入 `agents` 与 `onToggleInstall` 时才提供「安装到智能体」入口；
  * 技能市场与 Agent 详情技能页都传入，只传 `skill` 时退化为只读详情。
+ * 传入 `onTogglePin` 时在顶部提供「常驻」开关（见 `SkillPinProps`）。
  */
 export function SkillDetailSheet({
   skill,
@@ -1605,6 +1792,11 @@ export function SkillDetailSheet({
   onUse,
   onToggleInstallAgent,
   onToggleInstallChannel,
+  pinned,
+  locked,
+  noteZh,
+  estTokens,
+  onTogglePin,
 }: {
   skill: SkillCatalogEntry;
   /** 传入即展示「安装到智能体/频道」面板；不传则为只读详情。 */
@@ -1617,7 +1809,7 @@ export function SkillDetailSheet({
   onToggleInstallAgent?: (agent: AgentDefinition) => void;
   /** 切换某个频道的安装状态（已安装则移除）。 */
   onToggleInstallChannel?: (channel: Channel) => void;
-}) {
+} & SkillPinProps) {
   const { t, locale } = useTranslation();
   const [installing, setInstalling] = useState(false);
   const appearance = SKILL_CATEGORY_APPEARANCE[skillCategory(skill)];
@@ -1656,6 +1848,14 @@ export function SkillDetailSheet({
         />
       ) : (
         <View style={{ gap: 18 }}>
+          <SkillPinSection
+            pinned={pinned}
+            locked={locked}
+            noteZh={noteZh}
+            estTokens={estTokens}
+            onTogglePin={onTogglePin}
+          />
+
           <View style={[s.row, { gap: 11 }]}>
             <View
               style={{
@@ -1745,7 +1945,8 @@ export function SkillDetailSheet({
  *
  * 「应用与能力 → 我的技能」与 Agent 详情的技能页共用这一版式，
  * 传入 `footer` 可追加场景专属操作（如编辑）；
- * 传入 `agents` 与 `onToggleAdd` 时在右上角提供「添加到智能体」。
+ * 传入 `agents` 与 `onToggleAdd` 时在右上角提供「添加到智能体」；
+ * 传入 `onTogglePin` 时在顶部提供「常驻」开关（见 `SkillPinProps`）。
  */
 export function MySkillDetailSheet({
   title,
@@ -1760,10 +1961,19 @@ export function MySkillDetailSheet({
   onToggleAddAgent,
   onToggleAddChannel,
   onClose,
+  pinned,
+  locked,
+  noteZh,
+  estTokens,
+  onTogglePin,
+  onToggleScriptsAllowed,
 }: {
   title: string;
   subtitle?: string;
-  skill: Pick<AgentSkill, "name" | "purpose" | "instructions" | "outputFormat" | "version">;
+  skill: Pick<
+    AgentSkill,
+    "name" | "purpose" | "instructions" | "outputFormat" | "version" | "files" | "scriptsAllowed"
+  >;
   footer?: ReactNode;
   /** 可选的智能体（全部，含技能来源 Agent）。传入即展示「添加到智能体/频道」入口。 */
   agents?: AgentDefinition[];
@@ -1778,9 +1988,11 @@ export function MySkillDetailSheet({
   onToggleAddAgent?: (agent: AgentDefinition) => void;
   /** 切换某个频道是否持有该技能。 */
   onToggleAddChannel?: (channel: Channel) => void;
+  /** 控制这份技能的脚本是否允许复制到电脑沙箱。 */
+  onToggleScriptsAllowed?: (next: boolean) => void;
   onClose: () => void;
-}) {
-  const { t } = useTranslation();
+} & SkillPinProps) {
+  const { t, locale } = useTranslation();
   const [adding, setAdding] = useState(false);
   const shareable = Boolean((agents || channels) && onToggleAddAgent && onToggleAddChannel);
   return (
@@ -1813,6 +2025,13 @@ export function MySkillDetailSheet({
         />
       ) : (
         <View style={{ gap: 16 }}>
+          <SkillPinSection
+            pinned={pinned}
+            locked={locked}
+            noteZh={noteZh}
+            estTokens={estTokens}
+            onTogglePin={onTogglePin}
+          />
           <View style={{ gap: 4 }}>
             <Text style={s.label}>{t("agentSpace.skillPurpose")}</Text>
             <Text style={s.text}>{skill.purpose}</Text>
@@ -1823,6 +2042,56 @@ export function MySkillDetailSheet({
               {skill.instructions}
             </Markdown>
           </View>
+          {skill.files?.length ? (
+            <View style={{ gap: 8 }}>
+              <Text style={s.label}>{t("agentSpace.skillFiles")}</Text>
+              <View style={{ gap: 8 }}>
+                {skill.files.map((file) => (
+                  <View
+                    key={file.path}
+                    style={{
+                      gap: 4,
+                      padding: 10,
+                      borderRadius: radius.field,
+                      borderWidth: 1,
+                      borderColor: colors.line,
+                      backgroundColor: colors.paper,
+                    }}
+                  >
+                    <Text selectable style={s.text}>
+                      {file.path}
+                    </Text>
+                    <Text style={s.small}>
+                      {skillFileKindLabel(locale, file.kind)} · {formatSkillFileSize(file.size)}
+                    </Text>
+                  </View>
+                ))}
+              </View>
+            </View>
+          ) : null}
+          {skillHasScripts(skill) ? (
+            <View
+              style={{
+                gap: 10,
+                padding: 12,
+                borderRadius: radius.field,
+                backgroundColor: colors.surfaceSoft,
+              }}
+            >
+              <View style={[s.row, s.between, { gap: 12 }]}>
+                <View style={{ flex: 1, gap: 4 }}>
+                  <Text style={s.label}>{t("agentSpace.skillScriptsAllowedTitle")}</Text>
+                  <Text style={s.small}>{t("agentSpace.skillScriptsAllowedHint")}</Text>
+                </View>
+                <Toggle
+                  value={skill.scriptsAllowed === true}
+                  disabled={!onToggleScriptsAllowed}
+                  label={t("agentSpace.skillScriptsAllowedTitle")}
+                  onValueChange={(next) => onToggleScriptsAllowed?.(next)}
+                />
+              </View>
+            </View>
+          ) : null}
           <View style={{ gap: 4 }}>
             <Text style={s.label}>{t("agentSpace.skillOutput")}</Text>
             <Text style={s.text}>{skill.outputFormat}</Text>
@@ -2288,7 +2557,7 @@ export function CapabilityHubScreen() {
   const [selectedMySkill, setSelectedMySkill] = useState<MySkillEntry>();
   /** 「我的技能」里正在创建新技能。 */
   const [creatingSkill, setCreatingSkill] = useState(false);
-  /** 正在读取并解析 SKILL.md：期间禁掉再次点击，避免重复入库。 */
+  /** 正在读取文本技能或上传 zip 技能包：期间禁掉再次点击，避免重复入库。 */
   const [uploadingSkill, setUploadingSkill] = useState(false);
   /** 「上传技能」说明弹窗：先讲清格式与上传方式，再让用户选文件或拖拽。 */
   const [uploadSkillOpen, setUploadSkillOpen] = useState(false);
@@ -2472,10 +2741,13 @@ export function CapabilityHubScreen() {
     if (uploadingSkill) return;
     setUploadingSkill(true);
     try {
-      const parsed = parseSkillMarkdown(picked.text, {
-        fallbackName: skillNameFromFile(picked.name),
-        locale,
-      });
+      const parsed =
+        picked.kind === "package"
+          ? await uploadSkillPackage(api, picked, locale)
+          : parseSkillMarkdown(picked.text, {
+              fallbackName: skillNameFromFile(picked.name),
+              locale,
+            });
       saveLibrarySkill(parsed);
       setSkillTab("mine");
       setUploadSkillOpen(false);
@@ -2688,7 +2960,12 @@ export function CapabilityHubScreen() {
       // 新 Agent 再通过 skillRefs 引用，保证技能配置与发布方一致且导入用户可独立编辑管理。
       ...(target.customSkills?.length ? { customSkills: [...target.customSkills] } : {}),
       ...(target.connectors?.length ? { installedConnectors: [...target.connectors] } : {}),
+      // 常驻分区随导入同步：内置智能体与发布方公开的常驻技能都落到导入后的智能体上
+      // （自建技能改号由 createAgent 处理），导入后即为用户自己的常驻，可自行取消 / 卸载。
+      ...(target.pinnedSkills?.length ? { pinnedSkillIds: [...target.pinnedSkills] } : {}),
       ...(target.instructions?.trim() ? { instructions: target.instructions.trim() } : {}),
+      // 导入来源标记（`builtin:<内置 id>` / `market:<owner>:<agentId>`），留作平台按来源定向配置。
+      ...(target.marketSource ? { marketSource: target.marketSource } : {}),
     });
     // 累计该智能体「被导入次数」（全局），卡片右上角据此展示。
     if (target.usageId) recordAgentImport(target.usageId);
@@ -2719,7 +2996,11 @@ export function CapabilityHubScreen() {
         avatar: builtin.avatar,
         detail: builtin.detail,
         installedSkills: builtin.skills,
+        // 内置智能体的默认常驻随导入一起落到用户自己的 Agent 上：导入后即为普通常驻
+        // （tier 3，可取消 / 卸载），平台不再锁定。
+        pinnedSkills: builtin.pinnedSkills,
         instructions: builtin.instructions,
+        marketSource: entry.marketSource,
         usageId: entry.key,
       };
     }
@@ -2736,7 +3017,11 @@ export function CapabilityHubScreen() {
         installedSkills: entry.installedSkills,
         customSkills: entry.customSkills,
         connectors: entry.connectors,
+        // 常驻分区随导入一起同步：发布方的常驻技能同样落到导入后的智能体上，
+        // 自建技能 id 由 createAgent 按改号映射改写，保证「常驻 / 非常驻」分区一致。
+        pinnedSkills: entry.pinnedSkills,
         instructions: entry.instructions || undefined,
+        marketSource: entry.marketSource,
         usageId: entry.key,
       };
     }
@@ -3344,6 +3629,28 @@ export function CapabilityHubScreen() {
           addedChannelIds={mySkillAddedChannelIds}
           onToggleAddAgent={toggleMySkillInAgent}
           onToggleAddChannel={toggleMySkillInChannel}
+          onToggleScriptsAllowed={(next) => {
+            const currentSkill = selectedMySkill.skill;
+            const updatedSkill: AgentSkill = {
+              ...currentSkill,
+              version: currentSkill.version + 1,
+              updatedAt: new Date().toISOString(),
+            };
+            if (next) updatedSkill.scriptsAllowed = true;
+            else delete updatedSkill.scriptsAllowed;
+            saveLibrarySkill(
+              {
+                name: updatedSkill.name,
+                purpose: updatedSkill.purpose,
+                instructions: updatedSkill.instructions,
+                outputFormat: updatedSkill.outputFormat,
+                files: updatedSkill.files,
+                scriptsAllowed: next,
+              },
+              currentSkill.id,
+            );
+            setSelectedMySkill({ skill: updatedSkill });
+          }}
           onClose={() => setSelectedMySkill(undefined)}
           footer={
             <View style={[s.row, { gap: 10 }]}>

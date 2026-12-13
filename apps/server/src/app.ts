@@ -33,7 +33,9 @@ import {
 } from "./agent.ts";
 import {
   agentSpaceSchema,
+  backfillMarketSource,
   type MarketAgentRecord,
+  mergeMissingAgentFields,
   type PersistedAgentSpace,
 } from "./agent-space.ts";
 import { createAuth } from "./auth.ts";
@@ -55,17 +57,22 @@ import {
 import type { Store } from "./db.ts";
 import { aguiRoutes } from "./engine/agui-routes.ts";
 import { auditRoutes } from "./engine/audit-routes.ts";
+import { loadBuiltinSkills } from "./engine/bot-skills.ts";
 import { briefingRoutes } from "./engine/briefing-routes.ts";
 import { listChannelMessages, runChannelChat } from "./engine/channel-chat.ts";
 import { financialRoutes } from "./engine/financial-routes.ts";
 import { investorRoutes } from "./engine/investor-routes.ts";
 import { marketRoutes } from "./engine/market-routes.ts";
 import { noteRoutes } from "./engine/notes-routes.ts";
+import { sanitizePinned } from "./engine/pinned-skills.ts";
 import { portfolioRoutes } from "./engine/portfolio-routes.ts";
 import { priceAlertRoutes } from "./engine/price-alert-routes.ts";
 import { researchRoutes } from "./engine/research-routes.ts";
 import { agentRoutes } from "./engine/routes.ts";
 import { AgentService } from "./engine/service.ts";
+import { extractSkillPackage } from "./engine/skill-package.ts";
+import { DEFAULT_SKILL_POLICY, lintSkillPolicy, loadSkillPolicy } from "./engine/skill-policy.ts";
+import { skillRoutes } from "./engine/skill-routes.ts";
 import { ConversationStream } from "./engine/stream.ts";
 import { conversationStreamRoutes } from "./engine/stream-routes.ts";
 import { symbolRoutes, watchlistRoutes } from "./engine/watchlist-routes.ts";
@@ -99,6 +106,21 @@ function etagMatches(header: string, etag: string) {
     const tag = value.trim().replace(/^W\//, "");
     return tag === "*" || tag === etag;
   });
+}
+
+/**
+ * 是否为「常驻技能数量超上限」的 zod 校验失败。
+ *
+ * `agentSchema.pinnedSkillIds` / `channel*.pinnedSkillIds` 的 `max` 触发时，zod 报
+ * `too_big` 且路径含 `pinnedSkillIds`。用显式循环而非 `.some`，避免 zod 判别联合在
+ * 泛型推断上产生过深实例化。
+ */
+function pinnedLimitError(error: z.ZodError): boolean {
+  for (const issue of error.issues) {
+    if (issue.code !== "too_big") continue;
+    for (const segment of issue.path) if (segment === "pinnedSkillIds") return true;
+  }
+  return false;
 }
 
 /** 频道消息裁剪：只留预览文案用得到的字段，工具过程、附件等大字段不回传。 */
@@ -233,14 +255,26 @@ async function syncAgentMarket(
   }
   // 账户级自建技能库按 id 建索引，供下面解析 Agent 的 skillRefs 引用。
   const libraryById = new Map((state.skillLibrary ?? []).map((skill) => [skill.id, skill]));
-  // 技能内容键与移动端 heldCustomSkills 的去重键保持一致（name/purpose/instructions/outputFormat）：
-  // 同一份内容的不同 id 算重复；内容可变而 id 不变，因此比较时不能只比 id。
+  // 技能内容键与移动端 heldCustomSkills 的去重键保持一致（name/purpose/instructions/outputFormat
+  // + 技能包文件 sha 列表）：同一份内容的不同 id 算重复；内容可变而 id 不变，因此比较时不能只比 id。
+  // 带上 sha 列表，避免「同名同文但附带文件不同」的技能被误判为同一份（T24）。
   const skillContentKey = (skill: {
     name: string;
     purpose: string;
     instructions: string;
     outputFormat: string;
-  }) => [skill.name, skill.purpose, skill.instructions, skill.outputFormat].join("\u0000");
+    files?: { sha256?: string }[];
+  }) =>
+    [
+      skill.name,
+      skill.purpose,
+      skill.instructions,
+      skill.outputFormat,
+      (skill.files ?? [])
+        .map((file) => file.sha256 ?? "")
+        .sort()
+        .join(","),
+    ].join("\u0000");
   // 完整签名再带上 enabled，用于判断某条技能记录相对于市场快照是否真的变了。
   const skillSignature = (skill: { enabled: boolean } & Parameters<typeof skillContentKey>[0]) =>
     `${skill.enabled ? "1" : "0"}\u0000${skillContentKey(skill)}`;
@@ -285,6 +319,9 @@ async function syncAgentMarket(
       // 公开时同步自建技能完整快照（跨用户时对方看不到发布方的技能库，必须复制元数据）。
       customSkills,
       connectors: [...(agent.installedConnectors ?? [])],
+      // 发布方的常驻技能随快照同步：广场详情页据此展示「常驻技能」，
+      // 导入方仍只得到安装、不因此常驻（导入逻辑不消费该字段）。
+      pinnedSkillIds: [...(agent.pinnedSkillIds ?? [])],
       instructions: agent.instructions,
       createdAt: previous?.createdAt ?? now,
       updatedAt: now,
@@ -307,7 +344,11 @@ async function syncAgentMarket(
           skillSignature(skill) === skillSignature((next.customSkills ?? [])[index]),
       ) &&
       (previous.connectors ?? []).length === (next.connectors ?? []).length &&
-      (previous.connectors ?? []).every((id, index) => id === (next.connectors ?? [])[index]);
+      (previous.connectors ?? []).every((id, index) => id === (next.connectors ?? [])[index]) &&
+      (previous.pinnedSkillIds ?? []).length === (next.pinnedSkillIds ?? []).length &&
+      (previous.pinnedSkillIds ?? []).every(
+        (id, index) => id === (next.pinnedSkillIds ?? [])[index],
+      );
     if (!unchanged) await db.put(owner, "market-agents", next);
   }
   for (const record of existingById.values()) {
@@ -458,6 +499,12 @@ export async function createApp(
   } = {},
 ) {
   assertApiDeploymentConfig(config);
+  // 启动即校验平台常驻策略：技能缺失、未标 pinned_ready 或超出常驻预算时直接失败，
+  // 避免坏策略在运行期静默降级（见 skill-policy.ts 的 lintSkillPolicy）。
+  const policyErrors = lintSkillPolicy(DEFAULT_SKILL_POLICY, loadBuiltinSkills());
+  if (policyErrors.length > 0) {
+    throw new Error(`平台技能策略校验失败：\n${policyErrors.join("\n")}`);
+  }
   const auth = await createAuth(db, config),
     files = new Files(db, config, auth),
     google = new GoogleAuth(db, config),
@@ -619,8 +666,13 @@ export async function createApp(
     rateLimit(config.trustProxy ?? false, { maxRequests: config.rateLimitMaxRequests }),
   );
   app.onError((error, c) => {
-    if (error instanceof z.ZodError)
+    if (error instanceof z.ZodError) {
+      // 常驻技能数量超上限：zod 的 `too_big` 落在 `pinnedSkillIds` 路径上，
+      // 单独回 400 + `PINNED_LIMIT`，前端据此给出专属提示；其余校验失败统一 422。
+      if (pinnedLimitError(error))
+        return c.json({ error: "常驻技能数量超过上限", code: "PINNED_LIMIT" }, 400);
       return c.json({ error: error.issues.map((i) => i.message).join("; ") }, 422);
+    }
     if (error instanceof AppError)
       return c.json(
         { error: error.message, ...(error.code ? { code: error.code } : {}) },
@@ -913,10 +965,14 @@ export async function createApp(
     const { id: _id, ...state } = saved;
     // 读时自愈：把仍有记忆、却已从 agents 丢失的智能体补回来，避免它从左侧栏消失。
     const healed = await recoverOrphanAgents(db, owner, state);
-    if (!healed) return c.json(state);
-    // 只补回 agents 字段（其余字段保持库中现值），避免覆盖并发的保存。
-    await db.compareAndSwap(owner, "agent-settings", "space", {}, { agents: healed.agents });
-    return c.json(healed);
+    const next = healed ?? state;
+    // 读时回填：存量 Agent 缺 marketSource 时，按 name+role 与内置条目比对补上 `builtin:<id>`，
+    // 让平台策略能定向锁定常驻技能。名字或角色被用户改过的匹配不上，保持原样。
+    const backfilled = backfillMarketSource(next);
+    if (!healed && !backfilled) return c.json(next);
+    // 只补 agents 字段（其余字段保持库中现值），避免覆盖并发的保存。
+    await db.compareAndSwap(owner, "agent-settings", "space", {}, { agents: next.agents });
+    return c.json(next);
   });
   app.put("/api/agent-space", async (c) => {
     const owner = c.get("owner");
@@ -931,10 +987,15 @@ export async function createApp(
       const { id: _id, ...previousState } = previous;
       await snapshotAgentSpace(db, owner, previousState);
     }
+    // 旧客户端不认识 `pinnedSkillIds` / `marketSource`：缺键表示「未修改」，沿用库里的值。
+    mergeMissingAgentFields(state, previous);
+    // 写入前剔除越权 / 已卸载的常驻 id（容忍前端竞态，剔除而非报错）。
+    const policy = await loadSkillPolicy(db);
+    const { sanitized } = sanitizePinned(state, policy);
     await db.put(owner, "agent-settings", { id: "space", ...state });
     // 已公开到市场的智能体会随空间一并同步（公开/撤回/改名/删除都走这里）。
     await syncAgentMarket(db, owner, state, accounts);
-    return c.json({ ok: true });
+    return c.json({ ok: true, ...(sanitized ? { sanitized: true } : {}) });
   });
   // 备份状态：前端据此决定是否展示「恢复」入口（只在确有一份更完整的备份时有意义）。
   app.get("/api/agent-space/backup", async (c) => {
@@ -982,6 +1043,9 @@ export async function createApp(
     const owner = c.get("owner");
     const input = channelInputSchema.parse(await c.req.json());
     const now = new Date().toISOString();
+    const installed = new Set([...(input.installedSkills ?? []), ...(input.skillRefs ?? [])]);
+    // 频道常驻 id 必须是频道已安装的技能；未安装的直接剔除（P1 不支持频道锁定安装）。
+    const pinnedSkillIds = (input.pinnedSkillIds ?? []).filter((id) => installed.has(id));
     const channel: Channel = {
       id: randomUUID(),
       name: input.name,
@@ -991,6 +1055,7 @@ export async function createApp(
       instructions: input.instructions ?? "",
       installedSkills: input.installedSkills ?? [],
       skillRefs: input.skillRefs ?? [],
+      ...(pinnedSkillIds.length ? { pinnedSkillIds } : {}),
       leaderId: input.agentIds.includes(input.leaderId ?? "") ? input.leaderId : input.agentIds[0],
       createdAt: now,
       updatedAt: now,
@@ -1006,6 +1071,12 @@ export async function createApp(
     const patch = channelUpdateSchema.parse(await c.req.json());
     const next: Channel = { ...existing, ...patch, updatedAt: new Date().toISOString() };
     if (next.leaderId && !next.agentIds.includes(next.leaderId)) next.leaderId = next.agentIds[0];
+    // 卸载 `installedSkills` / `skillRefs` 中的常驻项时，频道常驻同步剔除，避免悬空 id。
+    if (next.pinnedSkillIds) {
+      const installed = new Set([...(next.installedSkills ?? []), ...(next.skillRefs ?? [])]);
+      next.pinnedSkillIds = next.pinnedSkillIds.filter((id) => installed.has(id));
+      if (!next.pinnedSkillIds.length) delete next.pinnedSkillIds;
+    }
     await db.put(owner, "channels", next);
     return c.json(next);
   });
@@ -1309,6 +1380,41 @@ export async function createApp(
   app.route("/api/audit", auditRoutes(agent));
   app.route("/api/financials", financialRoutes(agent));
   app.route("/api/market", marketRoutes(agent));
+  // 常驻技能只读接口：生效清单、平台策略、常驻段预览（灰度关闭时整组 404）。
+  app.route("/api", skillRoutes({ db, config }));
+  /**
+   * 上传技能包（zip）创建账户技能（T24）。
+   *
+   * 服务端解压、按 sha256 把文件写进 BlobStore，并解析 SKILL.md 生成文本字段；这里只把
+   * 结果返回给前端（**不**写 space），由前端走现有「加入技能库」路径决定是否保存。
+   */
+  app.post("/api/skill-library/package", async (c) => {
+    const data = await c.req.parseBody();
+    const file = data.file;
+    if (!(file instanceof File)) throw new AppError("请选择 .zip 技能包", 400);
+    const locale = c.req.query("locale")?.trim() || undefined;
+    const pkg = await extractSkillPackage({
+      bytes: new Uint8Array(await file.arrayBuffer()),
+      blobs: files.blobStore,
+      ...(locale ? { locale } : {}),
+    });
+    const now = new Date().toISOString();
+    return c.json(
+      {
+        id: randomUUID(),
+        name: pkg.name,
+        purpose: pkg.purpose,
+        instructions: pkg.instructions,
+        outputFormat: pkg.outputFormat,
+        enabled: true,
+        version: 1,
+        createdAt: now,
+        updatedAt: now,
+        files: pkg.files,
+      },
+      201,
+    );
+  });
   app.route("/api/conversation/stream", conversationStreamRoutes(conversationStream));
   app.route("/api/computer", computerRoutes(computer, files));
   // 对话分享：`POST /api/shares` 需登录，`GET /s/:id` 是给收件人看的公开页面。

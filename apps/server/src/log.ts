@@ -47,6 +47,34 @@ export function providerFailure(phase: string, error: unknown) {
 }
 
 /**
+ * 分段提示词报告。
+ *
+ * 每次模型调用输出一行 `prompt.report`，记录各段字符/token 数与常驻注入情况，
+ * 用于排查「提示词为什么变长」「常驻有没有生效」。**只记结构与计数**：不含任何
+ * 提示词正文片段，也不含 owner 明文（agentId/channelId 已是本地标识符）。
+ */
+export function logPromptReport(entry: {
+  mode: string;
+  agentId?: string;
+  channelId?: string;
+  report: readonly { key: string; chars: number; tokens: number; degraded: number }[];
+  pinned: readonly { id: string; mode: string; locked: boolean; origin: string }[];
+  policyVersion?: number;
+}): void {
+  console.info(
+    JSON.stringify({
+      event: "prompt.report",
+      mode: entry.mode,
+      ...(entry.agentId ? { agentId: entry.agentId } : {}),
+      ...(entry.channelId ? { channelId: entry.channelId } : {}),
+      ...(entry.policyVersion !== undefined ? { policyVersion: entry.policyVersion } : {}),
+      pinned: entry.pinned,
+      sections: entry.report,
+    }),
+  );
+}
+
+/**
  * 过滤掉 Rich Threads SDK 对「线程读不到」的重复报错。
  *
  * 云端 SDK 每次请求失败都会自己打一条 `... Intelligence platform request failed`，

@@ -2335,6 +2335,16 @@ export const skillCatalog: readonly SkillCatalogEntry[] = [
     homepage: "https://r9aihub.com",
   },
   {
+    id: "high-dividend-analysis",
+    titleZh: "高股息分析",
+    titleEn: "High Dividend Analysis",
+    descriptionZh:
+      "分析高股息股票、红利ETF、红利指数和「收息」类资产时使用。触发：高股息、红利、股息率、派息、分红、吃股息、收息、红利低波、中证红利。",
+    descriptionEn: "Method for analysing high-dividend stocks, dividend ETFs and indices.",
+    categories: ["company-fundamentals"],
+    sourceFolder: "skills/high-dividend-analysis",
+  },
+  {
     id: "high-net-worth-insurance-companion",
     titleZh: "高净值客户保险陪伴",
     titleEn: "HNW Insurance Companion",

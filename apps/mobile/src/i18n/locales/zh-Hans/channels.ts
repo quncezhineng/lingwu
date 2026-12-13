@@ -89,6 +89,9 @@ const channels = {
   "channels.skillsHint": "频道自己的技能，和成员各自的技能分开。要用的时候由回答的成员读取。",
   "channels.skillsEmpty":
     "这个频道还没有技能。点右上角「添加技能」从技能库挑选，添加后全体成员都能用。",
+  "channels.skillPinLimit": "每个频道最多 {n} 个常驻技能，先取消一个",
+  "channels.skillMemberPinned": "成员自带的常驻",
+  "channels.skillPreviewAssign": "组长分工时",
   "channels.tasksEmpty": "这个频道还没有任务。",
   "channels.railTasksEmpty": "这个频道还没有任务。回到频道对话发起一次投研吧。",
   "channels.instructionsEmpty": "尚未设置共享指令。",

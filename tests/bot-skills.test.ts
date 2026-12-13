@@ -12,6 +12,7 @@ import {
   selectedSkillsFromRun,
   skillGuidanceForThread,
   skillPrompt,
+  skillPromptDegrades,
 } from "../apps/server/src/engine/bot-skills.ts";
 import { findRepoPath } from "../apps/server/src/repo-path.ts";
 
@@ -67,6 +68,22 @@ test("a skill file splits into a short summary and the method", () => {
   assert.equal(skill.description, "看一季业绩。");
   assert.match(skill.body, /先看营收/);
   assert.doesNotMatch(skill.body, /name_zh/);
+});
+
+test("a folded/literal description block scalar becomes readable text", () => {
+  // 技能库大量用 `description_zh: >` 折叠写法；过去只取到指示符 `>` 本身，
+  // 卡片简介与模型目录都会显示一个符号（回归：简介显示为「>」）。
+  const folded = parseSkillMarkdown(
+    "alphagbm-health-check",
+    "---\nname_zh: 持仓体检\ndescription_zh: >\n  每周诊断报告，标记过期档案、\n  论据偏离与孤立页面。\n---\n正文。\n",
+  );
+  assert.equal(folded.description, "每周诊断报告，标记过期档案、 论据偏离与孤立页面。");
+
+  const literal = parseSkillMarkdown(
+    "alphagbm-vix",
+    "---\nname_zh: VIX\ndescription_zh: |\n  第一行。\n  第二行。\n---\n正文。\n",
+  );
+  assert.equal(literal.description, "第一行。\n第二行。");
 });
 
 test("installed skills are summarized, and use_skill returns only those bodies", async () => {
@@ -204,4 +221,37 @@ test("a skill that is only selected in the browser is not installed", async () =
     error: "That skill is not installed on this agent.",
   });
   assert.equal(await skillGuidanceForThread(db, "owner", "main"), "");
+});
+
+// T20：技能清单的降级梯度（设计 §9.3 第 5 步）——简介 180 → 60 字 → 只留 id 与名称。
+test("skill prompt shortens descriptions across degrade levels", () => {
+  const summary = {
+    id: "earnings-analysis",
+    name: "财报分析",
+    description: "甲".repeat(200),
+  };
+  const full = skillPrompt([summary]);
+  assert.ok(full.includes(`— ${"甲".repeat(180)}`), "基线保留 180 字简介");
+  assert.equal(full.includes("甲".repeat(181)), false);
+
+  const [mid, minimal] = skillPromptDegrades([summary]);
+  const midText = mid?.() ?? "";
+  assert.ok(midText.includes(`— ${"甲".repeat(60)}`), "第二档保留 60 字简介");
+  assert.equal(midText.includes("甲".repeat(61)), false);
+
+  const minimalText = minimal?.() ?? "";
+  assert.ok(minimalText.includes("- earnings-analysis: 财报分析"), "末档只留 id 与名称");
+  assert.equal(minimalText.includes("—"), false, "末档不再带简介");
+});
+
+test("skill prompt drops pinned skills from the list at every degrade level", () => {
+  const a = { id: "a", name: "甲技能", description: "甲".repeat(200) };
+  const b = { id: "b", name: "乙技能", description: "乙".repeat(200) };
+  const exclude = new Set(["a"]);
+  assert.equal(skillPrompt([a, b], "this agent", exclude).includes("- a:"), false);
+  const levels = skillPromptDegrades([a, b], "this agent", exclude).map((step) => step());
+  for (const text of levels) {
+    assert.equal(text.includes("- a:"), false);
+    assert.ok(text.includes("- b:"), "未常驻的技能在各档都保留");
+  }
 });

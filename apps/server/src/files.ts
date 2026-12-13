@@ -213,6 +213,10 @@ export class Files {
   ) {
     this.blobs = blobs ?? createBlobStore(config);
   }
+  /** 按内容寻址（sha256）直读对象存储的入口，供技能包文件读取（T23）复用同一连接。 */
+  get blobStore(): BlobStore {
+    return this.blobs;
+  }
   async import(
     owner: string,
     name: string,

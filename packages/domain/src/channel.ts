@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { PINNED_LIMIT_CHANNEL } from "./skills.ts";
 
 /**
  * 多 Agent 群聊频道（M2）。
@@ -61,6 +62,11 @@ export interface Channel {
   /** 频道自己的自建技能引用（账户技能库 id），同样成员共享。 */
   skillRefs?: string[];
   /**
+   * 频道常驻技能 id：命中后对该频道所有成员每轮强制注入正文（上限 3）。
+   * 旧客户端不带该字段，保持可选以兼容。详见 `docs/技术方案-常驻技能-详细设计.md`。
+   */
+  pinnedSkillIds?: string[];
+  /**
    * 频道自己的连接（连接 id）：与成员 Agent 各自的连接互相独立，
    * 频道里添加后对全体成员生效（编排时注入到成员的可用连接里）。
    */
@@ -84,6 +90,7 @@ export const channelInputSchema = z.object({
   instructions: z.string().trim().max(4000).optional(),
   installedSkills: z.array(z.string().min(1).max(128)).max(200).optional(),
   skillRefs: z.array(z.string().min(1).max(128)).max(200).optional(),
+  pinnedSkillIds: z.array(z.string().min(1).max(128)).max(PINNED_LIMIT_CHANNEL).optional(),
   installedConnectors: z.array(z.string().trim().min(1).max(40)).max(20).optional(),
   pinned: z.boolean().optional(),
   leaderId: z.string().min(1).max(128).optional(),
@@ -101,6 +108,7 @@ export const channelUpdateSchema = z.object({
   instructions: z.string().trim().max(4000).optional(),
   installedSkills: z.array(z.string().min(1).max(128)).max(200).optional(),
   skillRefs: z.array(z.string().min(1).max(128)).max(200).optional(),
+  pinnedSkillIds: z.array(z.string().min(1).max(128)).max(PINNED_LIMIT_CHANNEL).optional(),
   installedConnectors: z.array(z.string().trim().min(1).max(40)).max(20).optional(),
   pinned: z.boolean().optional(),
   leaderId: z.string().min(1).max(128).optional(),

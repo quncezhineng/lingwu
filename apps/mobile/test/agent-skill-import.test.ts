@@ -24,6 +24,7 @@ import {
   createCustomSkill,
   heldCustomSkills,
   normalizeAgentSpace,
+  remapImportedPinnedSkills,
 } from "../src/agent-space-model.ts";
 
 const NOW = "2026-11-21T00:00:00.000Z";
@@ -286,4 +287,52 @@ test("copySkillsIntoLibrary：空快照导入不改变技能库，refs 为空数
     skillLibrary.map((skill) => skill.id),
     ["existing"],
   );
+});
+
+test("copySkillsIntoLibrary：返回「发布方 id → 技能库 id」改号映射，供常驻配置改写", () => {
+  const published = fakeSkill({ id: "alice-skill", name: "估值模型", purpose: "DCF" });
+  const { skillLibrary, refs, idMap } = copySkillsIntoLibrary([published], [], NOW);
+  assert.equal(idMap.get("alice-skill"), skillLibrary[0]?.id);
+  assert.equal(idMap.get("alice-skill"), refs[0]);
+  // 复用已有记录时同样改号到被复用的 id。
+  const reused = copySkillsIntoLibrary([published], skillLibrary, NOW);
+  assert.equal(reused.idMap.get("alice-skill"), skillLibrary[0]?.id);
+});
+
+test("remapImportedPinnedSkills：目录常驻原样保留，自建常驻按改号映射改写", () => {
+  const idMap = new Map([["alice-skill", "lib-1"]]);
+  const pinned = remapImportedPinnedSkills(["3-statement-model", "alice-skill"], idMap, [
+    "3-statement-model",
+    "lib-1",
+  ]);
+  // 目录技能 id 不变；自建技能 id 从发布方 id 改成导入方技能库里的新 id，顺序保持一致。
+  assert.deepEqual(pinned, ["3-statement-model", "lib-1"]);
+});
+
+test("remapImportedPinnedSkills：只保留导入后实际生效的技能 id", () => {
+  const idMap = new Map<string, string>();
+  // 未随导入带来 / 未安装的 id 一律丢弃；有效的只剩目录技能。
+  const pinned = remapImportedPinnedSkills(
+    ["installed-skill", "missing-skill", "another-missing"],
+    idMap,
+    ["installed-skill"],
+  );
+  assert.deepEqual(pinned, ["installed-skill"]);
+});
+
+test("remapImportedPinnedSkills：无常驻或全部无效时返回 undefined，不写 pinnedSkillIds", () => {
+  assert.equal(remapImportedPinnedSkills(undefined, new Map(), ["a"]), undefined);
+  assert.equal(remapImportedPinnedSkills([], new Map(), ["a"]), undefined);
+  assert.equal(remapImportedPinnedSkills(["ghost"], new Map(), ["a"]), undefined);
+});
+
+test("remapImportedPinnedSkills：去重并截到上限（3），保持原有顺序", () => {
+  const idMap = new Map([["custom-x", "lib-x"]]);
+  const pinned = remapImportedPinnedSkills(
+    ["a", "a", "custom-x", "custom-x", "b", "c", "d"],
+    idMap,
+    ["a", "lib-x", "b", "c", "d"],
+  );
+  // 去重保留首次出现顺序，并截到 PINNED_LIMIT_AGENT = 3。
+  assert.deepEqual(pinned, ["a", "lib-x", "b"]);
 });

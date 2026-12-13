@@ -1,8 +1,27 @@
 import { z } from "zod";
+import { builtinMarketSourceFor } from "../../../packages/domain/src/builtin-agents.ts";
+import { PINNED_LIMIT_AGENT } from "../../../packages/domain/src/skills.ts";
 
 const identifier = z.string().trim().min(1).max(128);
 const timestamp = z.string().trim().min(1).max(64);
 const shortText = (max: number) => z.string().max(max);
+
+/**
+ * 技能包附带文件的引用（T24）。
+ *
+ * `path` 相对技能根（如 `references/ib-terminology.md`），禁止 `..`、绝对路径与反斜杠；
+ * 内容按 `sha256` 存在内容寻址的对象存储（键 `skill-files/<sha256>`），元数据随技能库走。
+ * 单文件 ≤ 1 MB、整包 ≤ 50 个文件（服务端在上传接口里把关，schema 只兜底上限）。
+ */
+export const skillFileRefSchema = z
+  .object({
+    path: z.string().trim().min(1).max(300),
+    size: z.number().int().min(0).max(1_048_576),
+    sha256: z.string().regex(/^[a-f0-9]{64}$/),
+    kind: z.enum(["reference", "script", "asset"]),
+    mime: z.string().trim().min(1).max(120),
+  })
+  .strict();
 
 const skillSchema = z
   .object({
@@ -15,6 +34,10 @@ const skillSchema = z
     version: z.number().int().min(1).max(100_000),
     createdAt: timestamp,
     updatedAt: timestamp,
+    // 技能包附带文件清单（≤50）；纯文本技能与旧客户端不带该字段。
+    files: z.array(skillFileRefSchema).max(50).optional(),
+    // 市场导入的他人技能包是否允许在用户电脑沙箱里运行脚本；默认 false（不写即不放行）。
+    scriptsAllowed: z.boolean().optional(),
   })
   .strict();
 
@@ -71,6 +94,13 @@ const agentSchema = z
     // 从市场导入的自建技能快照（≤60，与市场记录 customSkills 的上限一致）；
     // 导入后才能与发布方保持完整一致的技能配置。
     customSkills: z.array(skillSchema).max(60),
+    // 用户常驻技能 id（上限 3，不含平台锁定常驻项）：每轮强制注入正文。
+    // 旧客户端不带该字段，保持可选以兼容；PUT 时缺键表示「未修改」。
+    pinnedSkillIds: z.array(identifier).max(PINNED_LIMIT_AGENT).optional(),
+    // 从智能体市场导入的来源标记：`builtin:<市场内置 id>` 或 `market:<owner>:<agentId>`，
+    // 平台策略据此定向锁定。上限 300 足以容纳最长 owner + agentId 组合。
+    // 旧客户端不带该字段，保持可选以兼容。
+    marketSource: z.string().trim().min(1).max(300).optional(),
   })
   .strict();
 
@@ -144,6 +174,51 @@ export const agentSpaceSchema = z
 
 export type PersistedAgentSpace = z.infer<typeof agentSpaceSchema>;
 
+/** agent-space 里的一条 Agent。 */
+export type StoredAgent = PersistedAgentSpace["agents"][number];
+
+/**
+ * PUT 保存时的旧客户端字段保留合并。
+ *
+ * 旧客户端不认识 `pinnedSkillIds` / `marketSource`，保存时不会带上这两个键。
+ * zod 解析后缺省键仍不存在（`in` 判断有效），因此「缺键 = 未修改」，沿用库里的值；
+ * 显式空数组表示「清空」。就地改写 `next.agents`。
+ */
+export function mergeMissingAgentFields(
+  next: PersistedAgentSpace,
+  previous: PersistedAgentSpace | null | undefined,
+): void {
+  if (!previous) return;
+  for (const agent of next.agents) {
+    const before = previous.agents.find((item) => item.id === agent.id);
+    if (!before) continue;
+    if (!("pinnedSkillIds" in agent) && before.pinnedSkillIds)
+      agent.pinnedSkillIds = before.pinnedSkillIds;
+    if (!("marketSource" in agent) && before.marketSource) agent.marketSource = before.marketSource;
+  }
+}
+
+/**
+ * 读取时的 `marketSource` 懒回填（设计 §5.4）。
+ *
+ * 早于 `marketSource` 版本导入的内置智能体没有来源记录。凡「缺 `marketSource`，
+ * 且 `name` + `role` 与某个内置条目完全相同的」存量 Agent，按一次推断写回
+ * `builtin:<id>`；名字（或 role）被用户改过的匹配不上，保持原样。
+ *
+ * 就地改写 `state.agents`，返回是否有改动（有新回填的 Agent 即 true）。
+ */
+export function backfillMarketSource(state: PersistedAgentSpace): boolean {
+  let changed = false;
+  for (const agent of state.agents) {
+    if (agent.marketSource) continue;
+    const source = builtinMarketSourceFor(agent.name, agent.role);
+    if (!source) continue;
+    agent.marketSource = source;
+    changed = true;
+  }
+  return changed;
+}
+
 /**
  * 智能体市场里的一条公开记录（跨用户共享）。
  *
@@ -174,6 +249,10 @@ export const marketAgentRecordSchema = z
     customSkills: z.array(skillSchema).max(60).optional(),
     // 公开时同步的连接器引用 id（账户级资产，导入方拿到的是 id 引用而非连接本体）。
     connectors: z.array(identifier).max(20).optional(),
+    // 公开时同步发布方配置的常驻技能 id（上限 3，不含平台锁定项）。
+    // 广场详情页据此展示「常驻技能」；导入时随技能分区一起同步，导入方得到相同的常驻配置。
+    // 旧公开记录不带该字段，保持可选以兼容。
+    pinnedSkillIds: z.array(identifier).max(PINNED_LIMIT_AGENT).optional(),
     instructions: z.string().max(4000).optional(),
     createdAt: timestamp,
     updatedAt: timestamp,

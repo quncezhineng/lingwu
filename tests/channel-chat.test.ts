@@ -18,13 +18,59 @@ import {
   parseMentionIntent,
   parseRelevance,
 } from "../apps/server/src/engine/channel-chat.ts";
+import { PINNED_BODY_HEADING } from "../apps/server/src/engine/prompt-builder.ts";
+import { resetSkillPolicyCache } from "../apps/server/src/engine/skill-policy.ts";
 import type { Channel, ChannelMessage } from "../packages/domain/src/channel.ts";
 import { appointedLeaderId, channelHistoryPage } from "../packages/domain/src/channel.ts";
+import type { PinnedPreviewResponse } from "../packages/domain/src/skills.ts";
 
 /** 频道对话结束后的「沉淀记忆」整理请求，用它给 fixture 一个只回 JSON 的开关。 */
 const MEMORY_TURN_MARK = "你在维护一个多人协作频道";
 /** fixture 假装整理出的这条记忆，供断言「自动沉淀真的落进了频道」。 */
 const AUTO_MEMORY_TEXT = "继续跟踪 AI 芯片需求，风险偏好保持中等";
+
+/** 递归收集请求体里所有文本（Responses API 的 input 是嵌套 content 数组）。 */
+function collectRequestText(value: unknown): string {
+  if (typeof value === "string") return value;
+  if (Array.isArray(value)) return value.map(collectRequestText).join("\n");
+  if (value && typeof value === "object") {
+    const record = value as Record<string, unknown>;
+    if (typeof record.text === "string") return record.text;
+    return Object.values(record).map(collectRequestText).join("\n");
+  }
+  return "";
+}
+
+/** 频道成员共用的 agent-space 固定数据：系统 Agent + 甲 / 乙 / 丙。 */
+function agentSpace() {
+  const agent = (id: string, name: string, system: boolean) => ({
+    id,
+    threadId: `${id}-thread`,
+    template: system ? "general" : "custom",
+    name,
+    role: name,
+    persona: "给出可核验的分析。",
+    avatar: "orb",
+    system,
+    threadExists: false,
+    createdAt: "2026-01-01T00:00:00.000Z",
+    skills: [],
+    customSkills: [],
+  });
+  return {
+    version: 1,
+    currentAgentId: "system-agent",
+    agents: [
+      agent("system-agent", "系统", true),
+      agent("agent-a", "甲", false),
+      agent("agent-b", "乙", false),
+      agent("agent-c", "丙", false),
+    ],
+    preferences: { name: "", risk: "", markets: [], areas: [], goal: "", horizon: "" },
+    onboardingDone: true,
+    onboardingStep: 4,
+  };
+}
 
 /** 最小 OpenAI Responses 协议 fixture：每个请求回一段逐字文本，验证流式链路。 */
 async function textModelFixture(t: TestContext) {
@@ -35,21 +81,11 @@ async function textModelFixture(t: TestContext) {
     let body = "";
     for await (const chunk of request) body += chunk;
     // 记录发给模型的指令 / 消息，验证成员人设与「接话」注入。
+    let parsed: Record<string, unknown> = {};
     try {
-      const parsed = JSON.parse(body) as Record<string, unknown>;
-      // 递归收集请求里所有文本（Responses API 的 input 是嵌套 content 数组）。
-      const collect = (value: unknown): string => {
-        if (typeof value === "string") return value;
-        if (Array.isArray(value)) return value.map(collect).join("\n");
-        if (value && typeof value === "object") {
-          const record = value as Record<string, unknown>;
-          if (typeof record.text === "string") return record.text;
-          return Object.values(record).map(collect).join("\n");
-        }
-        return "";
-      };
+      parsed = JSON.parse(body) as Record<string, unknown>;
       // 沉淀记忆是每轮对话结束后的额外整理请求，不参与 prompts 的下标断言。
-      if (!body.includes(MEMORY_TURN_MARK)) prompts.push(collect(parsed));
+      if (!body.includes(MEMORY_TURN_MARK)) prompts.push(collectRequestText(parsed));
     } catch {
       // ignore non-JSON bodies
     }
@@ -57,6 +93,11 @@ async function textModelFixture(t: TestContext) {
     const emit = (type: string, value: object) =>
       response.write(`data: ${JSON.stringify({ type, ...value })}\n\n`);
     const base = { id: "response-fixture", created_at: 1000, model: "fixture" };
+    // T07 兜底验收用的假模型：请求带标记、且这一轮给了工具（即成员的发言请求）时，
+    // 只回一次工具调用、不产出任何文本，逼出 channel-fallback 兜底补答。
+    // 兜底补答走 completeText（不带工具），不会再次命中这个分支。
+    const toolOnly =
+      body.includes("FORCE_TOOLONLY") && Array.isArray(parsed.tools) && parsed.tools.length > 0;
     const memoryTurn = body.includes(MEMORY_TURN_MARK);
     const leaderChange = body.includes("LEADER_ONLY");
     const mentionTurn = body.includes("MENTION_TURN");
@@ -97,6 +138,33 @@ async function textModelFixture(t: TestContext) {
                     ? "@乙 看港股。\n@丙 看美股。"
                     : "@乙 看港股。"
                   : "先看需求，再给结论。";
+    if (toolOnly) {
+      // 只调工具、不出字：output 里只有一个 function_call，没有任何 output_text。
+      const call = {
+        id: "call-fixture",
+        type: "function_call",
+        call_id: "call-fixture",
+        name: "list_files",
+        arguments: "{}",
+        status: "completed",
+      };
+      emit("response.created", { response: { ...base, status: "in_progress" } });
+      emit("response.completed", {
+        response: {
+          ...base,
+          status: "completed",
+          output: [call],
+          usage: {
+            input_tokens: 10,
+            output_tokens: 8,
+            input_tokens_details: { cached_tokens: 0 },
+            output_tokens_details: { reasoning_tokens: 0 },
+          },
+        },
+      });
+      response.end("data: [DONE]\n\n");
+      return;
+    }
     if (body.includes("WORK_PART") && body.includes("FORCE_PARALLEL")) {
       parallelWorkInFlight += 1;
       prompts.maxWorkOverlap = Math.max(prompts.maxWorkOverlap, parallelWorkInFlight);
@@ -244,6 +312,9 @@ function config(dataDir: string, hindsightBaseUrl?: string): Config {
     intelligenceApiKey: "test-project-key-never-sent",
     googleRedirectUri: "http://localhost:8787/api/google/callback",
     allowedOrigins: [],
+    // 打开常驻技能灰度：默认策略只命中「红利分析师 / 系统 Agent」，本文件既有的
+    // 甲乙丙成员与频道都不命中，因此不会改变其它用例的提示词，只让 T18/T19 验收可用。
+    pinnedSkills: true,
     ...(hindsightBaseUrl ? { hindsightBaseUrl } : {}),
   };
 }
@@ -295,33 +366,7 @@ test("channel chat replies with one member, keeps history, and a mention selects
   // 两个成员各回一轮文本。
   const prompts = await textModelFixture(t);
   // 先写入 agent-space，否则成员 threadId 无法解析（members 为空）。
-  const agent = (id: string, name: string, system: boolean) => ({
-    id,
-    threadId: `${id}-thread`,
-    template: system ? "general" : "custom",
-    name,
-    role: name,
-    persona: "给出可核验的分析。",
-    avatar: "orb",
-    system,
-    threadExists: false,
-    createdAt: "2026-01-01T00:00:00.000Z",
-    skills: [],
-    customSkills: [],
-  });
-  const space = {
-    version: 1,
-    currentAgentId: "system-agent",
-    agents: [
-      agent("system-agent", "系统", true),
-      agent("agent-a", "甲", false),
-      agent("agent-b", "乙", false),
-      agent("agent-c", "丙", false),
-    ],
-    preferences: { name: "", risk: "", markets: [], areas: [], goal: "", horizon: "" },
-    onboardingDone: true,
-    onboardingStep: 4,
-  };
+  const space = agentSpace();
   assert.equal(
     (
       await server.app.request("/api/agent-space", {
@@ -378,6 +423,32 @@ test("channel chat replies with one member, keeps history, and a mention selects
   assert.ok(answer.includes("use_connection"), "提示词列出账号已连接的连接");
   assert.ok(answer.includes("get_quote"), "频道成员和单聊一样能要行情");
   assert.equal(answer.includes("这条频道现在没有行情工具"), false);
+  // T07：频道 reply 的提示词改由统一构建器按设计 §7.2 的段序拼装。各段文本与改造前逐字一致，
+  // 但 `mode-format`（群聊规范）现在排在 `channel` 之后、`longform` 排在 `history` 之前，
+  // 与旧的手工拼接顺序不同，因此这里按「每段都在 + 段序符合设计」验收，不做整串快照比对。
+  assert.ok(answer.includes('You are 甲, acting as "甲" in a multi-agent group chat.'), "人设段");
+  assert.ok(answer.includes("Channel note: 测试频道"), "频道段");
+  assert.ok(answer.includes("You are replying inside a group discussion."), "群聊规范段");
+  assert.ok(answer.includes("Long-form rule:"), "长文规则段");
+  // 首轮这条频道还没有历史，`history` 段为空会被构建器丢弃，所以这里只断言确实存在的段；
+  // 历史段的出现与段序留到有历史的轮次再验证。
+  const replyOrder = [
+    'You are 甲, acting as "甲" in a multi-agent group chat.',
+    "Channel note: 测试频道",
+    "You are replying inside a group discussion.",
+    "Installed skills for this channel.",
+    "Long-form rule:",
+    "Your long-term memory for this turn",
+  ].map((marker) => answer.indexOf(marker));
+  assert.ok(
+    replyOrder.every((index) => index >= 0),
+    "reply 提示词要包含人设 / 频道 / 规范 / 技能清单 / 长文规则 / 记忆六段",
+  );
+  assert.deepEqual(
+    [...replyOrder].sort((left, right) => left - right),
+    replyOrder,
+    "段序符合设计 §7.2",
+  );
   assert.equal(
     events.some((e) => e.data && JSON.stringify(e.data).includes("RELEVANCE_ONLY")),
     false,
@@ -490,6 +561,17 @@ test("channel chat replies with one member, keeps history, and a mention selects
   const followUp = prompts.at(-1) ?? "";
   assert.ok(followUp.includes("分析一下 AI 芯片需求"), "追问要带上这个频道最近的消息");
   assert.ok(followUp.includes("先看需求，再给结论。"));
+  // 有了历史之后，`history` 段才真正出现，并按设计 §7.2 排在 `longform` 与 `memory` 之间。
+  const historyIndex = followUp.indexOf("Recent channel messages");
+  assert.ok(historyIndex >= 0, "有历史的轮次要带上这个频道最近的消息");
+  assert.ok(
+    followUp.indexOf("Long-form rule:") < historyIndex,
+    "长文规则排在历史之前（§7.2 段序）",
+  );
+  assert.ok(
+    followUp.indexOf("Your long-term memory for this turn") > historyIndex,
+    "记忆排在历史之后（§7.2 段序）",
+  );
 
   const remembered = await server.app.request(`/api/channels/${channel.id}/chat`, {
     method: "POST",
@@ -860,6 +942,133 @@ test("channel chat replies with one member, keeps history, and a mention selects
   assert.ok(parallelPrompts[summaryAt]?.includes("乙"));
   assert.ok(parallelPrompts[summaryAt]?.includes("丙"));
 
+  // T07：频道各模式接入统一构建器后，分工 / 执行 / 汇总三档的段集合符合设计 §7.2 表格。
+  // 先给成员和频道都补上「标准指令」并装一个频道技能，让 persona / channel / skill-list
+  // 三段都有可断言的内容；名字与角色只由 persona 段提供一次。
+  const withInstructions = {
+    ...space,
+    agents: space.agents.map((item) =>
+      item.id === "agent-a" || item.id === "agent-b"
+        ? { ...item, instructions: `STANDING-${item.id}` }
+        : item,
+    ),
+  };
+  assert.equal(
+    (
+      await server.app.request("/api/agent-space", {
+        method: "PUT",
+        headers: headers(),
+        body: JSON.stringify(withInstructions),
+      })
+    ).status,
+    200,
+  );
+  const designed = await server.app.request("/api/channels", {
+    method: "POST",
+    headers: headers(),
+    body: JSON.stringify({
+      name: "接构建器",
+      agentIds: ["agent-a", "agent-b"],
+      description: "频道备注",
+      instructions: "CHANNEL-RULE",
+      installedSkills: ["earnings-analysis"],
+    }),
+  });
+  assert.equal(designed.status, 201);
+  const designedChannel = (await designed.json()) as Channel;
+  // 历史是在每轮开始前一次性快照的：同一条四拍（分工→执行→汇总）里组长刚写的分工不会
+  // 出现在后面的执行轮里。要按设计 §7.2 验收「执行轮带 Recent channel messages」，
+  // 先在频道里跑一轮普通提问，让历史里真的有一条消息。
+  const warmUp = await server.app.request(`/api/channels/${designedChannel.id}/chat`, {
+    method: "POST",
+    headers: headers(),
+    body: JSON.stringify({ text: "@甲 先热身一下" }),
+  });
+  assert.equal(warmUp.status, 200);
+  await readSse(warmUp);
+  const beforeDesigned = prompts.length;
+  const designedChat = await server.app.request(`/api/channels/${designedChannel.id}/chat`, {
+    method: "POST",
+    headers: headers(),
+    body: JSON.stringify({ text: "今天看盘 FORCE_ASSIGN" }),
+  });
+  assert.equal(designedChat.status, 200);
+  const designedEvents = await readSse(designedChat);
+  assert.deepEqual(
+    designedEvents
+      .filter((event) => event.event === "member_start")
+      .map((event) => event.data.agentId),
+    ["agent-a", "agent-b", "agent-a"],
+    "分工 → 执行 → 汇总三拍",
+  );
+  const designedPrompts = prompts.slice(beforeDesigned);
+  const assignDesigned = designedPrompts.find((prompt) => prompt.includes("ASSIGN_ONLY")) ?? "";
+  assert.ok(assignDesigned.includes('You are 甲, acting as "甲" in a multi-agent group chat.'));
+  assert.ok(assignDesigned.includes("You are the lead."), "分工格式只留「你是组长」，不再重复名字");
+  assert.equal(assignDesigned.includes("You are 甲, the lead."), false);
+  assert.equal(assignDesigned.includes("Installed skills"), false, "分工轮不带技能清单");
+  assert.equal(assignDesigned.includes("Recent channel messages"), false, "分工轮不带历史");
+  const workDesigned = designedPrompts.find((prompt) => prompt.includes("WORK_PART")) ?? "";
+  assert.ok(workDesigned.includes('You are 乙, acting as "乙" in a multi-agent group chat.'));
+  assert.ok(
+    workDesigned.includes("Your standing instructions: STANDING-agent-b"),
+    "执行轮带成员指令",
+  );
+  assert.ok(
+    workDesigned.includes("Channel standing instructions: CHANNEL-RULE"),
+    "执行轮带频道指令",
+  );
+  assert.ok(workDesigned.includes("Installed skills for this channel."), "执行轮带频道技能清单");
+  assert.ok(workDesigned.includes("Recent channel messages"), "执行轮带历史");
+  assert.ok(workDesigned.includes("earnings-analysis"));
+  const summaryDesigned = designedPrompts.find((prompt) => prompt.includes("SUMMARIZE_ONLY")) ?? "";
+  assert.ok(summaryDesigned.includes('You are 甲, acting as "甲" in a multi-agent group chat.'));
+  assert.ok(
+    summaryDesigned.includes("Your standing instructions: STANDING-agent-a"),
+    "汇总轮带组长指令",
+  );
+  assert.ok(summaryDesigned.includes("Channel standing instructions: CHANNEL-RULE"));
+  assert.equal(summaryDesigned.includes("Installed skills"), false, "汇总轮不带技能清单");
+  assert.equal(summaryDesigned.includes("get_quote"), false, "汇总轮不带工具");
+
+  // T07 兜底：模型只调工具不出字时，speak() 会退到 channel-fallback 补答。兜底走
+  // completeText（不带工具），system 由统一构建器按 fallback 段集合拼装，
+  // 必须带上群聊规范与频道共享指令，补出来的话也要真的落到界面。
+  const beforeFallback = prompts.length;
+  const fallbackChat = await server.app.request(`/api/channels/${designedChannel.id}/chat`, {
+    method: "POST",
+    headers: headers(),
+    body: JSON.stringify({ text: "@甲 只看工具 FORCE_TOOLONLY" }),
+  });
+  assert.equal(fallbackChat.status, 200);
+  const fallbackEvents = await readSse(fallbackChat);
+  assert.deepEqual(
+    fallbackEvents
+      .filter((event) => event.event === "member_start")
+      .map((event) => event.data.agentId),
+    ["agent-a"],
+  );
+  const fallbackPrompts = prompts.slice(beforeFallback);
+  // 兜底补答是这一轮里唯一「不带工具」的补全请求，用它的追加要求把它挑出来。
+  const fallbackPrompt =
+    fallbackPrompts.find((prompt) => prompt.includes("Answer the user now in their language.")) ??
+    "";
+  assert.ok(
+    fallbackPrompt.includes("You are replying inside a group discussion."),
+    "兜底补答带群聊规范",
+  );
+  assert.ok(
+    fallbackPrompt.includes("Channel standing instructions: CHANNEL-RULE"),
+    "兜底补答要带频道共享指令",
+  );
+  assert.ok(fallbackPrompt.includes('You are 甲, acting as "甲"'), "兜底补答带成员人设");
+  assert.ok(
+    fallbackEvents.some(
+      (event) => event.event === "member_done" && String(event.data.text).includes("先看需求"),
+    ),
+    "兜底补答的结果要作为成员回复发出",
+  );
+
   const slow = createServer((request, response) => {
     response.writeHead(200, { "Content-Type": "text/event-stream" });
     response.write(
@@ -1098,4 +1307,420 @@ test("channel chat requires auth and rejects unknown channels", async () => {
     ).status,
     404,
   );
+});
+
+// T18 / T19 端到端验收：常驻技能正文真的进了频道 work 请求体，且预览接口与它逐字一致。
+test("pinned skills are injected into channel work prompts and the preview matches", async (t) => {
+  const prompts = await textModelFixture(t);
+
+  // 两位成员带不同的「自带常驻」：甲多带一份三表模型，乙没有任何自带技能。
+  // 频道再常驻一份财报分析——这样频道预览换成员时，合并结果会随之变化。
+  const base = agentSpace();
+  const space = {
+    ...base,
+    agents: base.agents.map((agent) =>
+      agent.id === "agent-a"
+        ? {
+            ...agent,
+            installedSkills: ["3-statement-model"],
+            pinnedSkillIds: ["3-statement-model"],
+          }
+        : agent,
+    ),
+  };
+  assert.equal(
+    (
+      await server.app.request("/api/agent-space", {
+        method: "PUT",
+        headers: headers(),
+        body: JSON.stringify(space),
+      })
+    ).status,
+    200,
+  );
+
+  const created = await server.app.request("/api/channels", {
+    method: "POST",
+    headers: headers(),
+    body: JSON.stringify({
+      name: "常驻频道",
+      agentIds: ["agent-a", "agent-b"],
+      description: "测试常驻注入",
+      installedSkills: ["earnings-analysis"],
+      pinnedSkillIds: ["earnings-analysis"],
+    }),
+  });
+  assert.equal(created.status, 201);
+  const channel = (await created.json()) as Channel;
+  // T18 验收：勾选常驻后，频道记录里带上 pinnedSkillIds。
+  assert.deepEqual(channel.pinnedSkillIds, ["earnings-analysis"], "频道常驻要落库");
+
+  // T19：乙（无自带技能）的预览 = 频道常驻的一份财报分析，正文即注入内容。
+  const previewRes = await server.app.request(
+    `/api/skills/pinned-preview?channelId=${channel.id}&agentId=agent-b`,
+    { headers: headers() },
+  );
+  assert.equal(previewRes.status, 200);
+  const preview = (await previewRes.json()) as PinnedPreviewResponse;
+  assert.ok(preview.text.startsWith(PINNED_BODY_HEADING), "预览要以常驻段标题开头");
+  assert.ok(
+    preview.text.includes("### [频道] 财报分析（earnings-analysis）"),
+    "预览要标出来源与技能 id",
+  );
+  assert.ok(preview.tokens > 0);
+  assert.deepEqual(
+    preview.sections.map((section) => section.id),
+    ["earnings-analysis"],
+  );
+
+  // T18 验收：触发四拍分工，工作中那一条请求体里要带回同一段常驻正文。
+  const before = prompts.length;
+  const chat = await server.app.request(`/api/channels/${channel.id}/chat`, {
+    method: "POST",
+    headers: headers(),
+    body: JSON.stringify({ text: "今天看看盘面 FORCE_ASSIGN" }),
+  });
+  assert.equal(chat.status, 200);
+  const events = await readSse(chat);
+  assert.deepEqual(
+    events.filter((event) => event.event === "member_start").map((event) => event.data.agentId),
+    ["agent-a", "agent-b", "agent-a"],
+    "组长安排、组员工作、组长汇总",
+  );
+  const turn = prompts.slice(before);
+  const workPrompt = turn.find((prompt) => prompt.includes("WORK_PART")) ?? "";
+  assert.ok(workPrompt.includes(PINNED_BODY_HEADING), "work 请求体要含常驻段标题");
+  assert.ok(
+    workPrompt.includes("### [频道] 财报分析（earnings-analysis）"),
+    "work 请求体要含该技能的正文分段",
+  );
+  // T19 验收 1：预览文本与截获的请求体里的常驻段逐字一致。
+  assert.ok(workPrompt.includes(preview.text), "预览文本要与 work 请求体里的常驻段逐字一致");
+
+  // T19 验收 2：换成员 → 甲多带一份 Agent 常驻，合并后的文本随之变化。
+  const jiaRes = await server.app.request(
+    `/api/skills/pinned-preview?channelId=${channel.id}&agentId=agent-a`,
+    { headers: headers() },
+  );
+  const jia = (await jiaRes.json()) as PinnedPreviewResponse;
+  assert.notEqual(jia.text, preview.text, "不同成员的常驻合并结果不同");
+  assert.ok(jia.text.includes("（3-statement-model）"), "甲自己的常驻也要出现");
+  assert.deepEqual(
+    jia.sections.map((section) => section.id),
+    ["earnings-analysis", "3-statement-model"],
+    "频道常驻在前、Agent 常驻在后",
+  );
+
+  // T19 验收 2：切到「组长分工时」只显示要点，且不再提示 use_skill（分工请求没有工具）。
+  const assignRes = await server.app.request(
+    `/api/skills/pinned-preview?channelId=${channel.id}&agentId=agent-a&mode=assign`,
+    { headers: headers() },
+  );
+  const assign = (await assignRes.json()) as PinnedPreviewResponse;
+  assert.ok(assign.sections.length >= 1);
+  assert.ok(
+    assign.sections.every((section) => section.mode === "summary"),
+    "分工模式一律要点",
+  );
+  assert.equal(
+    assign.text.includes("（要点模式：回答前先调用 use_skill 读取全文）"),
+    false,
+    "分工请求没有工具，不该提示 use_skill",
+  );
+});
+
+test("channel reply degrades budget sections before locked pinned skills and stays deterministic", async (t) => {
+  const userPinnedIds = ["budget-pinned-1", "budget-pinned-2", "budget-pinned-3"] as const;
+  const fileNames = ["budget-1.txt", "budget-2.txt", "budget-3.txt", "budget-4.txt"] as const;
+  const attachmentMarkers = ["附件一正文", "附件二正文", "附件三正文", "附件四正文"] as const;
+
+  const normalizePrompt = (prompt: string) =>
+    prompt.replace(/File ([^(]+) \([^)]+\)/g, "File $1 (ID)");
+
+  const customSkill = (id: string, name: string, token: string, createdAt: string) => ({
+    id,
+    name,
+    purpose: `${name}要点`,
+    instructions: `先列范围，再列证据。${token.repeat(2_300)}`,
+    outputFormat: `${name}输出格式：${token.repeat(300)}`,
+    enabled: true,
+    version: 1,
+    createdAt,
+    updatedAt: createdAt,
+  });
+
+  async function runScenario() {
+    const prompts = await textModelFixture(t);
+    const localDirectory = await mkdtemp(join(tmpdir(), "lingwu-channel-budget-"));
+    const localDb = await createStore({ dataDir: join(localDirectory, "db") });
+    const localServer = await createApp(localDb, {
+      ...config(localDirectory, hindsight.baseUrl),
+      promptSystemBudget: 24_000,
+      promptPinnedBudget: 6_000,
+      pinnedFullMax: 3_000,
+      memoryTopK: 8,
+    });
+    // 本场景要覆盖 tier 1「平台锁定常驻不降级」：默认策略已不含锁定条目，这里显式写入
+    // 一份覆盖记录（对导入来源 `builtin:dividend-analyst` 锁定 + 常驻高股息分析）。
+    await localDb.put("system", "settings", {
+      id: "skill-policy",
+      version: 1,
+      entries: [
+        {
+          skillId: "high-dividend-analysis",
+          locked: true,
+          pinned: true,
+          targets: [{ kind: "agents", marketSources: ["builtin:dividend-analyst"] }],
+          noteZh: "红利策略分析师按这份方法做分析，保证口径一致。",
+        },
+      ],
+    });
+    resetSkillPolicyCache();
+    const localToken = (await localServer.auth.issue("alice")).token;
+    const localHeaders = () => ({
+      Authorization: `Bearer ${localToken}`,
+      "Content-Type": "application/json",
+    });
+    const infoLines: string[] = [];
+    const errorLines: unknown[] = [];
+    const originalInfo = console.info;
+    const originalError = console.error;
+    console.info = (...args: unknown[]) => {
+      const first = args[0];
+      infoLines.push(typeof first === "string" ? first : JSON.stringify(first));
+    };
+    console.error = (...args: unknown[]) => {
+      errorLines.push(args[0]);
+    };
+
+    try {
+      const base = agentSpace();
+      const createdAt = "2026-01-01T00:00:00.000Z";
+      const space = {
+        ...base,
+        agents: base.agents
+          .filter((agent) => ["system-agent", "agent-a", "agent-b"].includes(agent.id))
+          .map((agent) =>
+            agent.id === "agent-b"
+              ? {
+                  ...agent,
+                  marketSource: "builtin:dividend-analyst",
+                  skillRefs: [...userPinnedIds],
+                  pinnedSkillIds: [...userPinnedIds],
+                }
+              : agent,
+          ),
+        skillLibrary: [
+          customSkill(userPinnedIds[0], "预算常驻一", "甲", createdAt),
+          customSkill(userPinnedIds[1], "预算常驻二", "乙", createdAt),
+          customSkill(userPinnedIds[2], "预算常驻三", "丙", createdAt),
+        ],
+      };
+
+      assert.equal(
+        (
+          await localServer.app.request("/api/agent-space", {
+            method: "PUT",
+            headers: localHeaders(),
+            body: JSON.stringify(space),
+          })
+        ).status,
+        200,
+      );
+
+      const created = await localServer.app.request("/api/channels", {
+        method: "POST",
+        headers: localHeaders(),
+        body: JSON.stringify({
+          name: "预算降级频道",
+          agentIds: ["agent-a", "agent-b"],
+          description: "测试预算降级顺序",
+          installedSkills: ["earnings-analysis"],
+          pinnedSkillIds: ["earnings-analysis"],
+        }),
+      });
+      assert.equal(created.status, 201);
+      const channel = (await created.json()) as Channel;
+
+      for (let index = 0; index < 50; index++) {
+        await localDb.put("alice", "memories", {
+          id: `budget-memory-${index}`,
+          agentId: channel.id,
+          kind: "fact",
+          source: "Channel chat",
+          text: `频道记忆${index}-${"研".repeat(140)}`,
+          createdAt: `2026-01-01T00:${String(index).padStart(2, "0")}:00.000Z`,
+        });
+      }
+
+      for (let index = 0; index < 12; index++) {
+        const text = `历史${index}-${"盘".repeat(2_000)}`;
+        await localDb.put("alice", "channel_messages", {
+          id: `budget-history-${index}`,
+          channelId: channel.id,
+          role: index % 2 === 0 ? ("user" as const) : ("member" as const),
+          ...(index % 2 === 0 ? {} : { agentId: "agent-a", title: "甲" }),
+          text,
+          createdAt: `2026-01-01T01:${String(index).padStart(2, "0")}:00.000Z`,
+        });
+      }
+
+      const attachmentIds: string[] = [];
+      for (const [index, name] of fileNames.entries()) {
+        const form = new FormData();
+        form.set(
+          "file",
+          new File([`${attachmentMarkers[index]}${"财".repeat(6_000)}`], name, {
+            type: "text/plain",
+          }),
+        );
+        const uploaded = await localServer.app.request("/api/files", {
+          method: "POST",
+          headers: { Authorization: `Bearer ${localToken}` },
+          body: form,
+        });
+        assert.equal(uploaded.status, 201);
+        attachmentIds.push(((await uploaded.json()) as { id: string }).id);
+      }
+
+      const previewRes = await localServer.app.request(
+        `/api/skills/pinned-preview?channelId=${channel.id}&agentId=agent-b`,
+        { headers: localHeaders() },
+      );
+      assert.equal(previewRes.status, 200);
+      const preview = (await previewRes.json()) as PinnedPreviewResponse;
+
+      const before = prompts.length;
+      const response = await localServer.app.request(`/api/channels/${channel.id}/chat`, {
+        method: "POST",
+        headers: localHeaders(),
+        body: JSON.stringify({
+          text: "@乙 请结合附件、历史和记忆直接给我结论",
+          attachmentIds,
+        }),
+      });
+      assert.equal(response.status, 200);
+      const events = await readSse(response);
+      assert.deepEqual(
+        events.filter((event) => event.event === "member_start").map((event) => event.data.agentId),
+        ["agent-b"],
+      );
+      const replyPrompt =
+        prompts
+          .slice(before)
+          .find((prompt) =>
+            prompt.includes('You are 乙, acting as "乙" in a multi-agent group chat.'),
+          ) ?? "";
+      assert.ok(replyPrompt, "要能截到乙的 reply 请求体");
+
+      const reports = infoLines
+        .map((line) => {
+          try {
+            return JSON.parse(line) as {
+              event?: string;
+              mode?: string;
+              agentId?: string;
+              channelId?: string;
+              sections?: { key: string; degraded: number }[];
+              pinned?: { id: string; mode: string; locked: boolean; origin: string }[];
+            };
+          } catch {
+            return null;
+          }
+        })
+        .filter(
+          (entry): entry is NonNullable<typeof entry> =>
+            Boolean(entry) &&
+            entry?.event === "prompt.report" &&
+            entry.mode === "channel-reply" &&
+            entry.agentId === "agent-b" &&
+            entry.channelId === channel.id,
+        );
+      const report = reports.at(-1);
+      assert.ok(report, "reply 请求要打 prompt.report");
+
+      return {
+        preview,
+        replyPrompt: normalizePrompt(replyPrompt),
+        report,
+        errorLines,
+      };
+    } finally {
+      console.info = originalInfo;
+      console.error = originalError;
+      resetSkillPolicyCache();
+      await localServer.agent.stop();
+      await localDb.close();
+      await rm(localDirectory, { recursive: true, force: true });
+    }
+  }
+
+  const first = await runScenario();
+  assert.ok(first.preview.text.startsWith(PINNED_BODY_HEADING), "常驻预览要带标题");
+  assert.deepEqual(
+    first.preview.sections.map((section) => section.id),
+    ["high-dividend-analysis", "earnings-analysis", ...userPinnedIds],
+    "顺序要是平台锁定 -> 频道 -> 用户常驻",
+  );
+  assert.deepEqual(
+    first.preview.sections.slice(0, 2).map((section) => section.mode),
+    ["full", "full"],
+    "锁定常驻与频道常驻在这个场景下都应保持全文",
+  );
+  const userModes = first.preview.sections.slice(2).map((section) => section.mode);
+  assert.ok(userModes.includes("summary"), "至少要有用户常驻被降成要点");
+  const firstSummary = userModes.indexOf("summary");
+  assert.ok(
+    userModes.slice(firstSummary).every((mode) => mode === "summary"),
+    "同档用户常驻要从靠后的开始降级",
+  );
+  assert.ok(first.replyPrompt.includes(PINNED_BODY_HEADING), "reply 请求体要带常驻正文标题");
+  assert.ok(
+    first.replyPrompt.includes(
+      "No long-term memory was preloaded this turn to save context. Call recall_memory when earlier saved context may matter.",
+    ),
+    "记忆要降到 0 档",
+  );
+  assert.ok(
+    first.replyPrompt.includes(
+      "Attached files (contents omitted to save context; call read_file with the id when needed):",
+    ),
+    "附件要降到仅文件名档",
+  );
+  assert.ok(first.replyPrompt.includes("Recent channel messages, oldest first."), "历史段要保留");
+  assert.ok(first.replyPrompt.includes("历史11-"), "较新的历史要还在");
+  assert.ok(!first.replyPrompt.includes("历史0-"), "历史降级后只保留最近几条");
+  assert.ok(first.replyPrompt.includes("### [平台锁定] 高股息分析（high-dividend-analysis）"));
+  assert.ok(!first.replyPrompt.includes(attachmentMarkers[0]), "附件正文不该继续留在提示词里");
+  assert.ok(first.replyPrompt.includes("File budget-1.txt (ID)"), "附件名要保留");
+  assert.equal(
+    first.errorLines.some(
+      (entry) =>
+        typeof entry === "object" &&
+        entry !== null &&
+        "context" in entry &&
+        (entry as { context?: { phase?: string } }).context?.phase === "prompt.pinned-over-budget",
+    ),
+    false,
+    "锁定常驻保持全文时不该触发 over-budget 告警",
+  );
+
+  const degraded = new Map(
+    (first.report?.sections ?? []).map((section) => [section.key, section.degraded]),
+  );
+  assert.equal(degraded.get("memory"), 2, "记忆应走 8 -> 4 -> 0 两档降级");
+  assert.equal(degraded.get("attachments"), 2, "附件应走 6000 -> 2000 -> 文件名 两档降级");
+  assert.equal(degraded.get("history"), 1, "历史应降到 6 条裁剪档");
+  assert.equal(degraded.get("pinned-body"), 1, "常驻正文应只降级非锁定项");
+  assert.deepEqual(
+    first.report?.pinned?.map((entry) => entry.mode),
+    first.preview.sections.map((section) => section.mode),
+    "日志里的常驻模式要与预览一致",
+  );
+
+  const second = await runScenario();
+  assert.equal(first.preview.text, second.preview.text, "相同输入下常驻预览要稳定");
+  assert.equal(first.replyPrompt, second.replyPrompt, "相同输入下降级后的 reply 提示词要稳定");
+  assert.deepEqual(second.report?.sections, first.report?.sections, "相同输入下 report 要稳定");
+  assert.deepEqual(second.report?.pinned, first.report?.pinned, "常驻分段模式要稳定");
 });

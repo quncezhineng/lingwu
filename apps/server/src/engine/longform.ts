@@ -167,7 +167,16 @@ export async function threadLongformContext(
   threadId: string,
   limit = 6,
 ): Promise<string> {
-  const artifacts = await threadLongformArtifacts(db, owner, threadId, limit);
+  return longformContextFrom(await threadLongformArtifacts(db, owner, threadId, limit));
+}
+
+/**
+ * 把一组长文卡片拼成上下文块。
+ *
+ * 抽出来是为了让调用点「读一次卡片、按不同张数渲染多档」——预算降级时
+ * 只需要对已取回的卡片做 `slice`，不必重复查库（设计 §9.3 第 4 步：6 → 3 张）。
+ */
+export function longformContextFrom(artifacts: readonly AgentArtifact[]): string {
   if (!artifacts.length) return "";
   return [
     "Long-form cards earlier in this thread. Only the summary is in the transcript;",

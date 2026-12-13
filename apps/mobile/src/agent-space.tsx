@@ -28,9 +28,11 @@ import {
   DEFAULT_PREFERENCES,
   draftAgentSpace,
   normalizeAgentSpace,
+  remapImportedPinnedSkills,
   rememberDeletedAgentId,
   resolveRemoteAgentSpace,
   type SelectionLike,
+  type SkillDraft,
   type SkillEdit,
   SYSTEM_AGENT_ID,
 } from "./agent-space-model";
@@ -55,6 +57,13 @@ type CreateAgentInput = {
   skills?: string[];
   /** 预置分配给该智能体的连接器引用 id（如从市场导入时复制发布方的连接器）。 */
   installedConnectors?: string[];
+  /**
+   * 预置的常驻技能 id（从市场导入时同步发布方的常驻分区）。
+   * 自建技能 id 会随导入改号，由 `createAgent` 用改号映射改写后再落到新 Agent 上。
+   */
+  pinnedSkillIds?: string[];
+  /** 从市场导入的来源标记（`builtin:<id>` / `market:<owner>:<agentId>`）。 */
+  marketSource?: string;
 };
 
 type AgentSpaceContextValue = {
@@ -84,18 +93,11 @@ type AgentSpaceContextValue = {
   completeOnboarding: () => void;
   finishOnboarding: (preferences: Partial<AgentUserPreferences>) => void;
   replayOnboarding: () => void;
-  saveSkill: (
-    agentId: string,
-    input: Pick<AgentSkill, "name" | "purpose" | "instructions" | "outputFormat">,
-    skillId?: string,
-  ) => void;
+  saveSkill: (agentId: string, input: SkillDraft, skillId?: string) => void;
   /** 账户级技能库：创建技能只写入这里，不会自动挂到任何 Agent。 */
   skillLibrary: AgentSkill[];
   /** 新建 / 编辑技能库里的技能（skillId 为空表示新建）。 */
-  saveLibrarySkill: (
-    input: Pick<AgentSkill, "name" | "purpose" | "instructions" | "outputFormat">,
-    skillId?: string,
-  ) => void;
+  saveLibrarySkill: (input: SkillDraft, skillId?: string) => void;
   /** 删除技能库里的技能；Agent 上的副本由调用方用 deleteSkillEverywhere 清理。 */
   deleteLibrarySkill: (skillId: string) => void;
   toggleSkill: (agentId: string, skillId: string) => void;
@@ -105,6 +107,10 @@ type AgentSpaceContextValue = {
   setSkillInstalled: (agentId: string, skillId: string, installed: boolean) => void;
   /** 把账户级技能库里的一份技能挂到 Agent 上，或摘掉。挂的是 id，不是副本。 */
   setSkillRef: (agentId: string, skillId: string, linked: boolean) => void;
+  /** 标记 / 取消某个技能为「用户常驻」；已达常驻上限时不变更，界面据此提示「常驻已满」。 */
+  setSkillPinned: (agentId: string, skillId: string, pinned: boolean) => void;
+  /** 按给定顺序重排用户常驻技能（手机端上移 / 下移）；顺序不变时不写入。 */
+  reorderPinnedSkills: (agentId: string, orderedIds: string[]) => void;
 };
 
 const AgentSpaceContext = createContext<AgentSpaceContextValue | null>(null);
@@ -319,10 +325,17 @@ export function AgentSpaceProvider({
       // 新 Agent 用 skillRefs 引用这些记录而不是持有孤儿副本——这样导入用户能在
       // 「我的技能」里看到、独立编辑和管理它们，改原件时导入的智能体同步生效。
       const imported = copySkillsIntoLibrary(input.customSkills ?? [], value.skillLibrary);
-      const nextAgent: AgentDefinition =
+      const base: AgentDefinition =
         imported.refs.length > 0
           ? { ...preset, skillRefs: imported.refs.slice(0, 60), customSkills: [] }
           : preset;
+      // 常驻分区随导入一起同步：自建技能的常驻 id 改写成技能库里的新 id（改号映射），
+      // 目录技能 / 平台锁定 id 原样保留；只留本 Agent 实际生效（已安装 / 已引用）的项。
+      const pinnedSkillIds = remapImportedPinnedSkills(input.pinnedSkillIds, imported.idMap, [
+        ...(base.installedSkills ?? []),
+        ...(base.skillRefs ?? []),
+      ]);
+      const nextAgent: AgentDefinition = pinnedSkillIds ? { ...base, pinnedSkillIds } : base;
       const next: AgentSpaceState = {
         ...value,
         currentAgentId: nextAgent.id,
@@ -591,6 +604,22 @@ export function AgentSpaceProvider({
     [saveSkillEdit],
   );
 
+  const setSkillPinned = useCallback<AgentSpaceContextValue["setSkillPinned"]>(
+    (agentId, skillId, pinned) => {
+      const id = skillId.trim();
+      if (!id) return;
+      saveSkillEdit({ kind: "pin", agentId, skillId: id, pinned });
+    },
+    [saveSkillEdit],
+  );
+
+  const reorderPinnedSkills = useCallback<AgentSpaceContextValue["reorderPinnedSkills"]>(
+    (agentId, orderedIds) => {
+      saveSkillEdit({ kind: "reorder", agentId, orderedIds: [...orderedIds] });
+    },
+    [saveSkillEdit],
+  );
+
   const selection = useMemo<SelectionLike>(
     () => ({
       id: current.threadId || mainId,
@@ -631,6 +660,8 @@ export function AgentSpaceProvider({
       deleteSkill,
       setSkillInstalled,
       setSkillRef,
+      setSkillPinned,
+      reorderPinnedSkills,
     }),
     [
       state,
@@ -659,6 +690,8 @@ export function AgentSpaceProvider({
       deleteSkill,
       setSkillInstalled,
       setSkillRef,
+      setSkillPinned,
+      reorderPinnedSkills,
     ],
   );
 

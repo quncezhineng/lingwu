@@ -13,6 +13,7 @@ const common = {
   "common.close": "Close",
   "common.cancel": "Cancel",
   "common.tryAgain": "Try again",
+  "common.undo": "Undo",
   "common.back": "Back",
   "common.loading": "Loading…",
   "common.relativeJustNow": "Just now",

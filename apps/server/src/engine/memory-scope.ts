@@ -50,6 +50,38 @@ export function filterMemoriesForScope<T extends { agentId?: string | null }>(
   return memories.filter((memory) => keys.has(memoryAgentKey(memory)));
 }
 
+/** 记忆归属的注入优先级：频道共享 > Agent 私有 > 账户级（越小越靠前）。 */
+function scopeRank(agentKey: string, scope: MemoryScope): number {
+  const channelId = scope.channelId?.trim();
+  const agentId = scope.agentId?.trim();
+  if (channelId && agentKey === channelId) return 0;
+  if (agentId && agentKey === agentId) return 1;
+  return 2;
+}
+
+/**
+ * 作用域内记忆按「频道 > Agent > 账户」归属、再按 `createdAt` 新→旧取前 k 条。
+ *
+ * P0 不做语义相关性（避免新增模型调用），只按归属与时间排序；用于把注入模型的
+ * 记忆条数控制在预算内（`config.memoryTopK`）。`k <= 0` 返回空数组。
+ */
+export function topScopedMemories<T extends { agentId?: string | null; createdAt?: string }>(
+  memories: readonly T[],
+  scope: MemoryScope,
+  k: number,
+): T[] {
+  if (k <= 0) return [];
+  return filterMemoriesForScope(memories, scope)
+    .map((memory) => ({
+      memory,
+      rank: scopeRank(memoryAgentKey(memory), scope),
+      at: memory.createdAt ?? "",
+    }))
+    .sort((a, b) => (a.rank !== b.rank ? a.rank - b.rank : b.at.localeCompare(a.at)))
+    .slice(0, k)
+    .map((entry) => entry.memory);
+}
+
 /**
  * 从任务解析记忆作用域。
  *

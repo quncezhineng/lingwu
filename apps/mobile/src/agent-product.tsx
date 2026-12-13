@@ -72,6 +72,7 @@ import { type BotPreview, type HomePreviews, latestReplyPreview } from "./mobile
 import { MobileBotsHome } from "./mobile-bots-home";
 import { ModalOverlay } from "./modal-overlay";
 import { unreadCount } from "./notification-actions";
+import { PinnedSkillsTag } from "./pinned-skills-tag";
 import { delegatedSectionTitle } from "./plan-card";
 import { PreferencesScreen } from "./preferences-screen";
 import { BrowserScreen, CalendarScreen, FilesScreen, MailScreen } from "./screens";
@@ -1640,7 +1641,14 @@ function RailCloseButton({ onPress }: { onPress: () => void }) {
   );
 }
 
-function RailIdentity({ onEdit }: { onEdit: () => void }) {
+function RailIdentity({
+  onEdit,
+  onManagePinned,
+}: {
+  onEdit: () => void;
+  /** 「常驻技能 · n」弹层的「管理」：跳 Agent 技能页。 */
+  onManagePinned: () => void;
+}) {
   const { t } = useTranslation();
   const { current } = useAgentSpace();
   const [hovered, setHovered] = useState(false);
@@ -1710,6 +1718,8 @@ function RailIdentity({ onEdit }: { onEdit: () => void }) {
       >
         {label}
       </Text>
+      {/* 常驻技能入口从悬浮顶栏搬到这里：有常驻时显示，点开只读列表，再由「管理」进技能页。 */}
+      <PinnedSkillsTag pinnedIds={current.pinnedSkillIds} onManage={onManagePinned} />
     </View>
   );
 }
@@ -1720,6 +1730,7 @@ function CapabilityRail({
   onOpenAgentSkills,
   onOpenAgentTasks,
   onOpenChannelSettings,
+  onManagePinned,
   onNavigateAway,
   page = false,
 }: {
@@ -1730,6 +1741,8 @@ function CapabilityRail({
   onOpenAgentTasks: () => void;
   /** 频道模式下点头像 / 分区：带分区意图进频道设置。 */
   onOpenChannelSettings: (tab: ChannelSettingsTab) => void;
+  /** 身份区「常驻技能 · n」弹层的「管理」：跳对应技能页。 */
+  onManagePinned: () => void;
   /** 从全屏页跳走之前先把它收起来。 */
   onNavigateAway?: () => void;
   /** 手机全屏页：去掉左描边，关闭交给页眉的返回。 */
@@ -1784,7 +1797,7 @@ function CapabilityRail({
             paddingBottom: 24,
           }}
         >
-          <RailIdentity onEdit={editAgent} />
+          <RailIdentity onEdit={editAgent} onManagePinned={onManagePinned} />
           <Text
             style={{
               ...delegatedSectionTitle,
@@ -2299,6 +2312,12 @@ export function AgentProductShell({
     [navigate],
   );
 
+  /** 头部「常驻技能 · n」弹层的「管理」：选中频道时进频道技能分区，否则进 Agent 技能页。 */
+  const openPinnedManager = useCallback(() => {
+    if (currentChannelId) openChannelSettingsTab("skills");
+    else openAgentSkills();
+  }, [currentChannelId, openChannelSettingsTab, openAgentSkills]);
+
   // Account initialization is a separate screen: no navigation, chat or task controls
   // mount until the first Agent is ready. Wait for saved progress before choosing a screen.
   if (loading || needsOnboarding) {
@@ -2520,6 +2539,7 @@ export function AgentProductShell({
                                   onOpenAgentSkills={openAgentSkills}
                                   onOpenAgentTasks={openAgentTasks}
                                   onOpenChannelSettings={openChannelSettingsTab}
+                                  onManagePinned={openPinnedManager}
                                 />
                               </SafeAreaView>
                             </View>
@@ -2562,6 +2582,7 @@ export function AgentProductShell({
                   onOpenAgentSkills={openAgentSkills}
                   onOpenAgentTasks={openAgentTasks}
                   onOpenChannelSettings={openChannelSettingsTab}
+                  onManagePinned={openPinnedManager}
                 />
               </View>
             </>
@@ -2633,6 +2654,7 @@ export function AgentProductShell({
                 onOpenAgentSkills={openAgentSkills}
                 onOpenAgentTasks={openAgentTasks}
                 onOpenChannelSettings={openChannelSettingsTab}
+                onManagePinned={openPinnedManager}
               />
             </SafeAreaView>
           </View>

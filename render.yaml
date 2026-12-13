@@ -54,6 +54,24 @@ services:
         sync: false
       - key: TASK_WORKER_ENABLED
         value: "true"
+      # 常驻技能（pinned skill）灰度开关：与 .env 同步打开，前端才会出现「常驻」入口
+      #（勾选即常驻、预算条、预览注入内容、成员自带常驻等）。
+      # 注意：T22 评测 B 组尚未达到通过线（见 docs/timeline.md），此处属于提前上线；
+      # 待评测达标后应复核，并按需调整下方预算参数。
+      - key: PINNED_SKILLS
+        value: "true"
+      # 提示词预算（token），与 apps/server/src/config.ts 的默认值保持一致；显式写出
+      # 是为了让线上调参无需改代码、且蓝图同步时不会被重置。
+      #   PROMPT_SYSTEM_BUDGET  系统提示词整体预算，超出即按设计 §9.3 顺序降级（默认 24000）
+      #   PROMPT_PINNED_BUDGET  常驻段单独预算（默认 6000）
+      #   PINNED_FULL_MAX       单份技能用全文注入的上限，超过改用要点（默认 3000）
+      # 调参提示：调大预算会挤占系统段空间，请与 docs/技术方案-常驻技能-详细设计.md §9 对齐。
+      - key: PROMPT_SYSTEM_BUDGET
+        value: "24000"
+      - key: PROMPT_PINNED_BUDGET
+        value: "6000"
+      - key: PINNED_FULL_MAX
+        value: "3000"
       # Per-minute /api/* request cap per client IP. The web app polls several
       # screens at once; raise the local default (120) to avoid self-inflicted
       # 429s. Value mirrors .env.

@@ -13,6 +13,7 @@ const common = {
   "common.close": "关闭",
   "common.cancel": "取消",
   "common.tryAgain": "重试",
+  "common.undo": "撤销",
   "common.back": "返回",
   "common.loading": "加载中…",
   "common.relativeJustNow": "刚刚",

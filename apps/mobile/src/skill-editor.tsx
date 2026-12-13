@@ -6,8 +6,39 @@ import type { AgentSkill } from "./agent-space-model";
 import { Text, TextInput } from "./app-text";
 import { assistantMarkdown } from "./assistant-markdown";
 import { useTranslation } from "./i18n";
+import { Upload } from "./icons";
 import { instructionsMarkdownStyle } from "./instructions-markdown";
+import { pickSkillFile, uploadSkillPackage } from "./skill-file";
+import { Toggle } from "./toggle";
 import { Button, colors, Field, s } from "./ui";
+import { useWorkspace } from "./workspace";
+
+function formatSkillFileSize(bytes: number) {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function skillFileKindLabel(
+  locale: string,
+  kind: NonNullable<AgentSkill["files"]>[number]["kind"],
+) {
+  const zh = locale === "zh-Hans";
+  switch (kind) {
+    case "reference":
+      return zh ? "参考资料" : "Reference";
+    case "script":
+      return zh ? "脚本" : "Script";
+    case "asset":
+      return zh ? "资源" : "Asset";
+    default:
+      return kind;
+  }
+}
+
+function skillHasScripts(files: AgentSkill["files"]) {
+  return files?.some((file) => file.kind === "script") === true;
+}
 
 /**
  * 工作提示词字段：默认编辑 Markdown 源码，可切到预览查看渲染结果。
@@ -105,7 +136,8 @@ export function SkillEditor({
   /** 写入账户级技能库（创建技能）；不传则写入当前 Agent 的技能副本。 */
   library?: boolean;
 }) {
-  const { t } = useTranslation();
+  const { t, locale } = useTranslation();
+  const { api, notify } = useWorkspace();
   const { current, saveSkill, saveLibrarySkill } = useAgentSpace();
   const [name, setName] = useState(() => skill?.name ?? t("agentSpace.skillSampleName"));
   const [purpose, setPurpose] = useState(
@@ -117,6 +149,31 @@ export function SkillEditor({
   const [outputFormat, setOutputFormat] = useState(
     () => skill?.outputFormat ?? t("agentSpace.skillSampleOutput"),
   );
+  const [files, setFiles] = useState<AgentSkill["files"]>(() => skill?.files);
+  const [scriptsAllowed, setScriptsAllowed] = useState(() => skill?.scriptsAllowed === true);
+  const [replacingPackage, setReplacingPackage] = useState(false);
+
+  async function replaceSkillPackage() {
+    if (replacingPackage) return;
+    setReplacingPackage(true);
+    try {
+      const picked = await pickSkillFile();
+      if (!picked) return;
+      if (picked.kind !== "package") throw new Error(t("agentSpace.skillReplacePackageZipOnly"));
+      const uploaded = await uploadSkillPackage(api, picked, locale);
+      setName(uploaded.name);
+      setPurpose(uploaded.purpose);
+      setInstructions(uploaded.instructions);
+      setOutputFormat(uploaded.outputFormat);
+      setFiles(uploaded.files);
+      notify(t("agentSpace.skillPackageReplacedToast", { title: uploaded.name }));
+    } catch (error) {
+      notify(error instanceof Error ? error.message : String(error));
+    } finally {
+      setReplacingPackage(false);
+    }
+  }
+
   return (
     <View style={{ gap: 2 }}>
       <Field label={t("agentSpace.skillName")} value={name} onChangeText={setName} maxLength={40} />
@@ -139,11 +196,67 @@ export function SkillEditor({
         maxLength={800}
         multiline
       />
+      <View style={s.field}>
+        <View style={s.between}>
+          <Text style={s.fieldLabel}>{t("agentSpace.skillFiles")}</Text>
+          <Button
+            small
+            icon={Upload}
+            busy={replacingPackage}
+            onPress={() => void replaceSkillPackage()}
+          >
+            {t("agentSpace.skillReplacePackage")}
+          </Button>
+        </View>
+        {files?.length ? (
+          <View style={{ gap: 8 }}>
+            {files.map((file) => (
+              <View
+                key={file.path}
+                style={[
+                  s.input,
+                  {
+                    minHeight: undefined,
+                    gap: 4,
+                    paddingVertical: 10,
+                  },
+                ]}
+              >
+                <Text selectable style={s.text}>
+                  {file.path}
+                </Text>
+                <Text style={s.small}>
+                  {skillFileKindLabel(locale, file.kind)} · {formatSkillFileSize(file.size)}
+                </Text>
+              </View>
+            ))}
+          </View>
+        ) : (
+          <View style={s.input}>
+            <Text style={s.small}>{t("agentSpace.skillFilesEmpty")}</Text>
+          </View>
+        )}
+      </View>
+      {skillHasScripts(files) ? (
+        <View style={[s.field, { gap: 8 }]}>
+          <View style={s.between}>
+            <View style={{ flex: 1, gap: 4 }}>
+              <Text style={s.fieldLabel}>{t("agentSpace.skillScriptsAllowedTitle")}</Text>
+              <Text style={s.small}>{t("agentSpace.skillScriptsAllowedHint")}</Text>
+            </View>
+            <Toggle
+              value={scriptsAllowed}
+              label={t("agentSpace.skillScriptsAllowedTitle")}
+              onValueChange={setScriptsAllowed}
+            />
+          </View>
+        </View>
+      ) : null}
       <Button
         primary
         disabled={!name.trim() || !instructions.trim()}
         onPress={() => {
-          const input = { name, purpose, instructions, outputFormat };
+          const input = { name, purpose, instructions, outputFormat, files, scriptsAllowed };
           if (library) saveLibrarySkill(input, skill?.id);
           else saveSkill(current.id, input, skill?.id);
           onSaved?.();
