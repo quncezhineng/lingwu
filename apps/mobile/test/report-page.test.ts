@@ -32,7 +32,6 @@ const LABELS: ReportLabels = {
   print: "打印 / PDF",
   copyMarkdown: "复制 Markdown",
   copied: "已复制",
-  theme: "切换深浅色",
   summary: "结论速览",
   assumptions: "假设",
   caveat: "口径说明",
@@ -122,8 +121,10 @@ test("报告页面：agent-html 版式骨架到位（版头 / 指标条 / 目录
   assert.ok(html.includes('href="#valuation"'));
   assert.ok(html.includes('class="card"'));
   assert.ok(html.includes("<details"));
-  assert.ok(html.includes("data-theme"));
-  // 打印时隐藏操作区，深浅色都能出白底 PDF。
+  assert.ok(html.includes("color-scheme: light"));
+  // 报告固定亮色主题，不再提供深浅色切换，也不出现 data-theme 兜底。
+  assert.equal(html.includes('data-action="theme"'), false);
+  // 打印时隐藏操作区，出一份白底 PDF。
   assert.ok(html.includes("@media print"));
 });
 

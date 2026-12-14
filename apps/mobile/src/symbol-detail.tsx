@@ -765,7 +765,6 @@ export function SymbolDetailSheet({
       print: t("research.reportPrint"),
       copyMarkdown: t("research.reportCopy"),
       copied: t("research.reportCopied"),
-      theme: t("research.reportTheme"),
       summary: t("research.summary"),
       assumptions: t("research.assumptions"),
       caveat: t("research.reportCaveat"),

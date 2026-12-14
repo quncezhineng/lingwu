@@ -1047,6 +1047,17 @@ export const skillCatalog: readonly SkillCatalogEntry[] = [
     sourceFolder: "skills/deck-refresh",
   },
   {
+    id: "dividend-research",
+    titleZh: "红利投资研究",
+    titleEn: "Dividend Research",
+    descriptionZh:
+      "研究A股与港股红利、高股息、红利低波、红利质量和央企红利的收益来源、分红可持续性、估值与收入补偿、宏观驱动、指数差异及ETF实施。用于回答是否值得关注、为什么涨跌、如何比较与持有的问题，以事实、因果链、反证和改判条件形成判断。",
+    descriptionEn:
+      "Research on dividend, high dividend yield, low dividend yield, high dividend yield quality, and state-owned enterprise dividend yield.",
+    categories: ["company-fundamentals"],
+    sourceFolder: "skills/dividend-research",
+  },
+  {
     id: "earnings-analysis",
     titleZh: "财报分析",
     titleEn: "Earnings Analysis",

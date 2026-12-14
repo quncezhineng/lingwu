@@ -1121,6 +1121,9 @@ function FileDetail({ file: f }: { file: Artifact }) {
         })}
         onClose={close}
         fullscreen
+        // 整页文档交给 iframe 自己滚动，外层不再套一层滚动：
+        // 报告区因此能撑满弹窗的剩余高度，显示更多内容。
+        scroll={false}
       >
         {contentError ? (
           <ErrorNotice error={contentError} />
@@ -1131,22 +1134,26 @@ function FileDetail({ file: f }: { file: Artifact }) {
         ) : (
           <HtmlPreview html={content} title={f.name} interactive />
         )}
-        <View style={[s.row, { gap: 10, marginVertical: 18, flexWrap: "wrap" }]}>
+        <ErrorNotice error={error} />
+        {/* 页脚：左侧「添加于」时间，右侧「打开 / 下载」按钮（右下角），
+            与报告区共处一列，按钮不再单独占一行。 */}
+        <View
+          style={[
+            s.row,
+            {
+              marginTop: 15,
+              justifyContent: "space-between",
+              alignItems: "center",
+              flexWrap: "wrap",
+              gap: 12,
+            },
+          ]}
+        >
+          <Text style={s.small}>{t("details.addedFile", { date: dateLabel(f.createdAt) })}</Text>
           <Button icon={Download} onPress={() => void share()}>
             {Platform.OS === "web" ? t("details.openDownload") : t("details.saveOrShare")}
           </Button>
-          {/*「附加到邮件」功能暂时用不上，先隐藏（保留代码，便于以后恢复）。*/}
-          {/* <Button
-            icon={Send}
-            onPress={() => open({ type: "email", draft: { attachmentIds: [f.id] } })}
-          >
-            {t("details.attachToEmail")}
-          </Button> */}
         </View>
-        <ErrorNotice error={error} />
-        <Text style={[s.small, { marginTop: 15 }]}>
-          {t("details.addedFile", { date: dateLabel(f.createdAt) })}
-        </Text>
       </Sheet>
     );
   const previewText = content && content.length > 200_000 ? content.slice(0, 200_000) : content;

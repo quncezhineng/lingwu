@@ -15,13 +15,38 @@ const HTML_PREVIEW_CSP = [
   "sandbox allow-scripts allow-forms allow-modals",
 ].join("; ");
 
-export function sandboxedDocument(html: string): string {
-  const meta = `<meta http-equiv="Content-Security-Policy" content="${HTML_PREVIEW_CSP}">`;
+/**
+ * 亮色主题兜底。
+ *
+ * 所有由智能体电脑或对话分析产出的 HTML 报告，一律以亮色主题渲染，与 App
+ * 的亮色界面保持一致。这段片段被注入到 `<head>` 的最前面，页面自身随后出现的
+ * 样式优先级更高，因此它只做两件事、绝不覆盖页面已经声明的配色：
+ * 1. 声明 `color-scheme: light`，让浏览器不为表单控件、滚动条等套用深色默认；
+ * 2. 给没有自报背景 / 文字色的页面一个浅色底座，避免整页继承浏览器的深色默认值。
+ */
+const LIGHT_THEME_FALLBACK =
+  '<meta name="color-scheme" content="light">' +
+  "<style>:root{color-scheme:light !important}body{background-color:#ffffff;color:#111827}</style>";
+
+/** 把一段 head 片段注入到 HTML 的 `<head>`；缺少 head 时补一个完整文档外壳。 */
+function injectHeadSnippet(html: string, snippet: string): string {
   const head = /<head(?:\s[^>]*)?>/i;
-  if (head.test(html)) return html.replace(head, (match) => `${match}${meta}`);
+  if (head.test(html)) return html.replace(head, (match) => `${match}${snippet}`);
   const htmlTag = /<html(?:\s[^>]*)?>/i;
-  if (htmlTag.test(html)) return html.replace(htmlTag, (match) => `${match}<head>${meta}</head>`);
-  return `<!doctype html><html><head>${meta}</head><body>${html}</body></html>`;
+  if (htmlTag.test(html))
+    return html.replace(htmlTag, (match) => `${match}<head>${snippet}</head>`);
+  return `<!doctype html><html><head>${snippet}</head><body>${html}</body></html>`;
+}
+
+/** CSP 与亮色兜底一起注入，用于新标签页打开的生成页面。 */
+export function sandboxedDocument(html: string): string {
+  const snippet = `<meta http-equiv="Content-Security-Policy" content="${HTML_PREVIEW_CSP}">${LIGHT_THEME_FALLBACK}`;
+  return injectHeadSnippet(html, snippet);
+}
+
+/** 仅注入亮色兜底，供 iframe / WebView 预览使用（CSP 由渲染容器负责）。 */
+export function lightThemeDocument(html: string): string {
+  return injectHeadSnippet(html, LIGHT_THEME_FALLBACK);
 }
 
 function escapeHtml(value: string): string {

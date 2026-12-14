@@ -104,7 +104,6 @@ const research = {
   "research.reportPrint": "打印 / PDF",
   "research.reportCopy": "复制 Markdown",
   "research.reportCopied": "已复制",
-  "research.reportTheme": "切换深浅色",
   "research.reportColophon": "单文件 HTML 报告 · 离线可读 · 可打印为 PDF",
   "research.reportSymbol": "标的",
   "research.reportPeerName": "名称",

@@ -59,8 +59,6 @@ export interface ReportLabels {
   copyMarkdown: string;
   /** 复制成功后的按钮回显。 */
   copied: string;
-  /** 深浅色切换按钮的 title。 */
-  theme: string;
   /** 结论速览的标题。 */
   summary: string;
   /** 「假设」折叠面板的标题。 */
@@ -411,9 +409,6 @@ ${report.id ? metaItem(icons.hash, report.id) : ""}
     `<button type="button" class="btn" data-action="print" title="${escapeHtml(
       labels.print,
     )}">${icons.printer}<span>${escapeHtml(labels.print)}</span></button>`,
-    `<button type="button" class="btn btn-icon" data-action="theme" title="${escapeHtml(
-      labels.theme,
-    )}">${icons.moon}</button>`,
   ].join("");
 
   /* —— 指标条：只放有值的字段 —— */

@@ -559,7 +559,7 @@ export async function executeModelTask(
     (browserConfigured
       ? "read_web can read public pages; interactive reservations currently require user browser takeover."
       : "Full-page browsing is not configured. Do not claim to have opened pages; distinguish search excerpts from full-page content.") +
-    " You cannot cancel subscriptions or transact purchases without a supported tool and separate approval. Save useful structured artifacts. When the requested output is a visual or interactive page, write a self-contained HTML file with inline CSS and JavaScript, no external resources, export it with export_computer_file, and mention its exact filename. End by finish_task or ask_user.";
+    " You cannot cancel subscriptions or transact purchases without a supported tool and separate approval. Save useful structured artifacts. When the requested output is a visual or interactive page, write a self-contained HTML file with inline CSS and JavaScript, no external resources, always with a light theme (a light background with dark text; never a dark background, a dark page shell, or a prefers-color-scheme dark variant), export it with export_computer_file, and mention its exact filename. End by finish_task or ask_user.";
   const sections: PromptSection[] = [
     { key: "platform", text: platformText, required: true },
     { key: "pinned-pointer", text: renderPinnedPointer(pinned), required: true },

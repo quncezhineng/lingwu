@@ -1,0 +1,4 @@
+interface:
+  display_name: "红利投资研究"
+  short_description: "研究红利的收益来源、分红质量、估值补偿、两地差异与产品实施"
+  default_prompt: "使用 $dividend-research 分析这个红利投资问题，给出依据、主要反证和改变判断的条件。"

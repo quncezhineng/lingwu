@@ -8960,3 +8960,26 @@ Render Blueprint 部署时若 `TOKEN_ENCRYPTION_KEY` 使用 `generateValue: true
 - 前端纯函数验收测试放在根目录 [agent-space-pinned.test.ts](../tests/agent-space-pinned.test.ts)（`apps/mobile` 无独立测试命令），覆盖加入 / 取消 / 上限 / 幂等、卸载剔除、`normalizeAgent` 不产出多余键、排序容错、频道上限。
 - 验证：`pnpm typecheck`、`pnpm lint` 通过；`tests/agent-space-pinned.test.ts` 12/12、`apps/mobile/test/agent-space.test.ts` 24/24 通过。
 - 后续任务 T17–T24（技能页交互、预览弹层与 i18n、预算降级、策略 lint 进 CI、评测集、技能文件清单）待续。
+
+### 2026-12-14 · HTML 报告一律亮色主题（写作约束 + 模板去深色 + 渲染兜底）
+
+**背景**
+
+用户在浏览器里选中一份智能体生成的 HTML 报告（深色底 `#0b0e14`），提出「由智能体电脑或者对话分析产生的 HTML 文件报告都采用亮色主题」。排查后确认深色来自三个互相独立的入口，必须同时收口：
+
+- **模型写作**：`export_computer_file` 的工具说明只要求「单文件、无外链」，**从未约束配色**，模型可以自由产出深色页面。
+- **App 自带模板**：`agent-html.ts` 会检测 `prefers-color-scheme: dark` 自动套上 `[data-theme="dark"]` 令牌，并在页头给出「切换深浅色」按钮——与 App 自身的亮色界面不一致。
+- **渲染容器**：`iframe` / `WebView` 直接渲染模型产出的 HTML，模型写了深色就照原样显示，没有任何兜底。
+
+**处理**
+
+- **写作约束**（服务端两处 prompt）：[conversation.ts](../apps/server/src/engine/conversation.ts#L969) 与 [model.ts](../apps/server/src/engine/model.ts#L562) 的 `export_computer_file` 说明补充「always with a light theme (a light background with dark text; never a dark background, a dark page shell, or a `prefers-color-scheme` dark variant)」，与「单文件、无外链」并列成为硬性要求。
+- **模板去深色**（App 自带报告骨架）：[agent-html.ts](../apps/mobile/src/agent-html.ts) 删除整个 `[data-theme="dark"]` 令牌映射块、`prefers-color-scheme` 检测脚本、`data-action="theme"` 交互分支与 `icons.moon`，`color-scheme` meta 由 `light dark` 固定为 `light`，`@media print` 选择器收敛回 `:root`；[report-page.ts](../apps/mobile/src/report-page.ts) 操作区只保留「复制 Markdown」「打印」，`ReportLabels` 去掉 `theme` 字段，[symbol-detail.tsx](../apps/mobile/src/symbol-detail.tsx) 与中英 [research.ts](../apps/mobile/src/i18n/locales/zh-Hans/research.ts) 同步删除 `research.reportTheme`。
+- **渲染兜底**（所有 iframe / WebView / 新标签页的统一入口）：[open-html-document.ts](../apps/mobile/src/open-html-document.ts#L27-L49) 新增 `LIGHT_THEME_FALLBACK`、`injectHeadSnippet()` 与 `lightThemeDocument()`——片段注入到 `<head>` **最前面**，让页面自身的样式仍然胜出；`sandboxedDocument()` 改为「CSP + 亮色兜底」一起注入，[HtmlPreview.web.tsx](../apps/mobile/src/HtmlPreview.web.tsx) 与 [HtmlPreview.native.tsx](../apps/mobile/src/HtmlPreview.native.tsx) 改用 `lightThemeDocument()`（嵌套 iframe 走 `artifact-html.ts` 的 `sandboxedDocument()`，自动继承）。
+
+**注意事项**
+
+- 兜底刻意「低侵入」：只声明 `color-scheme: light`（避免浏览器给表单控件、滚动条套深色默认）并给没有自报背景的页面一个浅色底座（`#ffffff` / `#111827`），**不覆盖**页面已声明的配色，因此模型产出的图表、代码块配色不会被改坏。真正保证亮色的是写作约束。
+- 需要「深色代码块」的既有模板（`artifact-html.ts` 的 `pre.code` 配色、导出页的白底）不受影响，`markdownPreviewDocument` 保持原样。
+- 测试：[open-html-document.test.ts](../apps/mobile/test/open-html-document.test.ts) 新增 2 条（亮色片段注入位置 + 无 `<head>` / 无 `<html>` / 纯片段三种外壳补齐），[report-page.test.ts](../apps/mobile/test/report-page.test.ts) 断言翻转为「必须是亮色、且不再出现 `data-action="theme"`」。
+- 验证：`pnpm typecheck`、`pnpm lint` 通过；`pnpm test` 1556/1556 通过（顺带修正 [details.tsx](../apps/mobile/src/details.tsx#L1152) 一处 biome 折行告警，纯格式、无行为变更）。

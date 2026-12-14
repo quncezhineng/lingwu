@@ -2,11 +2,12 @@
  * Agent HTML 设计系统：单文件、零依赖、可离线打开的报告页面骨架。
  *
  * 版式与设计令牌来自 agent-html（shadcn/ui 中性色 + 语义状态色）：
- * - 只用 CSS 自定义属性组织配色，`data-theme="dark"` 一份映射即得深色模式；
+ * - 报告页面固定为亮色主题（浅底深字）：不跟随系统深浅色、也不提供深色切换，
+ *   与 App 本身的亮色界面保持一致；
  * - 组件限定在「徽章 / 指标卡 / Callout / 卡片 / 手风琴 / 数据表」六类，
  *   避免每个页面各写一套临时样式；
  * - 交互只用原生能力：`<details>` 折叠、`<dialog>` 弹层、几行内联脚本做
- *   主题切换、目录滚动高亮与「复制 Markdown 回传 Agent」；
+ *   目录滚动高亮与「复制 Markdown 回传 Agent」；
  * - 不引任何 CDN、字体或图表库：图表用内联 SVG，图标用内联 SVG 并跟随
  *   `currentColor`，断网、内网、导出后单文件打开都不掉样式。
  *
@@ -62,38 +63,6 @@ export const AGENT_HTML_CSS = `
   --up: #dc2626;
   --down: #16a34a;
   --flat: #71717a;
-}
-
-[data-theme="dark"] {
-  color-scheme: dark;
-  --bg: #09090b;
-  --card: #121215;
-  --card-fg: #fafafa;
-  --primary: #fafafa;
-  --primary-fg: #18181b;
-  --secondary: #27272a;
-  --secondary-fg: #fafafa;
-  --muted: #18181b;
-  --muted-fg: #a1a1aa;
-  --border: #27272a;
-  --shadow-sm: 0 1px 2px 0 rgba(0, 0, 0, 0.4);
-
-  --ok: #4ade80;
-  --ok-bg: #052e1680;
-  --ok-border: #166534;
-  --warn: #fbbf24;
-  --warn-bg: #451a0380;
-  --warn-border: #854d0e;
-  --err: #f87171;
-  --err-bg: #450a0a80;
-  --err-border: #991b1b;
-  --info: #60a5fa;
-  --info-bg: #17255480;
-  --info-border: #1e40af;
-
-  --up: #f87171;
-  --down: #4ade80;
-  --flat: #a1a1aa;
 }
 
 html { scroll-behavior: smooth; }
@@ -422,8 +391,8 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; white-sp
   /* 导出 PDF 时留出页边距，避免正文贴到纸边。 */
   @page { margin: 14mm 12mm; }
 
-  /* 打印时强制回浅色，避免深色主题把整页刷成墨块。 */
-  :root, [data-theme="dark"] {
+  /* 打印时用纯白底与更深的分隔线，避免灰底与淡色边框在纸上发虚。 */
+  :root {
     --bg: #ffffff;
     --card: #ffffff;
     --card-fg: #111111;
@@ -477,7 +446,6 @@ export const icons = {
   printer:
     '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect width="12" height="8" x="6" y="14"/></svg>',
   copy: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect width="14" height="14" x="8" y="8" rx="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>',
-  moon: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1 -9 -9Z"/></svg>',
 } as const;
 
 /* ------------------------------------------------------------------ *
@@ -649,7 +617,7 @@ export function agentHtmlDocument(page: AgentHtmlPage): string {
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="color-scheme" content="light dark">
+<meta name="color-scheme" content="light">
 <title>${escapeHtml(page.title)}</title>
 <style>${AGENT_HTML_CSS}${page.css ?? ""}</style>
 </head>
@@ -667,11 +635,6 @@ ${page.body}
 ${markdownSlot}
 <script>
 (function () {
-  var root = document.documentElement;
-  if (window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches) {
-    root.setAttribute("data-theme", "dark");
-  }
-
   // 目录滚动高亮：只观察真实存在的章节，避免空引用报错。
   var links = Array.prototype.slice.call(document.querySelectorAll(".toc-link"));
   var ids = ${JSON.stringify(ids)};
@@ -730,10 +693,6 @@ ${markdownSlot}
     if (!trigger) return;
     var action = trigger.getAttribute("data-action");
 
-    if (action === "theme") {
-      root.setAttribute("data-theme", root.getAttribute("data-theme") === "dark" ? "light" : "dark");
-      return;
-    }
     if (action === "print") {
       window.print();
       return;

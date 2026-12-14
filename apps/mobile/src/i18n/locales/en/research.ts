@@ -107,7 +107,6 @@ const research = {
   "research.reportPrint": "Print / PDF",
   "research.reportCopy": "Copy Markdown",
   "research.reportCopied": "Copied",
-  "research.reportTheme": "Toggle theme",
   "research.reportColophon": "Self-contained HTML report · readable offline · print to PDF",
   "research.reportSymbol": "Symbol",
   "research.reportPeerName": "Name",
