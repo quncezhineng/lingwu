@@ -73,9 +73,11 @@ import {
 } from "./icons";
 import { IdeasOverlay } from "./ideas-overlay";
 import { MessageActions } from "./message-actions";
+import { copyText, shareText } from "./message-share";
 import { PromptComposer } from "./prompt-composer";
 import { QuoteToolCard } from "./quote-tool-card";
-import { publishShare } from "./share-page";
+import { publishShare, type ShareBlock } from "./share-page";
+import { ShareCheckbox, ShareSelectionBar, shareCheckboxGap } from "./share-selection";
 import { skillCatalog } from "./skill-catalog";
 import { TaskAnalysisCard } from "./task-analysis-card";
 import { TASK_ANALYSIS_ACTIVE, taskStepCount } from "./task-analysis-logic";
@@ -180,6 +182,10 @@ export function ChannelChatScreen({
   const [composerDockHeight, setComposerDockHeight] = useState(70);
   const measuredDockHeight = useRef(70);
   const contentBottomInset = composerDockHeight + 20;
+  // 对话内联分享：点回复的「分享」进入勾选模式，整段频道对话逐条可勾选，输入框让位给底部操作栏。
+  const [shareMode, setShareMode] = useState(false);
+  const [shareSelected, setShareSelected] = useState<ReadonlySet<string>>(() => new Set());
+  const [sharePublishing, setSharePublishing] = useState(false);
   const onComposerHeightChange = useCallback((height: number) => {
     // 输入法与光标会带来 1px 级抖动；差值小于 8px 不动滚动占位，避免消息列表来回跳。
     if (Math.abs(height - measuredDockHeight.current) < 8) return;
@@ -339,6 +345,103 @@ export function ChannelChatScreen({
     }
     return map;
   }, [messages]);
+
+  // 分享面板要列出的内容块：整段频道对话里的每一条提问与回复，按对话顺序排列。
+  // 提问取用户消息正文，回复取成员回复正文；空内容不入列，避免出现空白选项。
+  const shareBlocks = useMemo<ShareBlock[]>(() => {
+    const blocks: ShareBlock[] = [];
+    for (const message of messages) {
+      const text = (message.text ?? "").trim();
+      if (!text) continue;
+      blocks.push({
+        id: message.id,
+        kind: message.role === "user" ? "question" : "answer",
+        text,
+      });
+    }
+    return blocks;
+  }, [messages]);
+
+  // 点某条回复的「分享」：进入勾选模式，默认勾上这条回复与它对应的那条提问，
+  // 让分享出去的内容自带上下文；找不到对应提问时只勾当前这一条。
+  const startShare = useCallback(
+    (blockId: string) => {
+      const index = shareBlocks.findIndex((block) => block.id === blockId);
+      const paired: string[] = [blockId];
+      for (let i = index - 1; i >= 0; i -= 1) {
+        const block = shareBlocks[i];
+        if (block?.kind === "question") {
+          paired.push(block.id);
+          break;
+        }
+      }
+      setShareSelected(new Set(paired));
+      setShareMode(true);
+    },
+    [shareBlocks],
+  );
+  const toggleShareBlock = useCallback((blockId: string) => {
+    setShareSelected((current) => {
+      const next = new Set(current);
+      if (next.has(blockId)) next.delete(blockId);
+      else next.add(blockId);
+      return next;
+    });
+  }, []);
+  const toggleShareAll = useCallback(() => {
+    setShareSelected((current) =>
+      current.size >= shareBlocks.length
+        ? new Set()
+        : new Set(shareBlocks.map((block) => block.id)),
+    );
+  }, [shareBlocks]);
+  const closeShare = useCallback(() => {
+    setShareMode(false);
+    setShareSelected(new Set());
+  }, []);
+  // 把当前勾选的内容块发布成公开网页，返回可分享链接；失败时提示并返回 null。
+  const publishSelectedShare = useCallback(async (): Promise<string | null> => {
+    const segments = shareBlocks
+      .filter((block) => shareSelected.has(block.id))
+      .map((block) => ({ kind: block.kind, text: block.text }));
+    try {
+      return await publishShare(api, { segments });
+    } catch {
+      notify(t("chat.sharePageFailed"));
+      return null;
+    }
+  }, [api, notify, shareBlocks, shareSelected, t]);
+  const onShareLink = useCallback(async () => {
+    setSharePublishing(true);
+    const url = await publishSelectedShare();
+    setSharePublishing(false);
+    if (!url) return;
+    try {
+      // 浏览器不支持系统分享面板时会降级为复制链接，按真实结果提示。
+      const result = await shareText(url);
+      notify(t(result === "copied" ? "chat.sharePageCopied" : "chat.sharePageShared"));
+    } catch {
+      notify(t("chat.shareFailed"));
+    }
+  }, [notify, publishSelectedShare, t]);
+  const onCopyLink = useCallback(async () => {
+    setSharePublishing(true);
+    const url = await publishSelectedShare();
+    setSharePublishing(false);
+    if (!url) return;
+    try {
+      await copyText(url);
+      notify(t("chat.sharePageCopied"));
+    } catch {
+      notify(t("chat.copyFailed"));
+    }
+  }, [notify, publishSelectedShare, t]);
+  const onOpenLink = useCallback(async () => {
+    setSharePublishing(true);
+    const url = await publishSelectedShare();
+    setSharePublishing(false);
+    if (url) void Linking.openURL(url);
+  }, [publishSelectedShare]);
 
   const historyPath = useCallback(
     (before?: string) =>
@@ -895,37 +998,54 @@ export function ChannelChatScreen({
             )}
           </View>
         ) : (
-          messages.map((msg) =>
-            msg.role === "user" ? (
-              <UserBubble
+          messages.map((msg) => {
+            const bubble =
+              msg.role === "user" ? (
+                <UserBubble
+                  key={msg.id}
+                  text={msg.text}
+                  capabilities={userCapabilities(msg)}
+                  at={Date.parse(msg.createdAt)}
+                  onNotify={notify}
+                />
+              ) : (
+                <MemberBubble
+                  key={msg.id}
+                  agentId={msg.agentId ?? ""}
+                  title={msg.title ?? ""}
+                  text={msg.text}
+                  tools={msg.tools}
+                  artifacts={(msg.artifactIds ?? [])
+                    .map((id) => artifactById.get(id))
+                    .filter((artifact): artifact is NonNullable<typeof artifact> =>
+                      Boolean(artifact),
+                    )}
+                  streaming={streamingIds.has(msg.agentId ?? "") && msg.id.startsWith("live:")}
+                  member={memberById.get(msg.agentId ?? "")}
+                  prompt={promptByMessageId.get(msg.id) ?? ""}
+                  at={Date.parse(msg.createdAt)}
+                  onNotify={notify}
+                  onStartShare={() => startShare(msg.id)}
+                  onHold={holdReadingPosition}
+                />
+              );
+            if (!shareMode) return bubble;
+            return (
+              <View
                 key={msg.id}
-                text={msg.text}
-                capabilities={userCapabilities(msg)}
-                at={Date.parse(msg.createdAt)}
-                onNotify={notify}
-              />
-            ) : (
-              <MemberBubble
-                key={msg.id}
-                agentId={msg.agentId ?? ""}
-                title={msg.title ?? ""}
-                text={msg.text}
-                tools={msg.tools}
-                artifacts={(msg.artifactIds ?? [])
-                  .map((id) => artifactById.get(id))
-                  .filter((artifact): artifact is NonNullable<typeof artifact> =>
-                    Boolean(artifact),
+                style={{ flexDirection: "row", alignItems: "flex-start", gap: shareCheckboxGap }}
+              >
+                <ShareCheckbox
+                  checked={shareSelected.has(msg.id)}
+                  label={t(
+                    msg.role === "user" ? "chat.sharePickerQuestion" : "chat.sharePickerAnswer",
                   )}
-                streaming={streamingIds.has(msg.agentId ?? "") && msg.id.startsWith("live:")}
-                member={memberById.get(msg.agentId ?? "")}
-                prompt={promptByMessageId.get(msg.id) ?? ""}
-                at={Date.parse(msg.createdAt)}
-                onNotify={notify}
-                onPublishShare={(input) => publishShare(api, input)}
-                onHold={holdReadingPosition}
-              />
-            ),
-          )
+                  onToggle={() => toggleShareBlock(msg.id)}
+                />
+                <View style={{ flex: 1 }}>{bubble}</View>
+              </View>
+            );
+          })
         )}
 
         {analysisInProgress && analysisTask && (
@@ -997,112 +1117,128 @@ export function ChannelChatScreen({
             borderRadius: radius.full,
           }}
         />
-        {mentionCandidates.length > 0 && (
-          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, marginBottom: 8 }}>
-            {mentionCandidates.map((member) => (
-              <Pressable
-                key={member.id}
-                accessibilityRole="button"
-                accessibilityLabel={`@${member.name}`}
-                onPress={() =>
-                  setDraft((value) => value.replace(/@([^\s@]*)$/, `@${member.name} `))
-                }
-                style={{
-                  paddingHorizontal: 10,
-                  paddingVertical: 6,
-                  borderRadius: radius.full,
-                  backgroundColor: colors.surface,
-                  borderWidth: 1,
-                  borderColor: colors.line,
-                }}
-              >
-                <Text style={[s.small, { color: colors.text }]}>{`@${member.name}`}</Text>
-              </Pressable>
-            ))}
-          </View>
+        {shareMode ? (
+          <ShareSelectionBar
+            blocks={shareBlocks}
+            selected={shareSelected}
+            publishing={sharePublishing}
+            onToggleAll={toggleShareAll}
+            onShareLink={() => void onShareLink()}
+            onCopyLink={() => void onCopyLink()}
+            onOpenLink={() => void onOpenLink()}
+            onClose={closeShare}
+            onNotify={notify}
+          />
+        ) : (
+          <>
+            {mentionCandidates.length > 0 && (
+              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, marginBottom: 8 }}>
+                {mentionCandidates.map((member) => (
+                  <Pressable
+                    key={member.id}
+                    accessibilityRole="button"
+                    accessibilityLabel={`@${member.name}`}
+                    onPress={() =>
+                      setDraft((value) => value.replace(/@([^\s@]*)$/, `@${member.name} `))
+                    }
+                    style={{
+                      paddingHorizontal: 10,
+                      paddingVertical: 6,
+                      borderRadius: radius.full,
+                      backgroundColor: colors.surface,
+                      borderWidth: 1,
+                      borderColor: colors.line,
+                    }}
+                  >
+                    <Text style={[s.small, { color: colors.text }]}>{`@${member.name}`}</Text>
+                  </Pressable>
+                ))}
+              </View>
+            )}
+            <PromptComposer
+              style={[conversationColumnStyle, { marginBottom: 12 }]}
+              value={draft}
+              onChangeText={setDraft}
+              onSubmit={busy ? stop : paused && !draft.trim() ? resume : send}
+              placeholder={t("channels.composerPlaceholder")}
+              accessibilityLabel={t("channels.composerPlaceholder")}
+              sendLabel={t("chat.sendMessage")}
+              pauseLabel={t("chat.pauseAnalysis")}
+              resumeLabel={t("chat.resumeAnalysis")}
+              busy={busy}
+              paused={paused}
+              inputMinHeight={38}
+              inputMaxHeight={104}
+              dense
+              inline
+              tools={[
+                {
+                  key: "attach",
+                  icon: Upload,
+                  label: t("chat.uploadMaterial"),
+                  active: uploading,
+                  onPress: () => void uploadMaterial(),
+                },
+                {
+                  key: "files",
+                  icon: FolderOpen,
+                  label: t("chat.filePickerTool"),
+                  active: picking,
+                  onPress: openFilePicker,
+                },
+                {
+                  // 频道技能：勾选频道共享技能进入本轮讨论，与 Agent 对话的选择技能同组件。
+                  key: "skills",
+                  icon: Brain,
+                  label: t("chat.channelSkillPickerTool"),
+                  active: selectedSkillIds.length > 0,
+                  onPress: () => setSkillPickerOpen(true),
+                },
+                {
+                  key: "connectors",
+                  icon: Link2,
+                  label: t("chat.connectorPickerTool"),
+                  active: selectedConnectorIds.length > 0,
+                  onPress: () => setConnectorPickerOpen(true),
+                },
+              ]}
+              cornerAction={{
+                // 与智能体对话页同一位置（输入框右上角）、同一入口：打开灵感浮层挑模板。
+                icon: Lightbulb,
+                label: t("agentSpace.openIdeasPage"),
+                onPress: () => setIdeasOpen(true),
+              }}
+              attachments={
+                <>
+                  <ComposerSelectionChips
+                    items={selectedSkills}
+                    icon={Brain}
+                    removeLabel={(name) => t("chat.removeSkill", { name })}
+                    onRemove={(id) =>
+                      setSelectedSkillIds((ids) => ids.filter((candidate) => candidate !== id))
+                    }
+                  />
+                  <ComposerAttachments
+                    files={workspace.files}
+                    analysis={agentWorkspace?.artifacts ?? []}
+                    selectedIds={attachments}
+                    onRemove={(id) =>
+                      setAttachments((ids) => ids.filter((candidate) => candidate !== id))
+                    }
+                  />
+                  <ComposerSelectionChips
+                    items={selectedConnectors}
+                    icon={Link2}
+                    removeLabel={(name) => t("chat.removeConnector", { name })}
+                    onRemove={(id) =>
+                      setSelectedConnectorIds((ids) => ids.filter((candidate) => candidate !== id))
+                    }
+                  />
+                </>
+              }
+            />
+          </>
         )}
-        <PromptComposer
-          style={[conversationColumnStyle, { marginBottom: 12 }]}
-          value={draft}
-          onChangeText={setDraft}
-          onSubmit={busy ? stop : paused && !draft.trim() ? resume : send}
-          placeholder={t("channels.composerPlaceholder")}
-          accessibilityLabel={t("channels.composerPlaceholder")}
-          sendLabel={t("chat.sendMessage")}
-          pauseLabel={t("chat.pauseAnalysis")}
-          resumeLabel={t("chat.resumeAnalysis")}
-          busy={busy}
-          paused={paused}
-          inputMinHeight={38}
-          inputMaxHeight={104}
-          dense
-          inline
-          tools={[
-            {
-              key: "attach",
-              icon: Upload,
-              label: t("chat.uploadMaterial"),
-              active: uploading,
-              onPress: () => void uploadMaterial(),
-            },
-            {
-              key: "files",
-              icon: FolderOpen,
-              label: t("chat.filePickerTool"),
-              active: picking,
-              onPress: openFilePicker,
-            },
-            {
-              // 频道技能：勾选频道共享技能进入本轮讨论，与 Agent 对话的选择技能同组件。
-              key: "skills",
-              icon: Brain,
-              label: t("chat.channelSkillPickerTool"),
-              active: selectedSkillIds.length > 0,
-              onPress: () => setSkillPickerOpen(true),
-            },
-            {
-              key: "connectors",
-              icon: Link2,
-              label: t("chat.connectorPickerTool"),
-              active: selectedConnectorIds.length > 0,
-              onPress: () => setConnectorPickerOpen(true),
-            },
-          ]}
-          cornerAction={{
-            // 与智能体对话页同一位置（输入框右上角）、同一入口：打开灵感浮层挑模板。
-            icon: Lightbulb,
-            label: t("agentSpace.openIdeasPage"),
-            onPress: () => setIdeasOpen(true),
-          }}
-          attachments={
-            <>
-              <ComposerSelectionChips
-                items={selectedSkills}
-                icon={Brain}
-                removeLabel={(name) => t("chat.removeSkill", { name })}
-                onRemove={(id) =>
-                  setSelectedSkillIds((ids) => ids.filter((candidate) => candidate !== id))
-                }
-              />
-              <ComposerAttachments
-                files={workspace.files}
-                analysis={agentWorkspace?.artifacts ?? []}
-                selectedIds={attachments}
-                onRemove={(id) =>
-                  setAttachments((ids) => ids.filter((candidate) => candidate !== id))
-                }
-              />
-              <ComposerSelectionChips
-                items={selectedConnectors}
-                icon={Link2}
-                removeLabel={(name) => t("chat.removeConnector", { name })}
-                onRemove={(id) =>
-                  setSelectedConnectorIds((ids) => ids.filter((candidate) => candidate !== id))
-                }
-              />
-            </>
-          }
-        />
       </ComposerDock>
 
       {picking && (
@@ -1355,7 +1491,7 @@ function MemberBubble({
   prompt,
   at,
   onNotify,
-  onPublishShare,
+  onStartShare,
   onHold,
 }: {
   agentId: string;
@@ -1371,7 +1507,8 @@ function MemberBubble({
   /** 回复时间（毫秒）。非数字时该字段无效，操作栏不显示时间。 */
   at: number;
   onNotify: (message: string) => void;
-  onPublishShare: (input: { question: string; answer: string }) => Promise<string>;
+  /** 点「分享」时进入对话内联勾选模式（分享状态由频道页统一管理）。 */
+  onStartShare: () => void;
   /** 展开工具过程前记下阅读位置，避免列表被拉到最底部。 */
   onHold?: () => void;
 }) {
@@ -1442,7 +1579,7 @@ function MemberBubble({
             prompt={prompt}
             at={streaming ? 0 : at}
             onNotify={onNotify}
-            onPublishShare={onPublishShare}
+            onStartShare={onStartShare}
           />
         </View>
       </View>

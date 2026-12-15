@@ -51,7 +51,7 @@ test("分享路径识别：id 形状不对时报「链接不完整」，不退�
   assert.equal(isSharePath("/s/short"), null);
 });
 
-test("分享正文解析：字段齐全时原样收下", () => {
+test("分享正文解析：字段齐全时原样收下，并把内容块收敛成 segments", () => {
   assert.deepEqual(
     parseSharedConversation({
       id: "0GdKYjYZE1vGrgZ0",
@@ -64,7 +64,33 @@ test("分享正文解析：字段齐全时原样收下", () => {
       question: "这只股票怎么样？",
       answer: "**估值偏高**。",
       createdAt: "2026-11-12T02:00:00.000Z",
+      // 历史单条分享没有 segments，退回「提问 + 回复」两块。
+      segments: [
+        { kind: "question", text: "这只股票怎么样？" },
+        { kind: "answer", text: "**估值偏高**。" },
+      ],
     },
+  );
+});
+
+test("分享正文解析：带 segments 的多内容块分享按顺序收下", () => {
+  assert.deepEqual(
+    parseSharedConversation({
+      id: "0GdKYjYZE1vGrgZ0",
+      question: "第一个问题？",
+      answer: "第一条回复。\n\n第二条回复。",
+      createdAt: "2026-11-12T02:00:00.000Z",
+      segments: [
+        { kind: "question", text: "第一个问题？" },
+        { kind: "answer", text: "第一条回复。" },
+        { kind: "answer", text: "第二条回复。" },
+      ],
+    })?.segments,
+    [
+      { kind: "question", text: "第一个问题？" },
+      { kind: "answer", text: "第一条回复。" },
+      { kind: "answer", text: "第二条回复。" },
+    ],
   );
 });
 
@@ -81,6 +107,7 @@ test("分享正文解析：可选字段缺失时补默认值", () => {
     question: "",
     answer: "只有回答",
     createdAt: "",
+    segments: [{ kind: "answer", text: "只有回答" }],
   });
 });
 

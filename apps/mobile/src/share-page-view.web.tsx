@@ -60,7 +60,11 @@ export default function SharePageView({ id, broken = false }: { id: string; brok
   // 分享页是独立页面：标签页标题跟随提问，转发到聊天软件时也更容易辨认。
   useEffect(() => {
     if (state.status !== "ready" || typeof document === "undefined") return;
-    const question = state.share.question.trim();
+    // 多段分享可能没有单独的 question 字段，退回第一段提问。
+    const question =
+      state.share.question.trim() ||
+      state.share.segments.find((segment) => segment.kind === "question")?.text.trim() ||
+      "";
     document.title = question ? question.slice(0, 48) : "灵悟 · 对话分享";
   }, [state]);
 
@@ -130,16 +134,19 @@ export default function SharePageView({ id, broken = false }: { id: string; brok
 
           {state.status === "ready" ? (
             <>
-              <View style={[styles.card, compact && styles.cardCompact]}>
-                {state.share.question.trim() ? (
-                  <View style={styles.ask}>
-                    <Text style={styles.askLabel}>提问</Text>
-                    <Text selectable style={styles.askText}>
-                      {state.share.question.trim()}
-                    </Text>
-                  </View>
-                ) : null}
-                <AssistantResponse content={state.share.answer} />
+              <View style={[styles.card, compact && styles.cardCompact, styles.blocks]}>
+                {state.share.segments.map((segment) =>
+                  segment.kind === "question" ? (
+                    <View key={`question-${segment.text}`} style={styles.ask}>
+                      <Text style={styles.askLabel}>提问</Text>
+                      <Text selectable style={styles.askText}>
+                        {segment.text.trim()}
+                      </Text>
+                    </View>
+                  ) : (
+                    <AssistantResponse key={`answer-${segment.text}`} content={segment.text} />
+                  ),
+                )}
               </View>
               <Text style={styles.foot}>
                 由灵悟生成
@@ -211,6 +218,8 @@ const styles = StyleSheet.create({
     paddingHorizontal: space.md,
     borderRadius: radius.medium,
   },
+  // 多个内容块之间用 gap 统一分隔，单条分享与多段分享的间距一致。
+  blocks: { gap: space.xl },
   centerCard: { alignItems: "center", gap: space.tight },
   hint: { ...typography.body, color: colors.text },
   ask: {
@@ -218,7 +227,6 @@ const styles = StyleSheet.create({
     borderRadius: radius.medium,
     paddingVertical: space.sm,
     paddingHorizontal: space.md,
-    marginBottom: space.xl,
   },
   askLabel: {
     fontSize: 11,

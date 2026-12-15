@@ -16,7 +16,12 @@ import { randomBytes } from "node:crypto";
 import { Hono } from "hono";
 import MarkdownIt from "markdown-it";
 import { z } from "zod";
-import type { ShareRecord, ShareStore } from "./share-store.ts";
+import {
+  type ShareRecord,
+  type ShareSegment,
+  type ShareStore,
+  shareSegments,
+} from "./share-store.ts";
 
 type Env = { Variables: { owner: string } };
 
@@ -26,11 +31,38 @@ export type { ShareRecord };
 /** 分享 id 的形状：与 `share-store` 生成的 `randomBytes(12)` base64url 一致。 */
 const SHARE_ID_PATTERN = /^[A-Za-z0-9_-]{8,32}$/;
 
-/** 单条分享的体积上限：正文 6 万字，足够覆盖长研报，又避免把库撑爆。 */
-const shareInputSchema = z.object({
-  question: z.string().trim().max(4000).default(""),
-  answer: z.string().trim().min(1).max(60_000),
+/** 单个内容块的体积上限：6 万字，足够覆盖长研报，又避免把库撑爆。 */
+const shareSegmentSchema = z.object({
+  kind: z.enum(["question", "answer"]),
+  text: z.string().trim().min(1).max(60_000),
 });
+
+/**
+ * 创建分享的入参。
+ *
+ * 有两条调用路径，都要能通过校验：
+ * - 新流程：客户端勾选多段内容块，只传 `segments`（提问/回复各自成块）；
+ * - 旧调用：只传一条 `question` + `answer`（分享素材卡片等）。
+ * 二者至少要有一段内容，否则拒绝创建。
+ */
+const shareInputSchema = z
+  .object({
+    question: z.string().trim().max(4000).default(""),
+    answer: z.string().trim().max(60_000).default(""),
+    // 上限 200 块：一次对话勾选的内容块不会更多，同时挡住超大 body。
+    segments: z.array(shareSegmentSchema).max(200).optional(),
+  })
+  .refine((value) => value.answer.length > 0 || (value.segments?.length ?? 0) > 0, {
+    message: "分享至少需要一段内容。",
+  });
+
+/** 把内容块里某一类（提问或回复）的文本按顺序拼成一段，供旧字段兜底。 */
+function joinSegments(segments: ShareSegment[], kind: ShareSegment["kind"]): string {
+  return segments
+    .filter((segment) => segment.kind === kind)
+    .map((segment) => segment.text)
+    .join("\n\n");
+}
 
 const markdown = new MarkdownIt({ html: false, linkify: true, breaks: false });
 
@@ -262,21 +294,26 @@ ${body}
 
 /** 渲染一条分享的公开页面。`homeUrl` 是前端主页地址，「进入主页」按钮的跳转目标。 */
 export function renderSharePage(record: ShareRecord, homeUrl: string): string {
-  const question = record.question.trim();
-  const summary = plainSummary(question || record.answer);
+  const segments = shareSegments(record);
+  // 标题与摘要优先用用户提问；多段分享里取第一段提问，没有提问再退回内容块全文。
+  const firstQuestion = segments.find((segment) => segment.kind === "question")?.text.trim() ?? "";
+  const summary = plainSummary(firstQuestion || segments.map((segment) => segment.text).join(" "));
   const day = formatDay(record.createdAt);
+  // 按用户勾选的顺序渲染：提问块用纯文本（转义），回复块走 Markdown。
+  const blocks = segments
+    .map((segment) =>
+      segment.kind === "question"
+        ? `<section class="ask"><div class="ask-label">提问</div><p class="ask-text">${escapeHtml(segment.text.trim())}</p></section>`
+        : `<section class="answer">${markdown.render(segment.text)}</section>`,
+    )
+    .join("\n");
   const body = `<div class="brand"><img class="brand-logo" src="${BRAND_LOGO_DATA_URI}" alt="灵悟" />灵悟<a class="brand-home" href="${escapeHtml(homeUrl)}" target="_top">进入主页</a></div>
 <article class="card">
-${
-  question
-    ? `<section class="ask"><div class="ask-label">提问</div><p class="ask-text">${escapeHtml(question)}</p></section>`
-    : ""
-}
-<section class="answer">${markdown.render(record.answer)}</section>
+${blocks}
 </article>
 <footer class="foot">由灵悟生成${day ? ` · ${day}` : ""}</footer>`;
   return renderShell({
-    title: question ? plainSummary(question, 48) : "灵悟 · 对话分享",
+    title: firstQuestion ? plainSummary(firstQuestion, 48) : "灵悟 · 对话分享",
     description: summary || "由灵悟生成的对话分享。",
     body,
   });
@@ -321,6 +358,8 @@ export function sharePageRoutes(deps: {
       id,
       question: share.question,
       answer: share.answer,
+      // 多段内容块：新前端按它渲染；旧前端继续读 question / answer，两侧都不破。
+      segments: shareSegments(share),
       createdAt: share.createdAt,
     });
   });
@@ -343,12 +382,19 @@ export function shareApiRoutes(deps: {
   const app = new Hono<Env>();
   app.post("/", async (c) => {
     const input = shareInputSchema.parse(await c.req.json());
+    const segments = input.segments ?? [];
+    // question / answer 两个旧字段保留：新流程没有单独传时，从内容块里按类拼接兜底，
+    // 供标题、meta description 与纯文本摘要使用，也让旧前端仍能解析。
+    const question = input.question || joinSegments(segments, "question");
+    const answer = input.answer || joinSegments(segments, "answer");
     const record: ShareRecord = {
       id: randomBytes(12).toString("base64url"),
-      question: input.question,
-      answer: input.answer,
+      question,
+      answer,
       createdAt: new Date().toISOString(),
     };
+    // 只有确实带了多段内容才写这个键：旧调用保持单条记录的原形状。
+    if (segments.length) record.segments = segments;
     await deps.shares.put(c.get("owner"), record);
     // 指向前端域名：收件人打开的地址与 App 同源；Web 端 SPA 会兜住 /s/:id 并展示内容。
     const baseUrl = deps.config.webUrl ?? deps.config.publicUrl;

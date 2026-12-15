@@ -15,14 +15,55 @@ import type { Config } from "./config.ts";
 import type { Store } from "./db.ts";
 import { backgroundFailure } from "./log.ts";
 
+/** 分享内容块的类型：提问或回复。 */
+export type ShareSegmentKind = "question" | "answer";
+
+/** 分享页上的一个内容块，按数组顺序渲染。 */
+export interface ShareSegment {
+  kind: ShareSegmentKind;
+  /** 原始 Markdown；提问按纯文本渲染。 */
+  text: string;
+}
+
 /** 分享记录。`id` 同时是数据库主键与 URL 路径段。 */
 export interface ShareRecord {
   id: string;
-  /** 用户提问；可能为空（例如会话首条就是助手消息）。 */
+  /** 全部提问块的拼接；可能为空（例如会话首条就是助手消息）。 */
   question: string;
-  /** 助手回复的原始 Markdown。 */
+  /** 全部回复块的拼接。 */
   answer: string;
   createdAt: string;
+  /**
+   * 用户勾选的内容块，按对话顺序排列。
+   * 缺省表示这是一条改造前的单条分享，渲染时退回「提问 + 回复」两块。
+   */
+  segments?: ShareSegment[];
+}
+
+/**
+ * 取出记录的内容块：优先用多段字段，历史记录退回单条「提问 + 回复」。
+ * 渲染与 JSON 接口都走这里，保证新旧数据拿到同一种形状。
+ */
+export function shareSegments(record: ShareRecord): ShareSegment[] {
+  if (record.segments?.length) return record.segments;
+  const segments: ShareSegment[] = [];
+  if (record.question.trim()) segments.push({ kind: "question", text: record.question });
+  if (record.answer.trim()) segments.push({ kind: "answer", text: record.answer });
+  return segments;
+}
+
+/** 校验并收拢任意值里的内容块数组；形状不对的项直接丢弃。 */
+function parseSegments(value: unknown): ShareSegment[] {
+  if (!Array.isArray(value)) return [];
+  const segments: ShareSegment[] = [];
+  for (const item of value) {
+    if (!item || typeof item !== "object") continue;
+    const { kind, text } = item as Record<string, unknown>;
+    if (kind !== "question" && kind !== "answer") continue;
+    if (typeof text !== "string" || !text.trim()) continue;
+    segments.push({ kind, text });
+  }
+  return segments;
 }
 
 /** 分享的读写接口：路由层只依赖它，不关心记录最终落在哪。 */
@@ -83,6 +124,7 @@ class SupabaseShares {
           owner,
           question: record.question,
           answer: record.answer,
+          segments: record.segments ?? [],
           created_at: record.createdAt,
         }),
         signal: AbortSignal.timeout(REMOTE_TIMEOUT_MS),
@@ -98,7 +140,7 @@ class SupabaseShares {
     try {
       const query = new URLSearchParams({
         id: `eq.${id}`,
-        select: "id,owner,question,answer,created_at",
+        select: "id,owner,question,answer,segments,created_at",
         limit: "1",
       });
       const response = await fetch(this.endpoint(`/rest/v1/${SHARE_TABLE}?${query.toString()}`), {
@@ -119,18 +161,24 @@ class SupabaseShares {
 function parseRemoteShare(row: unknown): RemoteShare | null {
   if (!row || typeof row !== "object") return null;
   const fields = row as Record<string, unknown>;
-  const { id, answer } = fields;
+  const { id } = fields;
   if (typeof id !== "string" || !id) return null;
-  if (typeof answer !== "string" || !answer) return null;
+  const answer = typeof fields.answer === "string" ? fields.answer : "";
+  const segments = parseSegments(fields.segments);
+  // 既没有正文、也没有内容块，说明这一行不是分享（表结构或查询出错），别渲染空白页。
+  if (!answer && !segments.length) return null;
+  const value: ShareRecord = {
+    id,
+    question: typeof fields.question === "string" ? fields.question : "",
+    answer,
+    // PostgREST 把 timestamptz 序列化成带时区的 ISO 串，直接透传即可。
+    createdAt: typeof fields.created_at === "string" ? fields.created_at : "",
+  };
+  // 只在确有多段内容时才写这个键，历史单条记录保持原形状。
+  if (segments.length) value.segments = segments;
   return {
     owner: typeof fields.owner === "string" && fields.owner ? fields.owner : "local-user",
-    value: {
-      id,
-      question: typeof fields.question === "string" ? fields.question : "",
-      answer,
-      // PostgREST 把 timestamptz 序列化成带时区的 ISO 串，直接透传即可。
-      createdAt: typeof fields.created_at === "string" ? fields.created_at : "",
-    },
+    value,
   };
 }
 

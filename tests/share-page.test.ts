@@ -138,3 +138,68 @@ test("提问为空时仍可分享（不渲染提问区块）", async () => {
   assert.ok(!html.includes('class="ask"'));
   assert.match(html, /只有回答。/);
 });
+
+async function createSegmentShare(segments: Array<{ kind: "question" | "answer"; text: string }>) {
+  const response = await app.request("/api/shares", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ segments }),
+  });
+  assert.equal(response.status, 201);
+  return (await response.json()) as { id: string; url: string };
+}
+
+test("多内容块分享：只传 segments 也能创建，页面按顺序汇集所选内容", async () => {
+  const share = await createSegmentShare([
+    { kind: "question", text: "第一个问题？" },
+    { kind: "answer", text: "## 第一个回复\n\n**重点**。" },
+    { kind: "answer", text: "第二条回复。" },
+  ]);
+  const html = await (await app.request(`/s/${share.id}`)).text();
+  assert.match(html, /第一个问题？/);
+  assert.match(html, /<h2>第一个回复<\/h2>/);
+  assert.match(html, /第二条回复。/);
+  // 顺序与勾选一致：提问块排在第一条回复之前。
+  assert.ok(html.indexOf("第一个问题？") < html.indexOf("第一个回复"));
+});
+
+test("JSON 形态返回 segments，供前端逐块渲染", async () => {
+  const share = await createSegmentShare([{ kind: "answer", text: "只有一条回复。" }]);
+  const payload = (await (await app.request(`/s/${share.id}/data`)).json()) as Record<
+    string,
+    unknown
+  >;
+  assert.deepEqual(payload.segments, [{ kind: "answer", text: "只有一条回复。" }]);
+});
+
+test("只勾选回复、不带提问时也能分享", async () => {
+  const share = await createSegmentShare([{ kind: "answer", text: "只分享这条回复。" }]);
+  const payload = (await (await app.request(`/s/${share.id}/data`)).json()) as Record<
+    string,
+    unknown
+  >;
+  assert.equal(payload.question, "");
+  assert.equal(payload.answer, "只分享这条回复。");
+  assert.deepEqual(payload.segments, [{ kind: "answer", text: "只分享这条回复。" }]);
+});
+
+test("没有任何内容块的分享被拒绝", async () => {
+  const response = await app.request("/api/shares", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ segments: [] }),
+  });
+  assert.equal(response.status, 422);
+});
+
+test("历史单条分享在 JSON 里退化成提问 + 回复两块", async () => {
+  const share = await createShare("旧问题？", "旧回复。");
+  const payload = (await (await app.request(`/s/${share.id}/data`)).json()) as Record<
+    string,
+    unknown
+  >;
+  assert.deepEqual(payload.segments, [
+    { kind: "question", text: "旧问题？" },
+    { kind: "answer", text: "旧回复。" },
+  ]);
+});

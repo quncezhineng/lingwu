@@ -83,3 +83,41 @@ test("0004 stops anon and authenticated from reading shares; service_role still 
     await db.close();
   }
 });
+
+test("0006 adds a segments column with an empty-array default and stays re-runnable", async () => {
+  const db = await supabaseLike();
+  try {
+    await db.exec(await migration("0004_shares_private.sql"));
+    await db.exec(await migration("0006_share_segments.sql"));
+    // `add column if not exists` makes re-running safe.
+    await db.exec(await migration("0006_share_segments.sql"));
+
+    // Rows written before the migration default to an empty array.
+    const defaults = await db.query<{ segments: unknown }>(
+      "select segments from public.lingwu_shares where id = 'shareAAAAAAAAAA1'",
+    );
+    assert.deepEqual(defaults.rows[0]?.segments, []);
+
+    // service_role persists the selected blocks as jsonb.
+    await db.exec(`
+      insert into public.lingwu_shares (id, owner, answer, segments)
+      values ('shareCCCCCCCCCC3', 'owner-c', 'a3',
+        '[{"kind":"question","text":"q"},{"kind":"answer","text":"a"}]'::jsonb)
+    `);
+    const stored = await db.query<{ segments: Array<{ kind: string; text: string }> }>(
+      "select segments from public.lingwu_shares where id = 'shareCCCCCCCCCC3'",
+    );
+    assert.deepEqual(stored.rows[0]?.segments, [
+      { kind: "question", text: "q" },
+      { kind: "answer", text: "a" },
+    ]);
+
+    // 0006 must not loosen the 0004 lockdown.
+    await assert.rejects(
+      rowsAs(db, "anon", "select id from public.lingwu_shares"),
+      /permission denied/,
+    );
+  } finally {
+    await db.close();
+  }
+});

@@ -2,7 +2,7 @@
  * 消息操作栏的剪贴板与分享能力。
  *
  * 通过 Platform 判断走两套实现：
- * - Web：`navigator.clipboard` 与 `navigator.share`（不可用时退回复制文本）。
+ * - Web：`navigator.clipboard` 与 `navigator.share`（不支持系统分享面板时退回复制链接）。
  * - 原生：Sharing 的公开链接走 `expo-clipboard` 写入系统剪贴板；
  *   通用文本分享仍用 `react-native` 的 `Share` API（系统分享面板）。
  *
@@ -60,24 +60,24 @@ function legacyCopy(text: string): boolean {
   }
 }
 
-/** 分享文本 / 链接。Web 优先 `navigator.share`（带上当前页面链接），否则复制链接。 */
+/**
+ * 分享链接：Web 优先调起系统分享面板（`navigator.share`），
+ * 不支持或调用失败时把传入的链接降级复制到剪贴板，返回 `"copied"`。
+ */
 export async function shareText(text: string): Promise<"shared" | "copied"> {
   if (Platform.OS === "web") {
-    const link =
-      typeof window !== "undefined" && typeof window.location?.href === "string"
-        ? window.location.href
-        : "";
     if (typeof navigator !== "undefined" && typeof navigator.share === "function") {
       try {
-        await navigator.share(link ? { text, url: link } : { text });
+        await navigator.share({ text });
         return "shared";
       } catch (error) {
         // 用户主动取消不算失败。
         if ((error as { name?: string })?.name === "AbortError") return "shared";
-        // 其余错误（如桌面端不支持）降级为复制链接。
+        // 其余错误（如桌面端不支持系统分享面板）降级为复制链接。
       }
     }
-    await copyText(link || text);
+    // 降级复制的是调用方传入的分享链接本身，而不是当前页面地址。
+    await copyText(text);
     return "copied";
   }
   await Share.share({ message: text });

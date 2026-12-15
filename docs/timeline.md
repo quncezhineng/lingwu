@@ -5,6 +5,51 @@
 
 ## 变更记录
 
+### 2026-12-15 · 对话分享改为「对话内联勾选 + 底部操作栏」
+
+**背景**
+
+上一轮把分享做成了「点分享弹出 `SharePickerSheet` 浮层、勾选后再生成链接」。用户希望去掉浮层：点「分享」后直接在对话内容块**左侧**按对话顺序列出整段对话的每一条提问与回复，各自带一个独立勾选框（可只分享某条回复、不带提问），默认勾选当前点开的这条；底部操作栏提供分享动作，勾选模式下输入框让位给操作栏。
+
+**处理**
+
+- 新增 [share-selection.tsx](file:///Users/luffy/Code/QunCeZhiNeng/lingwu/apps/mobile/src/share-selection.tsx)：导出 `ShareCheckbox`（每条气泡左侧的自绘勾选框）与 `ShareSelectionBar`（底部操作栏：左侧「全选」、中间四个动作、右侧关闭）。`ShareSelectionBar` 内用离屏卡片把所选内容块按对话顺序拼成一张长图，再交给 `captureAndShare` 截图分享，实现「分享成图片」。
+- [message-actions.tsx](file:///Users/luffy/Code/QunCeZhiNeng/lingwu/apps/mobile/src/message-actions.tsx)：整体重写，删除 `SharePickerSheet` 及全部分享相关状态 / props / 样式；「分享」按钮改为回调 `onStartShare`。
+- 会话接线 [chat.tsx](file:///Users/luffy/Code/QunCeZhiNeng/lingwu/apps/mobile/src/chat.tsx)：新增 `shareMode` / `shareSelected` / `sharePublishing` 三个状态与 `startShare` / `toggleShareBlock` / `toggleShareAll` / `closeShare` / `publishSelectedShare`（把所选块发布成公开链接）；消息列表每条外层 `View` 在勾选模式下切换为「左勾选框 + 内容」的横排布局；底部 `ComposerDock` 内用 `ShareSelectionBar` 替换 `IsolatedComposer`。
+- [channel-chat.tsx](file:///Users/luffy/Code/QunCeZhiNeng/lingwu/apps/mobile/src/channel-chat.tsx)：同步接入（handlers 为 `useCallback` 版本）；`MemberBubble` 的 `shareBlocks` / `currentBlockId` / `onPublishShare` 三个 props 收敛为 `onStartShare`。
+- 文案：删除面板专用的 `chat.sharePickerTitle` / `chat.sharePickerCount` / `chat.sharePickerConfirm`；新增 `chat.copyLink` / `chat.openInBrowser` 中英文。保留 `chat.sharePickerQuestion` / `chat.sharePickerAnswer`（勾选框的无障碍标签与分享长图的分块标签复用）。同步清理已无调用点的 `chat.sharePromptLabel` / `chat.shareUnavailable` / `chat.shareLinkCopied` / `chat.shareLinkShared` / `chat.sharePublishing`。
+- 分享降级修正 [message-share.ts](file:///Users/luffy/Code/QunCeZhiNeng/lingwu/apps/mobile/src/message-share.ts)：`shareText` 在 Web 不支持系统分享面板时曾复制**当前页面地址**（`window.location.href`），现改为复制调用方传入的分享链接本身；调用方 [chat.tsx](file:///Users/luffy/Code/QunCeZhiNeng/lingwu/apps/mobile/src/chat.tsx) / [channel-chat.tsx](file:///Users/luffy/Code/QunCeZhiNeng/lingwu/apps/mobile/src/channel-chat.tsx) 开始消费 `"shared" | "copied"` 返回值，降级为复制时提示「链接已复制」而非「已打开分享面板」。
+- 文案改名：`chat.shareLink` 由「分享链接 / Share as link」改为「分享到… / Share to…」，与同栏的「复制链接」区分开——前者调起系统分享面板，后者仅写入剪贴板。
+
+**注意事项**
+
+- 默认勾选：点某条回复的「分享」进入勾选模式时，**自动勾上这条回复 + 它对应的那条提问**（向前找最近的一个提问块），分享出去自带上下文；找不到对应提问（没有提问的续写）时只勾这一条。用户仍可各自取消。
+- 底部操作栏日常四个动作：分享到… / 分享成图片 / 复制链接 / 浏览器打开；「分享到…」与「分享成图片」共用同一套勾选。
+- 宽度对齐：勾选模式给每条消息左侧让出 `勾选框 18 + 间距 10 = 28` 的内容栏（共享常量 `shareCheckboxGap`），底部操作栏用同一个间距做 `marginLeft`，因此操作栏与内容块左右边缘完全一致、宽度相同。
+- 勾选模式下输入框隐藏，操作栏占据底部并接入 `contentBottomInset`，避免遮挡消息。
+- 验证：`pnpm typecheck`、`pnpm lint`（717 文件）通过；`pnpm test` 1563/1563 通过。
+
+### 2026-12-15 · 对话分享改为「先勾选内容块、再生成链接」
+
+**背景**
+
+智能体对话与频道对话里，点「分享 → 分享链接」此前直接把「当前这条回复 + 它上面的提问」发布成一张公开页。用户无法选择要分享哪些内容，也无法把多轮问答一起分享。现在改为：点击分享后先弹出选择面板，列出整段对话的提问与回复块，用户勾选后再生成链接，链接页面汇集所选内容。
+
+**处理**
+
+- 交互 [message-actions.tsx](file:///Users/luffy/Code/QunCeZhiNeng/lingwu/apps/mobile/src/message-actions.tsx)：点「分享链接」不再立即发布，改为先弹出 `SharePickerSheet`，逐块列出提问与回复（各带自绘勾选框），提问 / 回复各自独立勾选；默认勾选当前点开的这条回复；点「生成分享链接」后才发布并复制链接。新增 `shareBlocks`（整段对话内容块）与 `currentBlockId`（默认勾选项）两个 props，`onPublishShare` 入参放宽为 `ShareInput`。
+- 会话接线 [chat.tsx](file:///Users/luffy/Code/QunCeZhiNeng/lingwu/apps/mobile/src/chat.tsx)：从 `messages` 派生整段对话的 `ShareBlock[]`（提问取还原后的用户文本、回复取 `messageText`），连同当前消息 id 传给 `MessageActions`。[channel-chat.tsx](file:///Users/luffy/Code/QunCeZhiNeng/lingwu/apps/mobile/src/channel-chat.tsx)：同理由 `messages` 派生 `ShareBlock[]`，`MemberBubble` 透传。
+- 前端模型 [share-page.ts](file:///Users/luffy/Code/QunCeZhiNeng/lingwu/apps/mobile/src/share-page.ts)：新增 `ShareBlock` 与 `ShareInput.segments`；`publishShare` 支持只传 `segments`。[share-page-model.ts](file:///Users/luffy/Code/QunCeZhiNeng/lingwu/apps/mobile/src/share-page-model.ts)：`parseSharedConversation` 统一收敛出 `segments`，历史单条分享自动退化。
+- 分享页 [share-page-view.web.tsx](file:///Users/luffy/Code/QunCeZhiNeng/lingwu/apps/mobile/src/share-page-view.web.tsx)：改为按 `segments` 顺序渲染，提问用纯文本块、回复用 Markdown 渲染器，多段之间以统一间距分隔。
+- 服务端 [share-store.ts](file:///Users/luffy/Code/QunCeZhiNeng/lingwu/apps/server/src/share-store.ts) / [share-routes.ts](file:///Users/luffy/Code/QunCeZhiNeng/lingwu/apps/server/src/share-routes.ts)：`ShareRecord` 增加可选 `segments`；`shareSegments()` 把历史单条记录退化为「提问 + 回复」两块；`POST /api/shares` 接受 `segments`（与旧 `question`/`answer` 两条路径并存，至少一段内容否则 422）；`GET /s/:id` 与 `/s/:id/data` 按 `segments` 渲染与返回，旧字段保留不破。
+- 迁移 [0006_share_segments.sql](file:///Users/luffy/Code/QunCeZhiNeng/lingwu/supabase/migrations/0006_share_segments.sql)：`lingwu_shares` 增加 `segments jsonb not null default '[]'`，`add column if not exists` 可重复执行，不改动 0004 收紧后的权限。
+- 文案：新增 `chat.sharePickerTitle` / `chat.sharePickerCount` / `chat.sharePickerQuestion` / `chat.sharePickerAnswer` / `chat.sharePickerConfirm` 中英文。
+
+**注意事项**
+
+- 兼容：历史单条分享（无 `segments`）在渲染与 JSON 接口里自动退化，旧前端与新前端都不破；`ShareInput` 的 `question`/`answer` 变为可选，旧调用点（分享素材卡片等）不受影响。
+- 验证：分享相关测试 36/36 通过（`tests/share-page.test.ts`、`tests/share-store.test.ts`、`tests/supabase-shares-migration.test.ts`、`apps/mobile/test/share-page.test.ts`）。
+
 ### 2026-12-13 · 智能体广场详情页技能卡片改为固定双列宽度
 
 **背景**

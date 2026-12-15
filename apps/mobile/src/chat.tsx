@@ -130,6 +130,7 @@ import { JevInteractionContext, JevToolCard } from "./jev-tool-card";
 import { MailToolCard } from "./mail-tool-card";
 import { MemoryRecallCard } from "./memory-recall-card";
 import { MessageActions } from "./message-actions";
+import { copyText, shareText } from "./message-share";
 import { interpolateMessageTimes, messageTimeAt } from "./message-time";
 import { edgeFadeMask } from "./mobile-chrome";
 import { ModalBackdrop } from "./modal-overlay";
@@ -143,7 +144,8 @@ import { QuoteToolCard } from "./quote-tool-card";
 import { ReminderToolCard } from "./reminder-tool-card";
 import { ReportBriefCard } from "./report-brief-card";
 import { SearchToolCard } from "./search-tool-card";
-import { publishShare } from "./share-page";
+import { publishShare, type ShareBlock } from "./share-page";
+import { ShareCheckbox, ShareSelectionBar, shareCheckboxGap } from "./share-selection";
 import { TaskAnalysisCard } from "./task-analysis-card";
 import { TASK_ANALYSIS_ACTIVE, taskStepCount } from "./task-analysis-logic";
 import { serverToolOutcome } from "./task-presentation";
@@ -984,6 +986,11 @@ export function ChatScreen({
   // 只在手机对话页给消息加边缘渐变，停在内容留白处，滚进返回按钮或输入框才变淡。
   // 输入框背后已有一块不透明垫层，只盖住输入框自己，不和这层渐变冲突。
   const phoneChatFade = windowWidth < breakpoints.mobile && floatingComposer;
+  // 对话内联分享：点某条回复的「分享」进入勾选模式，不再弹浮层。
+  // `shareSelected` 装的是被勾选内容块的 id（提问 / 回复各一条），默认只勾当前点开的那条。
+  const [shareMode, setShareMode] = useState(false);
+  const [shareSelected, setShareSelected] = useState<ReadonlySet<string>>(() => new Set());
+  const [sharePublishing, setSharePublishing] = useState(false);
   const [streamAnnouncement, setStreamAnnouncement] = useState("");
   const streamWasActive = useRef(false);
   const streamNeedsHistoryRefresh = useRef(false);
@@ -1547,6 +1554,96 @@ export function ChatScreen({
     const live = stream.state.drafts[message.id];
     return chooseAssistantText(content, live && { text: live.text, done: live.done }).text;
   };
+  // 分享面板要列出的内容块：整段对话里的每一条提问与回复，按对话顺序排列。
+  // 文字与渲染循环同源（提问取 promptByVisibleId 还原后的文本，回复取 messageText），
+  // 保证面板里看到的与气泡里一致。
+  const shareBlocks: ShareBlock[] = [];
+  for (const message of visible) {
+    if (message.role === "user") {
+      const text = (promptByVisibleId.get(message.id) ?? "").trim();
+      if (text) shareBlocks.push({ id: message.id, kind: "question", text });
+    } else {
+      const text = messageText(message).trim();
+      if (text) shareBlocks.push({ id: message.id, kind: "answer", text });
+    }
+  }
+  // 点某条回复的「分享」：进入勾选模式，默认勾上这条回复与它对应的那条提问，
+  // 让分享出去的内容自带上下文；找不到对应提问（例如没有提问的续写）时只勾当前这一条。
+  const startShare = (blockId: string) => {
+    const index = shareBlocks.findIndex((block) => block.id === blockId);
+    const paired: string[] = [blockId];
+    for (let i = index - 1; i >= 0; i -= 1) {
+      const block = shareBlocks[i];
+      if (block?.kind === "question") {
+        paired.push(block.id);
+        break;
+      }
+    }
+    setShareSelected(new Set(paired));
+    setShareMode(true);
+  };
+  const toggleShareBlock = (blockId: string) => {
+    setShareSelected((current) => {
+      const next = new Set(current);
+      if (next.has(blockId)) next.delete(blockId);
+      else next.add(blockId);
+      return next;
+    });
+  };
+  const toggleShareAll = () => {
+    setShareSelected((current) =>
+      current.size >= shareBlocks.length
+        ? new Set()
+        : new Set(shareBlocks.map((block) => block.id)),
+    );
+  };
+  const closeShare = () => {
+    setShareMode(false);
+    setShareSelected(new Set());
+  };
+  // 把当前勾选的内容块发布成公开网页，返回可分享链接；失败时提示并返回 null。
+  const publishSelectedShare = async (): Promise<string | null> => {
+    const segments = shareBlocks
+      .filter((block) => shareSelected.has(block.id))
+      .map((block) => ({ kind: block.kind, text: block.text }));
+    try {
+      return await publishShare(api, { segments });
+    } catch {
+      notify(t("chat.sharePageFailed"));
+      return null;
+    }
+  };
+  const onShareLink = async () => {
+    setSharePublishing(true);
+    const url = await publishSelectedShare();
+    setSharePublishing(false);
+    if (!url) return;
+    try {
+      // 浏览器不支持系统分享面板时会降级为复制链接，按真实结果提示。
+      const result = await shareText(url);
+      notify(t(result === "copied" ? "chat.sharePageCopied" : "chat.sharePageShared"));
+    } catch {
+      notify(t("chat.shareFailed"));
+    }
+  };
+  const onCopyLink = async () => {
+    setSharePublishing(true);
+    const url = await publishSelectedShare();
+    setSharePublishing(false);
+    if (!url) return;
+    try {
+      await copyText(url);
+      notify(t("chat.sharePageCopied"));
+    } catch {
+      notify(t("chat.copyFailed"));
+    }
+  };
+  const onOpenLink = async () => {
+    setSharePublishing(true);
+    const url = await publishSelectedShare();
+    setSharePublishing(false);
+    if (url) void Linking.openURL(url);
+  };
   const savedFallback = messages.some((message) => {
     if (message.role !== "assistant" || typeof message.content !== "string") return false;
     const live = stream.state.drafts[message.id];
@@ -2025,177 +2122,205 @@ export function ChatScreen({
               return (
                 <View
                   key={message.id}
-                  style={{
-                    alignSelf: user ? "flex-end" : "flex-start",
-                    maxWidth: user ? 560 : "100%",
-                    width: user ? undefined : "100%",
-                    gap: 8,
-                  }}
+                  style={
+                    shareMode
+                      ? {
+                          flexDirection: "row",
+                          alignItems: "flex-start",
+                          gap: shareCheckboxGap,
+                          alignSelf: user ? "flex-end" : "flex-start",
+                          maxWidth: user ? 560 : "100%",
+                          width: user ? undefined : "100%",
+                        }
+                      : {
+                          alignSelf: user ? "flex-end" : "flex-start",
+                          maxWidth: user ? 560 : "100%",
+                          width: user ? undefined : "100%",
+                        }
+                  }
                 >
-                  {capabilities.length > 0 && <UsedCapabilityChips items={capabilities} />}
-                  {attachments.length > 0 && (
-                    <View
-                      style={{
-                        flexDirection: "row",
-                        flexWrap: "wrap",
-                        justifyContent: "flex-end",
-                        gap: 6,
-                        maxWidth: "100%",
-                      }}
-                    >
-                      {attachments.map((attachment) => {
-                        const file = w.files.find((candidate) => candidate.id === attachment.id);
-                        return (
-                          <Pressable
-                            key={attachment.id}
-                            accessibilityRole="button"
-                            accessibilityLabel={t("chat.openAttachment", { name: attachment.name })}
-                            disabled={!file}
-                            onPress={() => file && open({ type: "file", file })}
-                            style={({ pressed }) => ({
-                              flexDirection: "row",
-                              alignItems: "center",
-                              gap: 7,
-                              maxWidth: 260,
-                              paddingHorizontal: 9,
-                              paddingVertical: 6,
-                              borderRadius: radius.field,
-                              borderWidth: 1,
-                              borderColor: colors.line,
-                              backgroundColor: pressed ? colors.overlay1 : colors.paper,
-                            })}
-                          >
-                            <FileText size={14} color={colors.primary} />
-                            <Text
-                              numberOfLines={1}
-                              style={{ flexShrink: 1, fontSize: 12, color: colors.text }}
-                            >
-                              {attachment.name}
-                            </Text>
-                          </Pressable>
-                        );
-                      })}
-                    </View>
-                  )}
-                  {brief ? (
-                    <QueuedBriefCard
-                      headline={t("chat.taskDispatched")}
-                      body={brief.body}
-                      files={w.files}
-                      onOpenFile={openReferencedFile}
+                  {shareMode && (
+                    <ShareCheckbox
+                      checked={shareSelected.has(message.id)}
+                      label={t(user ? "chat.sharePickerQuestion" : "chat.sharePickerAnswer")}
+                      onToggle={() => toggleShareBlock(message.id)}
                     />
-                  ) : (
-                    !!text && (
+                  )}
+                  <View
+                    style={
+                      shareMode ? { flexGrow: user ? 0 : 1, flexShrink: 1, gap: 8 } : { gap: 8 }
+                    }
+                  >
+                    {capabilities.length > 0 && <UsedCapabilityChips items={capabilities} />}
+                    {attachments.length > 0 && (
                       <View
                         style={{
-                          paddingHorizontal: space.md,
-                          paddingVertical: space.sm,
-                          borderRadius: radius.card,
-                          borderWidth: user ? 0 : 1,
-                          borderColor: colors.line,
-                          backgroundColor: user ? colors.primary : colors.paper,
+                          flexDirection: "row",
+                          flexWrap: "wrap",
+                          justifyContent: "flex-end",
+                          gap: 6,
+                          maxWidth: "100%",
                         }}
                       >
-                        {user ? (
-                          <Markdown
-                            markdownit={assistantMarkdown}
-                            style={userMarkdownStyle}
-                            rules={userMarkdownRules}
-                            onLinkPress={openSafeLink}
-                          >
-                            {text}
-                          </Markdown>
-                        ) : (
-                          <AssistantResponse
-                            content={shownText}
-                            streaming={streaming}
-                            files={w.files}
-                            onOpenFile={openReferencedFile}
-                          />
-                        )}
+                        {attachments.map((attachment) => {
+                          const file = w.files.find((candidate) => candidate.id === attachment.id);
+                          return (
+                            <Pressable
+                              key={attachment.id}
+                              accessibilityRole="button"
+                              accessibilityLabel={t("chat.openAttachment", {
+                                name: attachment.name,
+                              })}
+                              disabled={!file}
+                              onPress={() => file && open({ type: "file", file })}
+                              style={({ pressed }) => ({
+                                flexDirection: "row",
+                                alignItems: "center",
+                                gap: 7,
+                                maxWidth: 260,
+                                paddingHorizontal: 9,
+                                paddingVertical: 6,
+                                borderRadius: radius.field,
+                                borderWidth: 1,
+                                borderColor: colors.line,
+                                backgroundColor: pressed ? colors.overlay1 : colors.paper,
+                              })}
+                            >
+                              <FileText size={14} color={colors.primary} />
+                              <Text
+                                numberOfLines={1}
+                                style={{ flexShrink: 1, fontSize: 12, color: colors.text }}
+                              >
+                                {attachment.name}
+                              </Text>
+                            </Pressable>
+                          );
+                        })}
                       </View>
-                    )
-                  )}
-                  {user && !!text && <UserMessageMeta text={text} at={replyAt} onNotify={notify} />}
-                  {!user && !!text && (
-                    <MessageActions
-                      markdown={text}
-                      prompt={promptByVisibleId.get(message.id) ?? ""}
-                      at={streaming ? 0 : replyAt}
-                      onNotify={notify}
-                      onPublishShare={(input) => publishShare(api, input)}
-                    />
-                  )}
-                  <JevInteractionContext.Provider
-                    value={{
-                      threadId,
-                      busy:
-                        busy ||
-                        agent.isRunning ||
-                        !loaded ||
-                        !isReady ||
-                        !!outbox.pending.length ||
-                        outbox.paused ||
-                        !!saveError,
-                      latestPanelId,
-                      latestUserText,
-                      send: sendChoice,
-                      retry: (text) => sendChoice(text, true),
-                      canRetry:
-                        loaded &&
-                        isReady &&
-                        !busy &&
-                        !agent.isRunning &&
-                        !outbox.running &&
-                        !outbox.pending.length &&
-                        !saveError,
-                      confirmedSelection: (panelId) => confirmedJevSelection(messages, panelId),
-                    }}
-                  >
-                    <BrowserRunContext
+                    )}
+                    {brief ? (
+                      <QueuedBriefCard
+                        headline={t("chat.taskDispatched")}
+                        body={brief.body}
+                        files={w.files}
+                        onOpenFile={openReferencedFile}
+                      />
+                    ) : (
+                      !!text && (
+                        <View
+                          style={{
+                            paddingHorizontal: space.md,
+                            paddingVertical: space.sm,
+                            borderRadius: radius.card,
+                            borderWidth: user ? 0 : 1,
+                            borderColor: colors.line,
+                            backgroundColor: user ? colors.primary : colors.paper,
+                          }}
+                        >
+                          {user ? (
+                            <Markdown
+                              markdownit={assistantMarkdown}
+                              style={userMarkdownStyle}
+                              rules={userMarkdownRules}
+                              onLinkPress={openSafeLink}
+                            >
+                              {text}
+                            </Markdown>
+                          ) : (
+                            <AssistantResponse
+                              content={shownText}
+                              streaming={streaming}
+                              files={w.files}
+                              onOpenFile={openReferencedFile}
+                            />
+                          )}
+                        </View>
+                      )
+                    )}
+                    {user && !!text && (
+                      <UserMessageMeta text={text} at={replyAt} onNotify={notify} />
+                    )}
+                    {!user && !!text && (
+                      <MessageActions
+                        markdown={text}
+                        prompt={promptByVisibleId.get(message.id) ?? ""}
+                        at={streaming ? 0 : replyAt}
+                        onNotify={notify}
+                        onStartShare={() => startShare(message.id)}
+                      />
+                    )}
+                    <JevInteractionContext.Provider
                       value={{
-                        running: busy || agent.isRunning,
-                        active:
-                          (busy || agent.isRunning) && messages.indexOf(message) > latestUserIndex,
+                        threadId,
+                        busy:
+                          busy ||
+                          agent.isRunning ||
+                          !loaded ||
+                          !isReady ||
+                          !!outbox.pending.length ||
+                          outbox.paused ||
+                          !!saveError,
+                        latestPanelId,
+                        latestUserText,
+                        send: sendChoice,
+                        retry: (text) => sendChoice(text, true),
+                        canRetry:
+                          loaded &&
+                          isReady &&
+                          !busy &&
+                          !agent.isRunning &&
+                          !outbox.running &&
+                          !outbox.pending.length &&
+                          !saveError,
+                        confirmedSelection: (panelId) => confirmedJevSelection(messages, panelId),
                       }}
                     >
-                      {toolCalls.map((toolCall) => {
-                        const toolMessage = messages.find(
-                          (candidate): candidate is ToolMessage =>
-                            candidate.role === "tool" && candidate.toolCallId === toolCall.id,
-                        );
-                        const rendered = renderToolCall({ toolCall, toolMessage });
-                        return (
-                          <View key={toolCall.id}>
-                            {rendered ?? (
-                              <ToolStep
-                                tool={toolCall.function.name}
-                                args={parseToolArguments(toolCall.function.arguments)}
-                                result={toolMessage?.content}
-                                status={toolMessage ? "complete" : "executing"}
-                              />
-                            )}
-                          </View>
-                        );
-                      })}
-                    </BrowserRunContext>
-                  </JevInteractionContext.Provider>
-                  {reports.map((delivery) => (
-                    <View key={delivery.taskId} style={{ width: "100%", gap: 8 }}>
-                      {delivery.artifacts[0] && (
-                        <ReportBriefCard artifact={delivery.artifacts[0]} />
-                      )}
-                      {delivery.artifacts.map((artifact) => (
-                        <ArtifactCard key={artifact.id} artifact={artifact} />
-                      ))}
-                    </View>
-                  ))}
-                  {/* 折叠过的长文：点卡片进独立页面读全文，流里只保留摘要。 */}
-                  {longformCard && (
-                    <View style={{ width: "100%" }}>
-                      <ArtifactCard artifact={longformCard} />
-                    </View>
-                  )}
+                      <BrowserRunContext
+                        value={{
+                          running: busy || agent.isRunning,
+                          active:
+                            (busy || agent.isRunning) &&
+                            messages.indexOf(message) > latestUserIndex,
+                        }}
+                      >
+                        {toolCalls.map((toolCall) => {
+                          const toolMessage = messages.find(
+                            (candidate): candidate is ToolMessage =>
+                              candidate.role === "tool" && candidate.toolCallId === toolCall.id,
+                          );
+                          const rendered = renderToolCall({ toolCall, toolMessage });
+                          return (
+                            <View key={toolCall.id}>
+                              {rendered ?? (
+                                <ToolStep
+                                  tool={toolCall.function.name}
+                                  args={parseToolArguments(toolCall.function.arguments)}
+                                  result={toolMessage?.content}
+                                  status={toolMessage ? "complete" : "executing"}
+                                />
+                              )}
+                            </View>
+                          );
+                        })}
+                      </BrowserRunContext>
+                    </JevInteractionContext.Provider>
+                    {reports.map((delivery) => (
+                      <View key={delivery.taskId} style={{ width: "100%", gap: 8 }}>
+                        {delivery.artifacts[0] && (
+                          <ReportBriefCard artifact={delivery.artifacts[0]} />
+                        )}
+                        {delivery.artifacts.map((artifact) => (
+                          <ArtifactCard key={artifact.id} artifact={artifact} />
+                        ))}
+                      </View>
+                    ))}
+                    {/* 折叠过的长文：点卡片进独立页面读全文，流里只保留摘要。 */}
+                    {longformCard && (
+                      <View style={{ width: "100%" }}>
+                        <ArtifactCard artifact={longformCard} />
+                      </View>
+                    )}
+                  </View>
                 </View>
               );
             })
@@ -2514,98 +2639,114 @@ export function ChatScreen({
             style={conversationColumnStyle}
           >
             {floatingComposer && <ComposerMatte />}
-            <IsolatedComposer
-              ref={composerRef}
-              onSubmit={paused ? () => void resume() : replying ? () => void stop() : send}
-              placeholder={
-                !isReady
-                  ? t("chat.connecting")
-                  : !loaded
-                    ? historyError
-                      ? t("chat.conversationUnavailable")
-                      : t("chat.loadingConversation")
-                    : (composerPlaceholder ?? t("chat.messagePlaceholder"))
-              }
-              accessibilityLabel={t("chat.messageLingWu")}
-              inputMinHeight={hideHeader ? 38 : 44}
-              inputMaxHeight={hideHeader ? 104 : 140}
-              inline={hideHeader}
-              dense
-              tools={[
-                {
-                  key: "attach",
-                  icon: Upload,
-                  label: t("chat.uploadMaterial"),
-                  active: uploading,
-                  onPress: () => void uploadMaterial(),
-                },
-                {
-                  key: "files",
-                  icon: FolderOpen,
-                  label: t("chat.filePickerTool"),
-                  active: picking,
-                  onPress: openFilePicker,
-                },
-                {
-                  key: "skills",
-                  icon: Brain,
-                  label: t("chat.skillPickerTool"),
-                  active: selectedSkillIds.length > 0,
-                  onPress: () => setSkillPickerOpen(true),
-                },
-                {
-                  key: "connectors",
-                  icon: Link2,
-                  label: t("chat.connectorPickerTool"),
-                  active: selectedConnectorIds.length > 0,
-                  onPress: () => setConnectorPickerOpen(true),
-                },
-              ]}
-              cornerAction={
-                showIdeasShortcut
-                  ? {
-                      icon: Lightbulb,
-                      label: t("agentSpace.openIdeasPage"),
-                      onPress: onOpenIdeas ?? (() => navigate("ideas")),
-                    }
-                  : undefined
-              }
-              attachments={
-                <>
-                  <ComposerSelectionChips
-                    items={selectedSkills}
-                    icon={Brain}
-                    removeLabel={(name) => t("chat.removeSkill", { name })}
-                    onRemove={(id) =>
-                      setSelectedSkillIds((ids) => ids.filter((candidate) => candidate !== id))
-                    }
-                  />
-                  <ComposerSelectionChips
-                    items={selectedConnectors}
-                    icon={Link2}
-                    removeLabel={(name) => t("chat.removeConnector", { name })}
-                    onRemove={(id) =>
-                      setSelectedConnectorIds((ids) => ids.filter((candidate) => candidate !== id))
-                    }
-                  />
-                  <ComposerAttachments
-                    files={w.files}
-                    analysis={agentWorkspace?.artifacts ?? []}
-                    selectedIds={attachments}
-                    onRemove={(id) =>
-                      setAttachments((ids) => ids.filter((candidate) => candidate !== id))
-                    }
-                  />
-                </>
-              }
-              sendLabel={t("chat.sendMessage")}
-              pauseLabel={t("chat.pauseAnalysis")}
-              resumeLabel={t("chat.resumeAnalysis")}
-              busy={replying}
-              paused={paused}
-              submitDisabled={!loaded || !isReady}
-              style={[conversationColumnStyle, { marginBottom: hideHeader ? 12 : wide ? 18 : 0 }]}
-            />
+            {shareMode ? (
+              <ShareSelectionBar
+                blocks={shareBlocks}
+                selected={shareSelected}
+                publishing={sharePublishing}
+                onToggleAll={toggleShareAll}
+                onShareLink={() => void onShareLink()}
+                onCopyLink={() => void onCopyLink()}
+                onOpenLink={() => void onOpenLink()}
+                onClose={closeShare}
+                onNotify={notify}
+              />
+            ) : (
+              <IsolatedComposer
+                ref={composerRef}
+                onSubmit={paused ? () => void resume() : replying ? () => void stop() : send}
+                placeholder={
+                  !isReady
+                    ? t("chat.connecting")
+                    : !loaded
+                      ? historyError
+                        ? t("chat.conversationUnavailable")
+                        : t("chat.loadingConversation")
+                      : (composerPlaceholder ?? t("chat.messagePlaceholder"))
+                }
+                accessibilityLabel={t("chat.messageLingWu")}
+                inputMinHeight={hideHeader ? 38 : 44}
+                inputMaxHeight={hideHeader ? 104 : 140}
+                inline={hideHeader}
+                dense
+                tools={[
+                  {
+                    key: "attach",
+                    icon: Upload,
+                    label: t("chat.uploadMaterial"),
+                    active: uploading,
+                    onPress: () => void uploadMaterial(),
+                  },
+                  {
+                    key: "files",
+                    icon: FolderOpen,
+                    label: t("chat.filePickerTool"),
+                    active: picking,
+                    onPress: openFilePicker,
+                  },
+                  {
+                    key: "skills",
+                    icon: Brain,
+                    label: t("chat.skillPickerTool"),
+                    active: selectedSkillIds.length > 0,
+                    onPress: () => setSkillPickerOpen(true),
+                  },
+                  {
+                    key: "connectors",
+                    icon: Link2,
+                    label: t("chat.connectorPickerTool"),
+                    active: selectedConnectorIds.length > 0,
+                    onPress: () => setConnectorPickerOpen(true),
+                  },
+                ]}
+                cornerAction={
+                  showIdeasShortcut
+                    ? {
+                        icon: Lightbulb,
+                        label: t("agentSpace.openIdeasPage"),
+                        onPress: onOpenIdeas ?? (() => navigate("ideas")),
+                      }
+                    : undefined
+                }
+                attachments={
+                  <>
+                    <ComposerSelectionChips
+                      items={selectedSkills}
+                      icon={Brain}
+                      removeLabel={(name) => t("chat.removeSkill", { name })}
+                      onRemove={(id) =>
+                        setSelectedSkillIds((ids) => ids.filter((candidate) => candidate !== id))
+                      }
+                    />
+                    <ComposerSelectionChips
+                      items={selectedConnectors}
+                      icon={Link2}
+                      removeLabel={(name) => t("chat.removeConnector", { name })}
+                      onRemove={(id) =>
+                        setSelectedConnectorIds((ids) =>
+                          ids.filter((candidate) => candidate !== id),
+                        )
+                      }
+                    />
+                    <ComposerAttachments
+                      files={w.files}
+                      analysis={agentWorkspace?.artifacts ?? []}
+                      selectedIds={attachments}
+                      onRemove={(id) =>
+                        setAttachments((ids) => ids.filter((candidate) => candidate !== id))
+                      }
+                    />
+                  </>
+                }
+                sendLabel={t("chat.sendMessage")}
+                pauseLabel={t("chat.pauseAnalysis")}
+                resumeLabel={t("chat.resumeAnalysis")}
+                busy={replying}
+                paused={paused}
+                submitDisabled={!loaded || !isReady}
+                style={[conversationColumnStyle, { marginBottom: hideHeader ? 12 : wide ? 18 : 0 }]}
+              />
+            )}
           </View>
         </ComposerDock>
       </View>
