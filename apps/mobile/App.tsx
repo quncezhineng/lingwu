@@ -28,6 +28,7 @@ import {
   verifyOtp,
 } from "./src/api";
 import { Text } from "./src/app-text";
+import { checkForAppUpdate } from "./src/app-update";
 import { CapabilityHubScreen } from "./src/capability-hub";
 import { ChannelsProvider } from "./src/channels";
 import { ChatScreen, WorkspaceTools } from "./src/chat";
@@ -115,6 +116,9 @@ const titles: Partial<Record<Section, { titleKey: TranslationKey; subtitleKey: T
 
 /** 应用入口：先挂载语言上下文，保证包含登录页在内的所有界面都可被翻译。 */
 export default function App() {
+  useEffect(() => {
+    void checkForAppUpdate();
+  }, []);
   // 分享链接（/s/:id）指向前端域名，浏览器直开时命中这里：跳过登录与工作区，
   // 直接渲染分享内容；原生端无 URL，识别结果恒为 none，不受影响。
   const sharePath =

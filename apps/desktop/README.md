@@ -44,6 +44,41 @@ userData 目录下的 `settings.json` 用于自定义（可选）：
 - 开发调试可用环境变量覆盖：`LINGWU_DESKTOP_CLOUD_URL=https://app.lingwu.xyz pnpm --dir apps/desktop dev`。
 - 本地模式不启动云端、读 userData 下的 `.env`（至少含 `CPK_INTELLIGENCE_API_KEY`），数据存本地。
 
+## 版本更新与发布（GitHub Releases）
+
+客户端启动后会拉取 `https://github.com/quncezhineng/lingwu/releases/latest/download/update.json` 比较版本，发现新版本弹窗提示并打开对应安装包下载链接：
+
+- PC（Electron）：`desktop.version` 与 `app.getVersion()`（`package.json` 的 `version`）比较，按平台打开 `desktop.downloads.mac` / `desktop.downloads.win`。
+- Android：`android.version` 与 `app.json` 的 `version` 比较，打开 `android.url`。
+- 网页版（app.lingwu.xyz）随部署即最新，不做检查。
+- 因安装包未签名（macOS 无 Developer ID、Windows 无代码签名证书），不做静默自动更新（Squirrel.Mac 要求签名），采用「检测 → 弹窗 → 浏览器打开下载链接」模式。
+
+发新版本步骤：
+
+1. 改版本号：`apps/desktop/package.json` 的 `version`、`apps/mobile/app.json` 的 `version`（并把 `android.versionCode` +1）。
+2. 打包：桌面 `pnpm --dir apps/desktop dist:all`；Android 在 `apps/mobile/android` 下执行 `./gradlew :app:assembleRelease -x lintVitalRelease -PreactNativeArchitectures=arm64-v8a,armeabi-v7a`（需 `ANDROID_HOME`、`JAVA_HOME`、`EXPO_PUBLIC_API_URL=https://api.lingwu.xyz`），产物复制到 `apps/mobile/release/LingWu-<version>-android.apk`。
+3. 写 `update.json`（文件名固定，随 release 资产上传）：
+
+```json
+{
+  "desktop": {
+    "version": "0.1.1",
+    "notes": "更新说明",
+    "downloads": {
+      "mac": "https://github.com/quncezhineng/lingwu/releases/download/v0.1.1/LingWu-0.1.1-arm64.dmg",
+      "win": "https://github.com/quncezhineng/lingwu/releases/download/v0.1.1/LingWu-0.1.1-setup.exe"
+    }
+  },
+  "android": {
+    "version": "0.1.1",
+    "notes": "更新说明",
+    "url": "https://github.com/quncezhineng/lingwu/releases/download/v0.1.1/LingWu-0.1.1-android.apk"
+  }
+}
+```
+
+4. 发布：`gh release create v0.1.1 apps/desktop/release/LingWu-0.1.1-arm64.dmg apps/desktop/release/LingWu-0.1.1-setup.exe apps/mobile/release/LingWu-0.1.1-android.apk update.json --repo quncezhineng/lingwu --title "LingWu v0.1.1" --notes "更新说明"`。
+
 ## 数据与配置
 
 - 用户数据（PGlite 数据库、文件）在 `app.getPath("userData")/data`（macOS：`~/Library/Application Support/LingWu`）。

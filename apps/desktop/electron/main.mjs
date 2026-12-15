@@ -113,6 +113,49 @@ async function waitForHealth(port, timeoutMs = 45_000) {
   throw new Error("本地服务在 45 秒内没有就绪，请检查日志。");
 }
 
+const UPDATE_MANIFEST_URL =
+  "https://github.com/quncezhineng/lingwu/releases/latest/download/update.json";
+
+function compareVersions(a, b) {
+  const pa = String(a)
+    .split(".")
+    .map((n) => Number.parseInt(n, 10) || 0);
+  const pb = String(b)
+    .split(".")
+    .map((n) => Number.parseInt(n, 10) || 0);
+  for (let i = 0; i < 3; i += 1) {
+    const diff = (pa[i] ?? 0) - (pb[i] ?? 0);
+    if (diff !== 0) return diff;
+  }
+  return 0;
+}
+
+/** 启动后检查 GitHub Release 的更新清单，有新版本则弹窗引导下载（未签名包无法静默自更新）。 */
+async function checkForUpdates(window) {
+  if (!app.isPackaged) return;
+  try {
+    const response = await fetch(UPDATE_MANIFEST_URL, { signal: AbortSignal.timeout(8000) });
+    if (!response.ok) return;
+    const manifest = await response.json();
+    const info = manifest?.desktop;
+    const url = info?.downloads?.[process.platform === "darwin" ? "mac" : "win"];
+    if (!info?.version || !url) return;
+    if (compareVersions(info.version, app.getVersion()) <= 0) return;
+    const { response: choice } = await dialog.showMessageBox(window, {
+      type: "info",
+      title: "发现新版本",
+      message: `发现新版本 ${info.version}（当前 ${app.getVersion()}）`,
+      detail: `${info.notes ? `${info.notes}\n\n` : ""}点击「立即更新」将在浏览器打开下载链接，下载安装即可完成更新。`,
+      buttons: ["立即更新", "稍后"],
+      defaultId: 0,
+      cancelId: 1,
+    });
+    if (choice === 0) void shell.openExternal(url);
+  } catch {
+    // 离线或 GitHub 不可达时静默跳过，不影响正常使用。
+  }
+}
+
 function buildMenu() {
   const isMac = process.platform === "darwin";
   Menu.setApplicationMenu(
@@ -152,9 +195,10 @@ function createWindow({ windowUrl, apiUrl, cloudUrl }) {
       void shell.openExternal(url);
     }
   });
-  window.webContents.on("did-finish-load", () =>
-    console.log(`[lingwu] window loaded from ${windowUrl}/`),
-  );
+  window.webContents.once("did-finish-load", () => {
+    console.log(`[lingwu] window loaded from ${windowUrl}/`);
+    void checkForUpdates(window);
+  });
   if (cloudUrl) {
     window.webContents.on(
       "did-fail-load",
