@@ -33,6 +33,10 @@ const screens = {
   "screens.todayPromptAttention": "今天有什么标的需要我关注？",
   "screens.todayPromptInbox": "帮我梳理关注的标的动态",
   "screens.todayPromptDocuments": "看看我最近的研究记录",
+  // 今日聚焦（WK-00）：按标的分组的三段
+  "screens.todayFocusMovers": "有异动的标的",
+  "screens.todayFocusReview": "待我审批",
+  "screens.todayFocusEvents": "临近事件日",
   "screens.todayReviewHeading": "等待你确认",
   "screens.todayActivityHeading": "最近动态",
   "screens.todayViewAll": "查看全部",

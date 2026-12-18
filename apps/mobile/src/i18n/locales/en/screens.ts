@@ -33,6 +33,10 @@ const screens = {
   "screens.todayPromptAttention": "What targets need my attention today?",
   "screens.todayPromptInbox": "Catch me up on the targets I follow",
   "screens.todayPromptDocuments": "Show my recent research notes",
+  // Today focus (WK-00): three symbol-grouped sections
+  "screens.todayFocusMovers": "Targets on the move",
+  "screens.todayFocusReview": "Waiting for your review",
+  "screens.todayFocusEvents": "Upcoming event days",
   "screens.todayReviewHeading": "Ready for your review",
   "screens.todayActivityHeading": "Recent activity",
   "screens.todayViewAll": "View all",

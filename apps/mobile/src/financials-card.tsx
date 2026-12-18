@@ -25,7 +25,7 @@ import {
 import { useTranslation } from "./i18n";
 import type { TranslationKey } from "./i18n/locales/en";
 import { FileText, RefreshCw, Upload } from "./icons";
-import { Button, Card, Chip, colors, ErrorNotice, s } from "./ui";
+import { Button, Card, Chip, colors, ErrorNotice, radius, SectionHeading, s, space } from "./ui";
 
 const METRIC_LABEL: Record<MetricKey, TranslationKey> = {
   revenue: "financials.revenue",
@@ -160,253 +160,268 @@ export function FinancialsSection({ api, symbolCode }: { api: LingWuApi; symbolC
     : [];
 
   return (
-    <View style={{ gap: 10 }}>
-      <View style={[s.between, { gap: 10, flexWrap: "wrap", minHeight: 34 }]}>
-        <Text style={{ fontSize: 14, lineHeight: 20, fontWeight: "600", color: colors.text }}>
-          {t("financials.title")}
-        </Text>
-        {!!report && (
-          <Button
-            small
-            icon={RefreshCw}
-            hitSlop={6}
-            style={{ minHeight: 44 }}
-            onPress={() => setEditorOpen((current) => !current)}
-          >
-            {editorOpen ? t("financials.collapse") : t("financials.update")}
-          </Button>
-        )}
-      </View>
-
-      {/* 固定横幅：所有状态可见 */}
-      <View
-        style={[s.row, { gap: 6, padding: 10, borderRadius: 10, backgroundColor: colors.surface }]}
-      >
-        <Text style={{ flex: 1, fontSize: 11, color: colors.muted }}>{banner}</Text>
-      </View>
-
-      {loading ? (
-        <View style={[s.row, { gap: 8, paddingVertical: 12 }]}>
-          <ActivityIndicator color={colors.primary} />
-          <Text style={s.muted}>{t("financials.parsing")}</Text>
-        </View>
-      ) : report ? (
-        <Card style={{ padding: 12, gap: 8 }}>
-          <View style={[s.row, { gap: 8, flexWrap: "wrap" }]}>
-            <Chip>{t(STATUS_LABEL[report.parseStatus])}</Chip>
-            <View style={{ flex: 1 }} />
-            <Text style={[s.small, { color: colors.faint }]}>
-              {t("financials.parsedAt", {
-                time: new Date(report.parsedAt).toLocaleString(),
-              })}
-            </Text>
-          </View>
-
-          {narrow ? (
-            <View
-              style={{
-                borderWidth: 1,
-                borderColor: colors.line,
-                borderRadius: 10,
-                overflow: "hidden",
-              }}
+    <View>
+      {/* 模块标题统一走 SectionHeading（16/24），与价格提醒 / 投资笔记 / 近期新闻同档 */}
+      <SectionHeading
+        title={t("financials.title")}
+        actions={
+          report ? (
+            <Button
+              small
+              icon={RefreshCw}
+              hitSlop={6}
+              style={{ minHeight: 44 }}
+              onPress={() => setEditorOpen((current) => !current)}
             >
-              {rows.map((row, index) => (
+              {editorOpen ? t("financials.collapse") : t("financials.update")}
+            </Button>
+          ) : undefined
+        }
+      />
+      <View style={{ gap: space.tight }}>
+        {/* 固定横幅：所有状态可见 */}
+        <View
+          style={[
+            s.row,
+            {
+              gap: space.compact,
+              padding: space.tight,
+              borderRadius: radius.medium,
+              backgroundColor: colors.surface,
+            },
+          ]}
+        >
+          <Text style={{ flex: 1, fontSize: 11, color: colors.muted }}>{banner}</Text>
+        </View>
+
+        {loading ? (
+          <View style={[s.row, { gap: space.xs, paddingVertical: space.sm }]}>
+            <ActivityIndicator color={colors.primary} />
+            <Text style={s.muted}>{t("financials.parsing")}</Text>
+          </View>
+        ) : report ? (
+          <Card style={{ padding: space.sm, gap: space.xs }}>
+            <View style={[s.row, { gap: space.xs, flexWrap: "wrap" }]}>
+              <Chip>{t(STATUS_LABEL[report.parseStatus])}</Chip>
+              <View style={{ flex: 1 }} />
+              <Text style={[s.small, { color: colors.faint }]}>
+                {t("financials.parsedAt", {
+                  time: new Date(report.parsedAt).toLocaleString(),
+                })}
+              </Text>
+            </View>
+
+            {narrow ? (
+              <View
+                style={{
+                  borderWidth: 1,
+                  borderColor: colors.line,
+                  borderRadius: radius.medium,
+                  overflow: "hidden",
+                }}
+              >
+                {rows.map((row, index) => (
+                  <View
+                    key={row.key}
+                    style={{
+                      minHeight: 54,
+                      paddingHorizontal: space.tight,
+                      paddingVertical: space.xs,
+                      justifyContent: "center",
+                      gap: space.hairline,
+                      borderTopWidth: index ? 1 : 0,
+                      borderTopColor: colors.lineSoft,
+                    }}
+                  >
+                    <View style={[s.between, { gap: space.tight }]}>
+                      <Text style={[s.text, { fontSize: 12, fontWeight: "600" }]} numberOfLines={1}>
+                        {t(METRIC_LABEL[row.key])}
+                      </Text>
+                      <Text
+                        style={[
+                          s.metric,
+                          s.text,
+                          {
+                            fontSize: 13,
+                            color: row.metric.current === null ? colors.faint : colors.text,
+                          },
+                        ]}
+                        numberOfLines={1}
+                      >
+                        {formatMetric(row.metric.current, row.metric.unit)}
+                      </Text>
+                    </View>
+                    <Text
+                      style={[
+                        s.small,
+                        { color: row.metric.previous === null ? colors.faint : colors.muted },
+                      ]}
+                      numberOfLines={1}
+                    >
+                      {t("financials.previous")}{" "}
+                      {formatMetric(row.metric.previous, row.metric.unit)}
+                      {" · "}
+                      {t("financials.yoy")} {formatDelta(row.metric)}
+                    </Text>
+                  </View>
+                ))}
+              </View>
+            ) : (
+              <View
+                style={{
+                  borderWidth: 1,
+                  borderColor: colors.line,
+                  borderRadius: radius.medium,
+                  overflow: "hidden",
+                }}
+              >
                 <View
-                  key={row.key}
-                  style={{
-                    minHeight: 54,
-                    paddingHorizontal: 10,
-                    paddingVertical: 8,
-                    justifyContent: "center",
-                    gap: 2,
-                    borderTopWidth: index ? 1 : 0,
-                    borderTopColor: colors.line,
-                  }}
+                  style={[
+                    s.row,
+                    {
+                      minHeight: 34,
+                      paddingHorizontal: space.tight,
+                      backgroundColor: colors.surface,
+                    },
+                  ]}
                 >
-                  <View style={[s.between, { gap: 10 }]}>
-                    <Text style={[s.text, { fontSize: 12, fontWeight: "600" }]} numberOfLines={1}>
+                  <Text style={[s.small, { flex: 1.4 }]}>{t("financials.metricColumn")}</Text>
+                  <Text style={[s.small, { flex: 1, textAlign: "right" }]}>
+                    {t("financials.current")}
+                  </Text>
+                  <Text style={[s.small, { flex: 1, textAlign: "right" }]}>
+                    {t("financials.previous")}
+                  </Text>
+                  <Text style={[s.small, { flex: 1, textAlign: "right" }]}>
+                    {t("financials.yoy")}
+                  </Text>
+                </View>
+                {rows.map((row, index) => (
+                  <View
+                    key={row.key}
+                    style={[
+                      s.row,
+                      {
+                        minHeight: 40,
+                        paddingHorizontal: space.tight,
+                        borderTopWidth: index ? 1 : 0,
+                        borderTopColor: colors.lineSoft,
+                      },
+                    ]}
+                  >
+                    <Text style={[s.text, { flex: 1.4, fontSize: 12 }]} numberOfLines={1}>
                       {t(METRIC_LABEL[row.key])}
                     </Text>
                     <Text
                       style={[
                         s.metric,
-                        s.text,
+                        s.small,
                         {
-                          fontSize: 13,
+                          flex: 1,
+                          textAlign: "right",
                           color: row.metric.current === null ? colors.faint : colors.text,
                         },
                       ]}
-                      numberOfLines={1}
                     >
                       {formatMetric(row.metric.current, row.metric.unit)}
                     </Text>
+                    <Text
+                      style={[
+                        s.metric,
+                        s.small,
+                        {
+                          flex: 1,
+                          textAlign: "right",
+                          color: row.metric.previous === null ? colors.faint : colors.muted,
+                        },
+                      ]}
+                    >
+                      {formatMetric(row.metric.previous, row.metric.unit)}
+                    </Text>
+                    <Text
+                      style={[
+                        s.metric,
+                        s.small,
+                        { flex: 1, textAlign: "right", color: colors.muted },
+                      ]}
+                    >
+                      {formatDelta(row.metric)}
+                    </Text>
                   </View>
+                ))}
+              </View>
+            )}
+
+            {missingLabels.length > 0 && (
+              <Text style={[s.small, { color: colors.alertVolumeText }]}>
+                {t("financials.unavailable")}: {missingLabels.join("、")}
+              </Text>
+            )}
+
+            {(report.sourceFile || report.sourceUrl) && (
+              <View style={[s.row, { gap: space.compact, flexWrap: "wrap" }]}>
+                <Text style={s.small}>{t("financials.source")}:</Text>
+                {report.sourceUrl ? (
                   <Text
-                    style={[
-                      s.small,
-                      { color: row.metric.previous === null ? colors.faint : colors.muted },
-                    ]}
+                    accessibilityRole="link"
+                    onPress={() => void Linking.openURL(report.sourceUrl ?? "")}
+                    style={[s.small, { color: colors.primaryStrong }]}
                     numberOfLines={1}
                   >
-                    {t("financials.previous")} {formatMetric(row.metric.previous, row.metric.unit)}
-                    {" · "}
-                    {t("financials.yoy")} {formatDelta(row.metric)}
+                    {report.sourceUrl}
                   </Text>
-                </View>
-              ))}
-            </View>
-          ) : (
-            <View
-              style={{
-                borderWidth: 1,
-                borderColor: colors.line,
-                borderRadius: 10,
-                overflow: "hidden",
-              }}
-            >
-              <View
-                style={[
-                  s.row,
-                  { minHeight: 34, paddingHorizontal: 10, backgroundColor: colors.surface },
-                ]}
-              >
-                <Text style={[s.small, { flex: 1.4 }]}>{t("financials.metricColumn")}</Text>
-                <Text style={[s.small, { flex: 1, textAlign: "right" }]}>
-                  {t("financials.current")}
-                </Text>
-                <Text style={[s.small, { flex: 1, textAlign: "right" }]}>
-                  {t("financials.previous")}
-                </Text>
-                <Text style={[s.small, { flex: 1, textAlign: "right" }]}>
-                  {t("financials.yoy")}
-                </Text>
+                ) : (
+                  <Text style={[s.small, { color: colors.muted }]} numberOfLines={1}>
+                    {report.sourceFile}
+                  </Text>
+                )}
               </View>
-              {rows.map((row, index) => (
-                <View
-                  key={row.key}
-                  style={[
-                    s.row,
-                    {
-                      minHeight: 40,
-                      paddingHorizontal: 10,
-                      borderTopWidth: index ? 1 : 0,
-                      borderTopColor: colors.line,
-                    },
-                  ]}
-                >
-                  <Text style={[s.text, { flex: 1.4, fontSize: 12 }]} numberOfLines={1}>
-                    {t(METRIC_LABEL[row.key])}
-                  </Text>
-                  <Text
-                    style={[
-                      s.metric,
-                      s.small,
-                      {
-                        flex: 1,
-                        textAlign: "right",
-                        color: row.metric.current === null ? colors.faint : colors.text,
-                      },
-                    ]}
-                  >
-                    {formatMetric(row.metric.current, row.metric.unit)}
-                  </Text>
-                  <Text
-                    style={[
-                      s.metric,
-                      s.small,
-                      {
-                        flex: 1,
-                        textAlign: "right",
-                        color: row.metric.previous === null ? colors.faint : colors.muted,
-                      },
-                    ]}
-                  >
-                    {formatMetric(row.metric.previous, row.metric.unit)}
-                  </Text>
-                  <Text
-                    style={[
-                      s.metric,
-                      s.small,
-                      { flex: 1, textAlign: "right", color: colors.muted },
-                    ]}
-                  >
-                    {formatDelta(row.metric)}
-                  </Text>
-                </View>
-              ))}
+            )}
+          </Card>
+        ) : (
+          <Text style={s.muted}>{t("financials.noReport")}</Text>
+        )}
+
+        {editorOpen && (
+          <Card style={{ padding: space.sm, gap: space.tight }}>
+            <View style={[s.row, { gap: space.xs }]}>
+              <FileText size={15} color={colors.primary} />
+              <Text style={[s.small, { fontWeight: "600", color: colors.text }]}>
+                {t("financials.pasteTitle")}
+              </Text>
             </View>
-          )}
-
-          {missingLabels.length > 0 && (
-            <Text style={[s.small, { color: colors.alertVolumeText }]}>
-              {t("financials.unavailable")}: {missingLabels.join("、")}
-            </Text>
-          )}
-
-          {(report.sourceFile || report.sourceUrl) && (
-            <View style={[s.row, { gap: 6, flexWrap: "wrap" }]}>
-              <Text style={s.small}>{t("financials.source")}:</Text>
-              {report.sourceUrl ? (
-                <Text
-                  accessibilityRole="link"
-                  onPress={() => void Linking.openURL(report.sourceUrl ?? "")}
-                  style={[s.small, { color: colors.primaryStrong }]}
-                  numberOfLines={1}
-                >
-                  {report.sourceUrl}
-                </Text>
-              ) : (
-                <Text style={[s.small, { color: colors.muted }]} numberOfLines={1}>
-                  {report.sourceFile}
-                </Text>
-              )}
+            <TextInput
+              value={text}
+              onChangeText={setText}
+              multiline
+              placeholder={t("financials.textPlaceholder")}
+              placeholderTextColor={colors.faint}
+              accessibilityLabel={t("financials.pasteTitle")}
+              style={[s.input, { minHeight: 120, textAlignVertical: "top", paddingTop: 10 }]}
+            />
+            <ErrorNotice error={parseError || error} />
+            <View style={[s.row, { gap: space.tight, flexWrap: "wrap" }]}>
+              <Button
+                primary
+                busy={parsing}
+                disabled={!text.trim()}
+                style={{ minHeight: 44 }}
+                onPress={() => void submit({ text: text.trim(), sourceFile: "pasted-text" })}
+              >
+                {parsing ? t("financials.parsing") : t("financials.parseText")}
+              </Button>
+              <Button
+                icon={Upload}
+                busy={parsing}
+                style={{ minHeight: 44 }}
+                onPress={() => void pickPdf()}
+              >
+                {t("financials.uploadPdf")}
+              </Button>
             </View>
-          )}
-        </Card>
-      ) : (
-        <Text style={s.muted}>{t("financials.noReport")}</Text>
-      )}
-
-      {editorOpen && (
-        <Card style={{ padding: 12, gap: 10 }}>
-          <View style={[s.row, { gap: 8 }]}>
-            <FileText size={15} color={colors.primary} />
-            <Text style={[s.small, { fontWeight: "600", color: colors.text }]}>
-              {t("financials.pasteTitle")}
-            </Text>
-          </View>
-          <TextInput
-            value={text}
-            onChangeText={setText}
-            multiline
-            placeholder={t("financials.textPlaceholder")}
-            placeholderTextColor={colors.faint}
-            accessibilityLabel={t("financials.pasteTitle")}
-            style={[s.input, { minHeight: 120, textAlignVertical: "top", paddingTop: 10 }]}
-          />
-          <ErrorNotice error={parseError || error} />
-          <View style={[s.row, { gap: 10, flexWrap: "wrap" }]}>
-            <Button
-              primary
-              busy={parsing}
-              disabled={!text.trim()}
-              style={{ minHeight: 44 }}
-              onPress={() => void submit({ text: text.trim(), sourceFile: "pasted-text" })}
-            >
-              {parsing ? t("financials.parsing") : t("financials.parseText")}
-            </Button>
-            <Button
-              icon={Upload}
-              busy={parsing}
-              style={{ minHeight: 44 }}
-              onPress={() => void pickPdf()}
-            >
-              {t("financials.uploadPdf")}
-            </Button>
-          </View>
-        </Card>
-      )}
+          </Card>
+        )}
+      </View>
     </View>
   );
 }

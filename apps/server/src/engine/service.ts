@@ -46,6 +46,7 @@ import {
 import type { BrowserService } from "../browser.ts";
 import { ComputerService } from "../computer.ts";
 import type { Config } from "../config.ts";
+import { invokeConnection } from "../connectors/service.ts";
 import type { Store } from "../db.ts";
 import { AppError } from "../errors.ts";
 import type { Files } from "../files.ts";
@@ -54,8 +55,11 @@ import { resolveTaskNotifications } from "../notifications.ts";
 import { SearchService } from "../search.ts";
 import type { WorkspaceService } from "../workspace.ts";
 import { ActionLogService } from "./action-log.ts";
+import { AnnouncementsService } from "./announcements.ts";
 import { createBriefingScheduler } from "./briefing-scheduler.ts";
+import { ConnectorFilings } from "./connector-filings.ts";
 import { detectDealSignals } from "./deal-signal.ts";
+import { DossiersService } from "./dossier.ts";
 import { judgeEventWithModel } from "./event-judge-model.ts";
 import {
   EventTriageService,
@@ -225,6 +229,10 @@ export class AgentService {
   readonly portfolios: PortfoliosService;
   readonly notes: NotesService;
   readonly financials: FinancialsService;
+  /** 标的公告（F3 详情页）：按市场路由来源 + 缓存 + 降级。 */
+  readonly announcements: AnnouncementsService;
+  /** 标的底座（WK-01）：九类字段收口 + 候选自动填充。 */
+  readonly dossiers: DossiersService;
   readonly priceAlerts: PriceAlertsService;
   /** 多 Agent 编排（M2）：拆解 DAG、依赖调度、汇总。 */
   readonly orchestrator: OrchestratorService;
@@ -259,7 +267,20 @@ export class AgentService {
     this.portfolios = new PortfoliosService(db, market);
     this.notes = new NotesService(db);
     this.financials = new FinancialsService(db);
+    this.announcements = new AnnouncementsService({
+      // 连接器兜底（P3）：内置来源取不到数据或失败时用用户已连的公告类连接器补位；
+      // 港股没有内置来源，连接器即唯一来源。
+      connector: new ConnectorFilings({
+        invoke: (owner, slug, tool, args, options) =>
+          invokeConnection({ db, config, files: this.files }, owner, slug, tool, args, options),
+      }),
+    });
     this.priceAlerts = new PriceAlertsService(db, market);
+    this.dossiers = new DossiersService(db, {
+      announcements: this.announcements,
+      financials: this.financials,
+      notes: this.notes,
+    });
     this.memory = new HindsightClient({
       baseUrl: config.hindsightBaseUrl,
       apiKey: config.hindsightApiKey,

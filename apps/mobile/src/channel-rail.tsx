@@ -24,12 +24,15 @@ export function ChannelRail({
   channel,
   onOpenSettings,
   onOpenPanel,
+  onOpenToday,
   onCollapse,
   page = false,
 }: {
   channel: Channel;
   onOpenSettings: (tab: ChannelSettingsTab) => void;
   onOpenPanel: (panel: AgentPanel) => void;
+  /** 「今天」首页入口：由调用方以页面形式打开。 */
+  onOpenToday?: () => void;
   onCollapse?: () => void;
   /** 窄屏全屏页：去掉左描边，关闭交给页眉返回。 */
   page?: boolean;
@@ -191,7 +194,7 @@ export function ChannelRail({
           {t("agentSpace.more")}
         </Text>
         <View style={{ marginTop: -4 }}>
-          <WorkspacePanelButtons onPanel={onOpenPanel} compact={false} />
+          <WorkspacePanelButtons onPanel={onOpenPanel} onOpenToday={onOpenToday} compact={false} />
         </View>
       </ScrollView>
     </View>

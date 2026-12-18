@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Pressable, View } from "react-native";
 import type { AgentArtifact } from "../../../packages/domain/src/agent";
-import { goalsEnabled } from "../../../packages/domain/src/features";
+import { goalsEnabled, todayEnabled } from "../../../packages/domain/src/features";
 import { AccountScreen } from "./account";
 import { AgentOrb } from "./agent-orb";
 import { useAgentSpace } from "./agent-space";
@@ -31,6 +31,7 @@ import {
   ListChecks,
   type MessageCircle,
   Newspaper,
+  PanelsTopLeft,
   Plus,
   RotateCcw,
   Search,
@@ -155,14 +156,28 @@ function SheetSection({ children }: { children: React.ReactNode }) {
  */
 export function WorkspacePanelButtons({
   onPanel,
+  onOpenToday,
   compact = true,
 }: {
   onPanel: (panel: AgentPanel) => void;
+  /** 「今天」首页入口：由调用方以页面形式打开（navigate("today")），不占用面板栈。 */
+  onOpenToday?: () => void;
   compact?: boolean;
 }) {
   const { t } = useTranslation();
   return (
     <SheetSection>
+      {/* 「今天」入口由 features.ts 的 todayEnabled 开关控制：默认隐藏渲染，
+          today 页面与 navigate("today") 逻辑保留，恢复时把开关改成 true 即可。 */}
+      {todayEnabled && onOpenToday && (
+        <PanelButton
+          compact={compact}
+          icon={PanelsTopLeft}
+          title={t("agentSpace.today")}
+          detail={t("agentSpace.todayDetail")}
+          onPress={onOpenToday}
+        />
+      )}
       <PanelButton
         compact={compact}
         icon={Newspaper}
@@ -206,6 +221,7 @@ export function WorkspacePanelButtons({
 export function AgentMoreContent({
   onPanel,
   onOpenAgentSkills,
+  onOpenToday,
   onInspectSkill,
   compact = true,
   showCapabilities = true,
@@ -213,6 +229,8 @@ export function AgentMoreContent({
   onPanel: (panel: AgentPanel) => void;
   /** 解锁更多的能力：进入当前 Agent 详情设置的「技能」分区，由调用方负责跳转。 */
   onOpenAgentSkills: () => void;
+  /** 「今天」首页入口：透传给工作区列表，由最外层以页面形式打开。 */
+  onOpenToday?: () => void;
   /** 点击能力卡片展示该技能的只读详情，由调用方作为兄弟节点挂载弹层，避免嵌套 Modal。 */
   onInspectSkill?: (skillId: string) => void;
   compact?: boolean;
@@ -235,7 +253,7 @@ export function AgentMoreContent({
   return (
     <View style={{ gap: 6 }}>
       {/* 工作区四项与频道右侧栏共用同一组件，保证两边内容一致。 */}
-      <WorkspacePanelButtons onPanel={onPanel} compact={compact} />
+      <WorkspacePanelButtons onPanel={onPanel} onOpenToday={onOpenToday} compact={compact} />
 
       {/* 智能体技能区：由 showCapabilities 控制显隐，代码与数据保留。 */}
       {showCapabilities && !!capabilities.length && (
@@ -323,11 +341,13 @@ function AgentMoreSheet({
   onClose,
   onPanel,
   onOpenAgentSkills,
+  onOpenToday,
   onInspectSkill,
 }: {
   onClose: () => void;
   onPanel: (panel: AgentPanel) => void;
   onOpenAgentSkills: () => void;
+  onOpenToday?: () => void;
   onInspectSkill?: (skillId: string) => void;
 }) {
   const { t } = useTranslation();
@@ -335,6 +355,7 @@ function AgentMoreSheet({
     <Sheet botLayout title={t("agentSpace.more")} onClose={onClose} wide>
       <AgentMoreContent
         onPanel={onPanel}
+        onOpenToday={onOpenToday}
         onInspectSkill={onInspectSkill}
         onOpenAgentSkills={() => {
           onClose();
@@ -737,6 +758,7 @@ export function AgentSheets({
 }) {
   const { t } = useTranslation();
   const { current } = useAgentSpace();
+  const { navigate } = useWorkspace();
   // 能力卡片点击后展示的技能详情 id；作为兄弟节点挂载，避免与 AgentMoreSheet 嵌套 Modal。
   const [inspectSkillId, setInspectSkillId] = useState<string | null>(null);
   if (!panel) return null;
@@ -747,6 +769,11 @@ export function AgentSheets({
           onClose={onClose}
           onPanel={onPanel}
           onOpenAgentSkills={onOpenAgentSkills}
+          // 「今天」是页面而非面板：先关掉当前弹层，再切到 today 页。
+          onOpenToday={() => {
+            onClose();
+            navigate("today");
+          }}
           onInspectSkill={setInspectSkillId}
         />
         {inspectSkillId && (

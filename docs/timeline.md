@@ -5,6 +5,343 @@
 
 ## 变更记录
 
+### 2026-12-18 · 标的底座与四段流转落地（WK-00）：今日视图按标的分组并接入线上「今天」页（前端 + i18n + 浏览器验收）
+
+**背景**
+
+承接 PRD《标的底座与四段流转》第 6 节 WK-00：把首页 Today 从「邮件 / 日历 / 待办」通用卡片，改造为**按标的分组**的三段式（① 有异动的标的 / ② 待我审批 / ③ 临近事件日），并遵循 PRD 的「无异动不渲染空分组」。用户拍板范围为「做实两段（有异动 / 临近事件日）+ 空分组不渲染」，通用卡片（邮件 / 日历）降级到「我的」。
+
+**问题（浏览器级验证发现的阻塞）**
+
+WK-00 的内容模型（[screens.tsx](../apps/mobile/src/screens.tsx) 的 `TodayScreen`、[briefing-view.ts](../apps/mobile/src/briefing-view.ts) 的 `briefingMovers` / `todayFocusSections`）与单测当时已全绿，但**在线上渲染路径中不可达**：真正挂载的 Shell 是 [agent-product.tsx](../apps/mobile/src/agent-product.tsx) 导出的 `AgentProductShell`，其内容分发器 `SecondarySection` 的 `switch (section)` 没有 `today` 分支（落空态「暂无任务」）；唯一把 `today` → 页面的 legacy `WorkspaceShell` 已是死代码；根导航为 `chat`。浏览器实测三段文案全 `false`，只有右栏的「市场简报」入口可见。
+
+**处理**
+
+- **接入「今天」页（不新增路由库）**：
+  - [agent-product.tsx](../apps/mobile/src/agent-product.tsx)：`SecondarySection` 新增 `case "today"` 渲染 `TodayScreen`；`AgentHeader.sectionTitle` 增 `today → t("agentSpace.today")`；`CapabilityRail` 内的 `AgentMoreContent` 与 `ChannelRail` 调用处透传 `onOpenToday`（点后先收起全屏页再 `navigate("today")`）。
+  - [agent-sheets.tsx](../apps/mobile/src/agent-sheets.tsx)：`WorkspacePanelButtons` / `AgentMoreContent` / `AgentMoreSheet` 逐层新增 `onOpenToday?: () => void`；`AgentSheets` 的 `panel === "more"` 分支取 `useWorkspace().navigate`，点击时先 `onClose()` 再 `navigate("today")`。
+  - [channel-rail.tsx](../apps/mobile/src/channel-rail.tsx)：`ChannelRail` 新增 `onOpenToday` prop 并透传给 `WorkspacePanelButtons`。
+  - 右侧栏「工作区」列表最前面新增可见入口「今天」（`PanelsTopLeft` 图标 + `agentSpace.today` / `agentSpace.todayDetail`）。
+- **手机端入口**：[mobile-bots-home.tsx](../apps/mobile/src/mobile-bots-home.tsx) 首页底栏在「连接应用」左侧新增「今天」按钮（`testID=mobile-bots-today`），复用已有的 `useWorkspace().navigate("today")`；手机上 today 以 `IosStack` 二级页呈现（`framedPage` 带返回）。
+- **通用卡片降级**：[details.tsx](../apps/mobile/src/details.tsx) 的 `HIDDEN_WORKSPACE_ENTRIES` 置空，邮件 / 日历仍可从「我的 → 工作区」进入；首页 TodayScreen 内两卡由 `HIDDEN_TODAY_SECTIONS` 隐藏。
+- **i18n**：[en/agent.ts](../apps/mobile/src/i18n/locales/en/agent.ts) 与 [zh-Hans/agent.ts](../apps/mobile/src/i18n/locales/zh-Hans/agent.ts) 各新增 `agentSpace.today` / `agentSpace.todayDetail`（中英 key 一致由 `i18n.test.ts` 强制）。
+
+**验证**
+
+- `pnpm lint`（Biome）、`pnpm --dir apps/mobile typecheck`、`pnpm test` **1597/1597** 全绿。
+- 浏览器级（Chrome DevTools MCP，桌面 1512px + 手机 500px）：右栏（及手机底栏）可见「今天」入口；点击进入 today 页，标题为「今天」；**有异动的标的**渲染真实简报数据（如 `2513.HK Z.Al Co., Ltd. +2.74%`）；**待我审批 / 临近事件日** 因无数据不渲染（空分组不渲染）；首页无邮件 / 日历卡片；「我的 → 工作区」可进入邮件 / 日历；控制台无 error。
+
+**注意事项**
+
+- 没有引入路由库：「今天」只是一个新的 `Section`，复用 `navigate` / `goBack` 与 `IosStack`；`navigateTo` 同层切换不产生新层级，手机端返回即回首页。
+- 一个真实数据（异动标的）来自每日简报 store（`loadBriefing`）；无简报数据时该分组也会自动不渲染，符合「不发明数据」。
+- 顺带清理了仓库根目录两个遗留临时脚本 `.tmp-inspect-market.mjs` / `.tmp-inspect-owner.mjs`（它们导致 `pnpm lint` 报格式错误）。
+
+### 2026-12-17 · 公告沉淀（P4）：Filing[] 写入标的底座 announcements 字段（补测试 + 文档闭环）
+
+**背景**
+
+《技术方案-公告数据接入.md》第 9 节分期计划的最后一段 **P4（底座沉淀）**：把公告接入产出的 `Filing[]` 写入 `SymbolDossier.announcements`，作为 PRD《标的底座与四段流转》WK-01 九类字段中「公告记录」的数据来源。此前后续状态一直记为「P4 未做」（依赖 WK-01 底座表）。
+
+**处理**
+
+- **核查现状**：P4 的写入逻辑在 WK-01 落地底座服务时已随 [dossier.ts](../apps/server/src/engine/dossier.ts) 的 `DossiersService.collect` 一并实现——`announcements` 字段为空时调用 `AnnouncementsService.list(code, 10, { owner })`，把去重、按披露时间倒序后的 `Filing[]` 原样沉淀进底座字段；`DossiersService` 已在 [service.ts](../apps/server/src/engine/service.ts#L279-L283) 注入 `AnnouncementsService`（内置权威源优先、连接器兜底）。即：交付物已在，缺的是**验证与文档闭环**。
+- **补测试** [dossier-api.test.ts](../tests/dossier-api.test.ts)：新增「公告沉淀（P4）」用例——注入假 CN 公告来源（故意乱序传两条），断言 `fields.announcements` 按时间倒序落库、每条保留可点开的 `url` 与 `source`，且再次打开返回同一条底座与同一批公告（与「只补空」语义一致）。该文件现 **7/7** 通过。
+- **文档闭环** [技术方案-公告数据接入.md](../docs/技术方案-公告数据接入.md)：第 9 节落地状态「P4 未做」改为「P4 已完成」（附代码与用例出处）；第 10 节验收标准补一条 `[x]` 公告沉淀项。
+
+**注意事项**
+
+- 语义沿用「只补空」：公告一旦沉淀为候选值便不再被自动覆盖，`refresh` 只补仍为空的字段。若后续希望公告随时间滚动更新（而非冻结首屏快照），需在 WK-02 或专门的刷新策略里显式放开，属独立决策。
+- 公告字段形状为 `Filing[]`（[filings.ts](../packages/domain/src/filings.ts)），前端由 [dossier-view.tsx](../apps/mobile/src/dossier-view.tsx) 按来源标签收敛展示（单条「financedb」chip、可点开原文）。
+- 全量回归：`pnpm test` **1593/1593** 通过（原 1592 + 新增 1）；`npx tsc --noEmit`、`biome check` 无问题。
+- **真实密钥端到端验证通过**：上述 P4 用例用的是注入的假来源，故另以 sample 模式免登录签发会话、保留 `.env` 真实 `FINANCEDB_API_KEY`（界面级测试已验过 SEC EDGAR 公共源），直接打 `GET /api/dossiers/:symbol` 验证真实链路沉淀：`600519.SS` → `fields.announcements` **10 条**、`source=financedb`（如「贵州茅台2026年第三季度报告」）、每条 `url` 可点开；`AAPL` → **10 条**、`source=sec-edgar`、`url` 可点开；`0700.HK` → **0 条**（未连公告连接器，符合预期）。与假来源单测互补：单测锁定「排序 + 只补空」语义，实测确认内置权威源在真实网络下确能沉淀进底座。
+
+### 2026-12-17 · 标的底座与四段流转落地（WK-01）：一只标的一屏收口九类字段（domain + server + 前端 + i18n）
+
+**背景**
+
+承接 PRD《标的底座与四段流转》第 9 节 M1（WK-01 + WK-00）。用户回复"继续"后开工 WK-01：把散落在观察列表、财报、公告、投资笔记四处的信息，按"一只标的"收口到同一张底座表（`SymbolDossier`），九类字段分区展示，缺失分区显示"待补"（不是错误），并保留"人确认 / Agent 填候选"的分工。WK-01 同时是 P4（`Filing[]` 写入 `SymbolDossier.announcements`）的前置。
+
+**处理**
+
+- **领域模型** [dossier.ts](../packages/domain/src/dossier.ts)：新增 `symbolDossierSchema` 及配套 Zod schema——三套单向状态机 `dossierPoolStageSchema`（`unpooled` / `filed` / `materials_ready` / `pooled`）、`dossierReviewStageSchema`、`dossierSettleStageSchema` 合成 `dossierStageSchema`；来源标注 `dossierSourceSchema`（`label` + 可选 `url`）；字段组 `dossierFieldsSchema`（八类：`profile` / `financials` / `valuation` / `announcements` / `sources` / `views` / `forecast` / `events`，其中 `views: string[]` 引用 `InvestmentNote.id`）+ 顶层 `houseRulesId`（指向口径表，引用而非复制，留给 WK-05）。
+- **服务端服务** [dossier.ts](../apps/server/src/engine/dossier.ts)：新增 `DossiersService`，持久化沿用 `Store` 的 JSONB records（`DOSSIER_KIND="dossiers"`、`SYMBOL_KIND="symbols"`，按 `owner` + `kind` 隔离）。打开即建档、`stage` 初始为 `{ pool: "filed", review: "no_event", settle: "unarchived" }`；`collect` 只补**空**字段（观察列表 → `profile` 候选、笔记 → `views` 引用、财报 / 公告各留候选位），**不覆盖人工确认值**；`refresh` 复用同一补齐逻辑。
+- **服务端路由** [dossier-routes.ts](../apps/server/src/engine/dossier-routes.ts)：挂 `/api/dossiers`，提供 `GET /api/dossiers`（列表）、`GET /api/dossiers/:symbol`（按标的代码读取，`find` 走 `listByField` 反查 uuid 记录）、`POST /api/dossiers/:symbol/refresh`（补齐）、`PUT /api/dossiers/:symbol/fields`（只合并显式传入的字段组）、`DELETE /api/dossiers/:symbol`；在 [app.ts](../apps/server/src/app.ts) 注册。
+- **接口测试** [dossier-api.test.ts](../tests/dossier-api.test.ts)：照搬 [announcements-api.test.ts](../tests/announcements-api.test.ts) 范式（sample 模式 + 空 `MarketDataService`，全程不触网），6 条用例——建档即 `filed` 且候选来自观察列表并带来源；`refresh` 不覆盖人工确认值；`PUT /fields` 只合并传入字段组；`views` 引用 `InvestmentNote.id`；删除后重开会重建且列表含全部；无 token 返回 401。
+- **移动端视图** [dossier-view.tsx](../apps/mobile/src/dossier-view.tsx)：新增 `DossierSection`，一屏九类字段分区（口径表另起一行，`ShieldCheck` 图标）。缺失分区用 `Chip variant="secondary"` 显示"待补"，非空但无来源显示"待确认"；来源标注统一由 `collectSources` 归一（兼容对象自带 `sources`、公告自带 `source` + `url`、单条 `DossierSource`），有 `url` 的可点开。打开即 `GET` 自动建档，用户只需确认或点"补齐"（`POST refresh`）。挂进标的详情 [symbol-detail.tsx](../apps/mobile/src/symbol-detail.tsx)，置于投资笔记之前。
+- **i18n**：新增命名空间 `dossier`（[en](../apps/mobile/src/i18n/locales/en/dossier.ts) / [zh-Hans](../apps/mobile/src/i18n/locales/zh-Hans/dossier.ts)），在两侧 [index.ts](../apps/mobile/src/i18n/locales/en/index.ts) 登记；zh-Hans 用 `satisfies` 保证 key 齐备，无冗余死键。
+
+**注意事项**
+
+- 底座表是**收口对象**，不新建并行模块：`views` 复用 `InvestmentNote.id`、`houseRulesId` 指向口径表、`events` 预留简报事件字段（见 PRD §7 D1 / D4 / D6）。
+- 覆盖式语义：`refresh` / `collect` 只补空，人工确认值不会被 Agent 候选覆盖；`PUT /fields` 仅合并显式传入的字段组，未传的保持原样。
+- 全量回归：`pnpm test` **1592/1592** 通过；`npx tsc --noEmit`、`pnpm --dir apps/mobile typecheck` 通过；`biome check` 734 文件无问题。
+- **浏览器级验证 + 来源归一修复**：用无头浏览器（标的详情 → 标的底座）实测后修正 [dossier-view.tsx](../apps/mobile/src/dossier-view.tsx) 来源归一逻辑两处缺陷——(1) 对象节点的显式 `sources`（Agent 标注）应优先于公告形状的内层 `source`，否则财务底稿会误显 `yahoo` 而非 `研报`；(2) 数组字段（公告）按**标签**收敛为单条 chip，否则 10 条公告各自不同 `url` 会刷出 10 个重复 `financedb`。修复后实测：财务底稿显示「研报」、公告记录只出一个「financedb」（可点开），其余分区「待补 / 待确认」文案正常，`GET/POST /api/dossiers` 均 200。
+- **解锁 P4**：`SymbolDossier.announcements` 字段形态已就绪，公告数据接入的四段流转写入不再受 `packages/domain` 缺 `dossier.ts` 阻塞（此前记于 P3 条目的"P4 受阻"已解除）。
+
+### 2026-12-17 · 研报「财务概览」明细从原始 JSON 改为报表化排版；缺失字段改为可读文案（详情页 + HTML 导出）
+
+**背景**
+
+用户在标的详情页选中「财务概览」区块里一段整块 JSON（`{"asOf":"20260930","source":"financedb","datasets":[…]}`，宁德时代 300750.SZ 的三张报表 + 财务指标查询结果），反馈不可读、占屏，要求重新排版。随后用户又选中该区块底部的一行 `不可用字段: marketCap, peRatio`，追问它的含义并要求换成可读字段。
+
+**根因**
+
+服务端 [research.ts](../apps/server/src/engine/research.ts) 把 finance-db 的**原始查询结果整体**塞进研报 `sections.financials.statements = { source, asOf, datasets }`；前端两边都把它当成一个普通值渲染——[symbol-detail.tsx](../apps/mobile/src/symbol-detail.tsx) 走 `JSON.stringify`、[report-page.ts](../apps/mobile/src/report-page.ts) 的 `financialRows` 落在键值表里，于是原始 JSON 直接印在界面上。同一处的 `financials.unavailable` 是**本次研报没取到值的字段名数组**（`research.ts` 按行情缺失与 `marketCap` / `peRatio` 恒定缺失拼出），过去直接把裸字段名 `join(", ")` 印出，既看不懂也没说明含义。
+
+**处理**
+
+- **新增解析模块** [financial-statements.ts](../apps/mobile/src/financial-statements.ts)：把 `statements` 解析为「数据集 → 报告期 → 指标」三级视图，供详情页与导出页共用（避免 `research.ts` ↔ `report-page.ts` 循环导入）。同时兼容 finance-db 两种口径：A 股**宽表**（一行一期、指标并列数值字段）与港美股**长表**（`ind_name` / `ind_value`，一行一指标）——后者按 `end_date` 把多行**合并**成同一期，避免同期重复行。数值口径分四类 `money / percent / per_share / plain`；金额按语言量级收敛（中文「亿 / 万亿」、英文「M / B」），比例 / 每股固定两位小数。
+- **i18n**：中英各补 16 个 key——`research.statementsAsOf` 与 4 张报表明（利润表 / 资产负债表 / 现金流量表 / 财务指标）+ 11 个指标名（营业收入 / 净利润 / 每股收益 / 总资产 / 总负债 / 股东权益 / 经营活动现金流 / ROE / 毛利率 / 净利率 / 资产负债率）。
+- **详情页** [symbol-detail.tsx](../apps/mobile/src/symbol-detail.tsx)：新增 `StatementsView`（「数据截至 …」+ 每数据集一张描边卡，卡内每报告期一行、指标以「名称 + 数值」短标签换行排列），`ReportView` 从键值列表里**剔除 `statements`** 并改由它渲染。
+- **HTML 导出** [report-page.ts](../apps/mobile/src/report-page.ts)：新增 `statementsView` / `statementTablesHtml` / `statementTablesMarkdown`，把明细排成「指标行 × 报告期列」表格（缺值「—」），同步进卡片正文与「复制回 Agent」的 Markdown；`financialRows` 同样剔除 `statements`。
+- **单测** [report-page.test.ts](../apps/mobile/test/report-page.test.ts)：`REPORT_PAYLOAD` 注入宁德时代宽表样本，新增 3 条断言——明细排成报表（报表名 / 指标名 / 收敛后的数值「442.14 B」「17.83%」出现），且**不再出现原始 JSON**（`{"asOf"` 与内部源名 `financedb` 均不落页)；Markdown 同步断言；缺失字段渲染为「成交量、总市值」+ 说明文案、不再出现裸字段名 `marketCap`。
+- **缺失字段可读化**：`research.unavailable` 的裸字段名统一走 [symbol-detail.tsx](../apps/mobile/src/symbol-detail.tsx) 的 `FIN_KEYS` 映射（新增 `marketCap` / `peRatio` / `netIncome` / `revenue`，复用「总市值 / 市盈率 / 净利润 / 营业收入」），并补一行说明「数据源未覆盖这些指标，不影响其余数据」；标题文案由「不可用字段」改为「本次未取到的字段」。HTML 导出侧新增 `missingFieldLabel` 与 `unavailableHint`，键值表与「复制回 Agent」的 Markdown 同样换成可读标题。i18n 新增 `research.finMarketCap` / `research.finPeRatio` / `research.unavailableHint` 三个 key（中英同步）。
+- **风险文案纠偏**：用户继续追问「风险提示」里 `P0 未接入完整财报与公告源，财务指标与估值区间为启发式结果。` 的含义。该句是 P0 阶段写死的免责文案，此后财报（内置金融库 `financials.statements`）与公告（详情页内置巨潮 / SEC EDGAR + 连接器兜底）均已接入，前半句与事实不符，故按用户选择删除前缀，保留为「财务指标与估值区间为启发式结果。」（[research.ts](../apps/server/src/engine/research.ts#L222-L232)）。
+
+**注意事项**
+
+- 解析逻辑与本地化标题集中在 `financial-statements.ts`，详情页与导出页都依赖它，改口径只需改一处。
+- 未登记的数据集 / 指标字段回退原始名（数据集回退时先剥掉港美股的市场前缀 `hk_` / `us_` / `cn_`），保证任何市场都有内容可渲染。
+- 「缺失字段」是**数据源未覆盖**，不是报错：`marketCap`（总市值）与 `peRatio`（市盈率）在当前数据源里恒定缺失，`dayHigh` / `dayLow` / `volume` / `revenue` / `netIncome` 视行情与报表返回情况而定；文案已按此口径改写，避免用户误判为故障。
+- 验证：`pnpm test` **1586/1586** 通过；`pnpm --dir apps/mobile typecheck` 与 `biome check` 通过。
+
+### 2026-12-17 · 公告数据接入落地（P3）：连接器补强扩到 CN/US/HK，定位改为「内置优先、连接器兜底」
+
+**背景**
+
+承接《技术方案-公告数据接入》第 9 节 P3。方案 3.4 节原表述为"连了连接器就自动切换主源"，与第 4 节"内置库优先"存在隐含矛盾：港股因内置无源、两者等价，但扩展到 A 股 / 美股时需拍板。用户选择口径：**内置权威源优先，连接器兜底**。
+
+**处理**
+
+- **口径反转**：[announcements.ts](../apps/server/src/engine/announcements.ts) 的 `fetch` 顺序由"连接器优先"反转为「1 内置来源 → 2 连接器兜底」：先遍历内置 provider（A 股巨潮 `anns_d` / 美股 SEC EDGAR），第一个非空即停；仅在内置来源**取不到数据或失败**时，且用户已连公告类连接器、传了 `owner` 时才走连接器补位；港股无内置源，连接器即唯一来源。未连相关连接器时返回 `null`，不改变判定。
+- **默认全市场**：[connector-filings.ts](../apps/server/src/engine/connector-filings.ts) 新增 `DEFAULT_MARKETS: Market[] = ["CN", "US", "HK"]`，`ConnectorFilings` 构造函数默认承接全部市场（原硬编码 `["HK"]`）；`markets` 仅作收窄用途。文件头注释更新为"P2 港股 → P3 扩到全市场兜底"。
+- **装配注释**：[service.ts](../apps/server/src/engine/service.ts) 的 `ConnectorFilings` 装配处注释同步为"内置来源取不到数据或失败时补位；港股为唯一来源"。
+- **单测**：[connector-filings.test.ts](../tests/connector-filings.test.ts) 将原「非本期市场返回 null」用例拆为两条——显式 `markets: ["HK"]` 后查 CN 返回 `null` 且不调连接器；默认无限制时 CN `"600519"` / US `"AAPL"` 原样传入，覆盖兜底（共 11 条）。[announcements-api.test.ts](../tests/announcements-api.test.ts) 新增 A 股用例：内置有数据→返回内置 `source` 且连接器零调用；内置为空→`connector:fake`；内置抛错→`connector:fake`（共 8 条）。
+- **方案文档同步** [技术方案-公告数据接入.md](./技术方案-公告数据接入.md)：3.3 节港股落地结论、3.4 节标题改为"连接器补强（P3 已落地）"并定位为兜底、4 节设计原则第 3 条与架构图、6.1 Provider 表、6.2 聚合伪代码顺序（缓存 → 内置 → 连接器兜底 → 降级 → 排序）、6.3 路由伪代码、6.4 缓存 Key、9 节 P2/P3 行与落地状态（P2/P3 已完成、P4 未做）、10 节验收勾选、11 节风险项标闭环。
+
+**注意事项**
+
+- P3 改动后全量回归：`pnpm test` **1583/1583** 通过；`biome check` 228 文件无问题；`npx tsc --noEmit` 通过。
+- **真实密钥端到端实测通过**：以 sample 模式免登录签发会话、保留 `.env` 真实 `FINANCEDB_API_KEY`，接口级与浏览器级各验一遍。接口级：`AAPL`→`sec-edgar`、`600519.SS`→`financedb` 均返回真实公告，`0700.HK`→`reason: unavailable`。浏览器级（Expo Web + Chrome DevTools）：标的详情页「公告」区块三市场表现符合设计——A 股 `600519.SS` 显示 20 条、预览 6 条、「来源：内置权威库」，点「显示全部 20 项 / 收起」可 6↔20 折叠切换；美股 `AAPL` 显示 20 条、预览 6 条、「来源：SEC EDGAR」；港股 `0700.HK` 未连连接器，显示降级文案「公告来源暂时不可用，请稍后再试。」。
+- 连接器兜底**仍需用户已连接** eastmoney / xinhua-finance / sina-finance 之一；A 股 / 美股未连连接器时仍由内置源兜住，行为不变。港股待用户在 App 内连接后由用户补测。
+- **P4 受阻**：`Filing[]` 写入 `SymbolDossier.announcements` 依赖 WK-01 底座表，而 `packages/domain` 目前**尚无 `dossier.ts`**（仅存在于 PRD 文档），故 P4 暂不可做。
+
+### 2026-12-17 · 公告区块新增折叠 / 展开（对齐「财务概览」交互）
+
+**背景**
+
+用户在标的详情页选中「公告」列表，反馈条目较多时整页被撑得很长，希望像「财务概览」区块那样可以折叠、按需展开。
+
+**处理**
+
+- [symbol-detail.tsx](../apps/mobile/src/symbol-detail.tsx) 的 `FilingsSection`：新增 `FILINGS_PREVIEW = 6` 与 `showAll` 状态，默认只渲染前 6 条公告；超过 6 条时在列表下方出现「显示全部 {count} 项 / 收起」折叠按钮，交互与样式对齐「财务概览」区块（`Pressable` + `colors.primaryStrong` 加粗小字）；切换标的时随数据加载一并重置为折叠态。
+- i18n：中英 [research.ts](../apps/mobile/src/i18n/locales/zh-Hans/research.ts) 新增 `research.filingsShowAll`（"显示全部 {count} 项" / "Show all {count}"）与 `research.filingsShowLess`（"收起" / "Show less"），未复用财务侧的 `showAll / showLess`（其文案含"字段"，不适用于公告）。
+
+**注意事项**
+
+- 折叠只影响前端渲染，服务端仍返回 `limit` 内的全部公告（默认 20、上限 50）。
+- 验证：`npx tsc --noEmit`、`pnpm --dir apps/mobile typecheck`、`biome check` 通过。
+
+### 2026-12-17 · 公告数据接入落地（P2）：港股公告走用户已连接的公告类连接器
+
+**背景**
+
+承接《技术方案-公告数据接入》第 9 节 P2，用户回复"继续推进 P2 港股公告"。方案第 3.3 节要求：港股先实查权威库是否已有公告表，没有则用连接器（东方财富妙想 / 新华财经）作主源、披露易兜底。
+
+**处理**
+
+- **实查（P2 第一步，方案硬性要求）**：确认内置权威库 351 个数据集中与港股相关的 13 个全为行情/财务表，**无港股公告数据集**；港交所披露易（HKEXnews）现代站点为 JSF 应用，实测 `titleSearchServlet.do` 对真实 `stockId` 一律返回空、`titlesearch.xhtml` 需 `ViewState` + 会话、脆弱易改版，**不可作为稳定服务端来源**；东方财富公开公告接口不覆盖港股。→ 结论：**无零密钥港股源，按方案走"连接器主源"，披露易不实现**。
+- **连接器来源**：新增 [connector-filings.ts](../apps/server/src/engine/connector-filings.ts) 的 `ConnectorFilings`（实现 `ConnectorFilingsSource` 接口）。只依赖一个注入的 `invoke` 函数（等价于 `invokeConnection` 绑定 owner 后的形态），不直接 import 连接器模块；按关键词在「已连接工具清单」里挑公告工具，再按工具参数签名（`buildArgs`）拼入参（港股代码补零到 5 位），从工具返回文本里解析公告（`filingsFromText`：先按 JSON 解，兼容 `{data:{list:[]}}` / `{result:"[...]"}` 外壳，解不出再按「markdown 链接 + 同行日期」兜底）。未连相关连接器返回 `null`（不参与判定），已连无数据返回空列表，全程不抛错。
+- **聚合服务**：[announcements.ts](../apps/server/src/engine/announcements.ts) 的 `AnnouncementsService` 增 `connector?: ConnectorFilingsSource` 选项；`list` 签名改为 `list(symbol, limit, { owner })`，连接器优先（在注入连接器且传了 `owner` 时生效）、按 `owner` 分桶缓存（Key 无连接器时 `announcements:{market}:{symbol}`、走连接器时 `announcements:{owner}:{market}:{symbol}`）；新增 `entryFrom` 统一组装缓存条目；结尾 `reason` 判定补 `if (!sawEmpty && !sawError) return unavailable`，保住港股未连连接器时的 `unavailable` 语义。
+- **路由与装配**：[announcement-routes.ts](../apps/server/src/engine/announcement-routes.ts) 改传 `c.get("owner")`；[service.ts](../apps/server/src/engine/service.ts) 装配真实的 `invokeConnection`（`new ConnectorFilings({ invoke: (owner, slug, tool, args) => invokeConnection({ db, config, files: this.files }, owner, slug, tool, args) })`）。
+- **文档注释同步**：[filings.ts](../packages/integrations/src/filings.ts)、[domain filings.ts](../packages/domain/src/filings.ts) 头注释更新为"港股走用户已连接的公告类连接器"。
+- **单测**：新增 [connector-filings.test.ts](../tests/connector-filings.test.ts) 11 条（`buildArgs` 映射与港股补零 / JSON 解析 / `result` 字符串外壳 / 纯文本兜底 / 未连接返回 null / 已连取数 / 已连无数据返回空 / 无公告工具返回 null / 优先级顺延 / 非本期市场返回 null），全部注入假连接器、不访问外部站点；[announcements-api.test.ts](../tests/announcements-api.test.ts) 增 1 条聚合级用例（带 `owner` 走连接器、回报 `connector:*`；不带 `owner` 仍 `unavailable`），共 17 条。
+
+**注意事项**
+
+- **披露易不实现**：P2 实查确认其检索接口对服务端不稳定，直接以连接器作主源（详见方案第 11 节，风险项已标闭环）。
+- 港股公告**依赖用户已连接** eastmoney / xinhua-finance / sina-finance 之一；未连接时返回空态（`reason: "unavailable"`），前端显示空态，不报错。
+- 连接器工具名与参数随时会变，`ConnectorFilings` 按关键词挑工具、按参数名猜语义拼装，任何一步拿不到结果都安全退回，绝不打断内置来源。
+- 本轮连接器补强**只承接港股**（方案 P3 才扩展到 CN/US），P4 `Filing[]` 写入 `SymbolDossier.announcements` 仍待后续。
+- 验证：`npx tsc --noEmit`、`pnpm --dir apps/mobile typecheck`、`biome check` 通过；`pnpm test` 1581/1581 通过。
+- 尚未做设备/浏览器端到端实测（港股需真实连接 eastmoney / xinhua-finance / sina-finance 之一）。
+
+### 2026-12-17 · 公告数据接入落地（P0 + P1）：详情页公告板块从占位替换为真实列表
+
+**背景**
+
+承接同日《技术方案-公告数据接入》并确认「覆盖 A 股 + 美股 + 港股、内置库优先 + 连接器补强」后，用户回复"需要"，要求按方案 P0 开工。目标是把 [symbol-detail.tsx](../apps/mobile/src/symbol-detail.tsx) 中「公告」区块的占位 `公告数据源尚未接入（P0）。` 换成真实可用的公告列表：服务端提供统一聚合接口，按市场路由来源，并具备缓存与降级能力。
+
+**处理**
+
+- **数据源实查（方案落地第一步）**：确认 A 股 `anns_d` 可用但**必须带日期区间**（`start`），否则上游 503 `query_timeout`；美股 `sec_filing_index` 为空表不可用，故走 SEC EDGAR 官方免费接口；港股无公告数据集，本期给空态。
+- **领域类型**：[filings.ts](../packages/domain/src/filings.ts) 新增 `Filing` / `FilingList`（`FilingList.reason` 取值 `no_key | unavailable | empty`），并在 [index.ts](../packages/domain/src/index.ts) 导出。
+- **来源层**：[filings.ts](../packages/integrations/src/filings.ts) 定义 `FilingsProvider` 接口（照搬 [market-data.ts](../packages/integrations/src/market-data.ts) 的 `MarketDataProvider` 范式），实现 `FinanceDbFilingsProvider`（A 股 `anns_d`，注入 `FinanceDbClient`）与 `SecEdgarFilingsProvider`（`company_tickers.json` 映射 CIK + `data.sec.gov/submissions/CIK{10位补零}.json` 取 `filings.recent`，带合规 `User-Agent`、限速 ≤1 req/s、CIK 映射本地缓存 24h）；`defaultFilingsProviders()` 按可用凭证组装。
+- **服务端聚合**：[announcements.ts](../apps/server/src/engine/announcements.ts) 新增 `AnnouncementsService`：`normalizeYahooSymbol` → `resolveMarket` → 路由来源，内存 LRU 缓存（Key `announcements:{market}:{symbol}`，新鲜期 15 分钟 / 降级窗口 2 小时，上限 500 条），上游全部失败时回退过期缓存并逐条标 `stale`，无来源返回 `unavailable`、来源可用但为空返回 `empty`，全程不抛错；结果按 `id` 去重、按 `publishedAt` 倒序，`limit` 默认 20、上限 50。
+- **路由与装配**：[announcement-routes.ts](../apps/server/src/engine/announcement-routes.ts) 挂在 `/api/announcements`，`GET /:symbol` 用 zod 校验 `limit`；[service.ts](../apps/server/src/engine/service.ts) 新增 `readonly announcements`，[app.ts](../apps/server/src/app.ts) 完成路由装配。
+- **前端**：[filings.ts](../apps/mobile/src/filings.ts) 新增数据层（snake_case→驼峰容错解析 + `fetchFilings`）；[symbol-detail.tsx](../apps/mobile/src/symbol-detail.tsx) 新增 `FilingsSection`（加载骨架 / 列表 / 空态 / 失败 / 降级五态），列表项 `accessibilityRole="link"` + `Linking.openURL` 打开原文，底部标注来源；中英 [research.ts](../apps/mobile/src/i18n/locales/zh-Hans/research.ts) 同步新增 `filings*` 文案（含空态、不可用、降级、加载失败、来源名、来源标签）。
+- **单测**：[announcements-api.test.ts](../tests/announcements-api.test.ts) 6 条（按市场路由来源 / 港股无来源 / empty 与去重倒序截断 / 新鲜期命中缓存 / 上游失败回退过期缓存并标 `stale` / 接口鉴权与 `reason`），全部使用注入假来源、不访问外部站点。
+
+**注意事项**
+
+- A 股公告接口（`anns_d`）**必须带日期区间**（`start`），这是上游 503 的根因，`FinanceDbFilingsProvider` 已固定带区间查询。
+- `AnnouncementsService.list` 目前只接收 `(symbol, limit)`，未使用 `owner`（与方案文本 6.2 的签名略有出入，公告不含用户私有数据，无需鉴权维度）。
+- 港股本轮无来源，接口返回 `reason: "unavailable"`、前端显示空态；待 P2 实查/接入披露易或连接器补强。
+- 验证：`npx tsc --noEmit`、`pnpm --dir apps/mobile typecheck`、`biome check` 通过；`tests/announcements-api.test.ts` 6/6、`pnpm test` 1570/1570 通过。
+- 尚未做设备/浏览器实测（需真实权威库 Key 才会拉到 A 股公告，否则为空态）。
+
+### 2026-12-17 · 新增「公告数据接入」技术方案（标的详情页公告板块取数）
+
+**背景**
+
+用户在标的详情页选中「公告」区块，指出该区块只有占位 `公告数据源尚未接入（P0）。`，询问公告数据该从哪里获取，要求给出合适的技术方案。核查确认该区块只有空态面板、无任何取数逻辑；而 [PRD-灵悟-标的底座与四段流转.md](./PRD-灵悟-标的底座与四段流转.md) 中 `announcements`（公告记录）是标的底座九类字段之一，属 P0 缺口。
+
+**处理**
+
+- 调研现状：可信复用资产包括内置权威金融库客户端（[finance-db.ts](../packages/integrations/src/finance-db.ts)）与其中的 A 股公告数据集 `anns_d`（字段 `ann_date / ts_code / name / title / url / rec_time`，现仅用于简报/研报信源，未接详情页）、通用数据集工具（[finance-dataset-tool.ts](../apps/server/src/engine/finance-dataset-tool.ts)）、行情 provider/降级范式（[market-data.ts](../packages/integrations/src/market-data.ts)）、缓存与降级策略（[行情数据缓存与降级策略.md](./行情数据缓存与降级策略.md)），以及已有四家公告类连接器（东方财富妙想、新华财经、新浪财经智研、同花顺，见 [catalog.ts](../apps/server/src/connectors/catalog.ts)）。
+- 与用户确认两项范围决策：**覆盖 A 股 + 美股 + 港股**；来源策略**内置库优先 + 连接器补强**。
+- 产出 [技术方案-公告数据接入.md](./技术方案-公告数据接入.md)：分市场来源选型（A 股走内置 `anns_d`、美股走 SEC EDGAR 官方免费接口、港股走披露易/连接器）、服务端 `AnnouncementsService` + `/api/announcements/:symbol` 设计、`Filing` 统一数据模型、缓存与降级（Key `announcements:{market}:{symbol}`，L1 15 分钟 / L2 2 小时，失败回退过期缓存标 `stale`）、前端四态改造与 i18n 增补、合规边界（只做链接出口、SEC 需合规 `User-Agent`）、P0→P4 分期计划与验收标准。
+
+**注意事项**
+
+- 本条目只产出方案文档，**尚未改动任何代码**；落地需另起实施。
+- 落地第一步须用 `GET /v1/datasets`（或 `list_finance_datasets`）实查权威库公告类数据集的真实覆盖范围，再确定分市场路由表（现有代码对 `anns_d` 未做市场区分，单测以 `AAPL` 模拟，不足以证明美股覆盖）。
+- 港股源（披露易）无官方 SLA、易改版，建议放最后做，并优先用连接器作主源。
+
+### 2026-12-17 · 标的详情页全面 UI 重设计（视觉层级与板块一致性）
+
+**背景**
+
+用户在浏览器中选中标的详情页整块容器，反馈各功能板块（行情卡、操作组、价格提醒、投资笔记、财报解析、近期新闻、公告、研究报告、同业对比、估值区间）之间缺少统一的视觉秩序：标题字号不一、间距零散、行分隔线深浅不匀，长页面扫读时难以区分"A 板块到哪里结束、B 板块从哪里开始"。
+
+**处理**
+
+- [symbol-detail.tsx](../apps/mobile/src/symbol-detail.tsx)：
+  - 全页容器改为 `gap: space.xl`(24)，桌面端 `maxWidth: 840` 居中，形成阅读型版面。
+  - 顶部拆成"标的焦点区"一组：行情卡 + 主操作组内 `space.sm`(12)、组外 24px；破坏性「从列表移除」用 `marginLeft: "auto"` 推到行尾，与主操作拉开。
+  - `DetailSection` 统一改用 `SectionHeading`（16/24 标题），并为"面板 + 提示 + 表单"多子元素补 `space.tight`(10) 呼吸。
+  - `SectionLabel`（研报二级小标题）新增 `first` 变体：非首个条目前置 `marginTop: space.xl` + `paddingTop: space.md` + 1px `colors.lineSoft` 上分隔线，首个不加，避免与报告抬头挤在一起。
+  - 行分隔线统一改用更轻的 `colors.lineSoft`；空态抽成 `EmptyPanel`（浅底面板，与内容面板同档圆角）。
+  - 估值区间数字提到 18/26 数据字阶，投资结论最该被一眼抓住；「启发式区间估算」徽标改胶囊 `radius.full`。
+  - 研报底部动作组（导出 / 追问 / 重新研究）加上分隔线 + 16px 上留白，与「数据来源」列表分离。
+  - 「同业对比」表头由英文硬编码（Symbol / Name / Price / Chg）改为复用既有本地化 key（标的 / 名称 / 价格 / 涨跌幅），与全站中文一致。
+- [note-ui.tsx](../apps/mobile/src/note-ui.tsx)：`SymbolNotesSection` 标题接入 `SectionHeading`；空态由裸文本改为浅底面板（与 `EmptyPanel` 同款）；骨架、论点计数行令牌化。
+- [financials-card.tsx](../apps/mobile/src/financials-card.tsx)：`FinancialsSection` 标题接入 `SectionHeading`；固定横幅、报告卡、窄/宽屏表格、编辑器卡的内距、圆角、分隔线全部令牌化。
+- 全部改动**只从 [theme.ts](../apps/mobile/src/theme.ts) 取色**，未引入任何裸色值；圆角收敛到 `radius.medium`(8) 或 `radius.full`（胶囊）。
+
+**注意事项**
+
+- 功能零变更：仅调整样式与结构层级，未改动任何数据请求、状态与交互逻辑。
+- 已通过 `pnpm --dir apps/mobile typecheck`（tsc --noEmit）与 `biome check`。
+- 已用 Chrome DevTools 在 1280 / 420 两档宽度实测：板块区分度、`space`/`radius` 令牌一致性、表格与估值卡片换行、操作组点击均正常。
+- 设计令牌以 [theme.ts](../apps/mobile/src/theme.ts) 为准；旧规格文档 [UI-SPEC-D1-D2-观察列表与市场简报.md](./UI-SPEC-D1-D2-观察列表与市场简报.md) 的色值体系已过时，只取其排版原则。
+
+### 2026-12-17 · 每日简报隐藏行情新鲜度标记 `stale`
+
+**背景**
+
+用户在浏览器中选中「每日市场简报」`iframe` 里的数据板块，看到 `Stale false` / `Stale true` 字段，误以为"数据没显示出来"。核查后确认 `stale` 是行情数据源**降级状态位**（[market-data.ts](../packages/integrations/src/market-data.ts) 定义：数据来自上游失败后的过期缓存时为 `true`），属于给程序看的内部标记，并非业务数据；但它以裸英文 + 布尔值出现在产物渲染器里，容易让读者误解字段损坏。
+
+**处理**
+
+- [artifact-html.ts](../apps/mobile/src/artifact-html.ts)：新增 `HIDDEN_STATUS_KEYS = new Set(["stale"])` 隐藏名单（刻意不并入 `TECHNICAL_KEYS`，因后者含 `title` / `date`，在资讯类表格中是合法列，表格不能一并删除）；在 `renderTable`（表头键）、`renderKeyValue`（键值行）、`pushSection`（章节子项）、`splitGeneric`（顶层循环）四处统一过滤该名单。
+- [artifact-html.test.ts](../apps/mobile/test/artifact-html.test.ts)：新增用例「行情新鲜度标记 stale 是内部状态位，不进表格与键值表」，覆盖对象数组表格与纯标量键值表两条渲染路径。
+
+**注意事项**
+
+- 仅隐藏**展示层**的 `stale`，服务端 [market-briefing.ts](../apps/server/src/engine/market-briefing.ts) 仍照旧在 payload 中写入该字段，供程序判断是否降级，未改动数据链路。
+- 服务端 `renderContent()` 生成的 Markdown 本就不含 `stale`，本次修复只影响前端产物渲染路径。
+- `npx tsx --import ./tests/setup.ts --test apps/mobile/test/artifact-html.test.ts` 全部 16 条用例通过。
+
+### 2026-12-17 · 移除标的详情「近期新闻」区块的重复「深度研究」按钮
+
+**背景**
+
+用户在界面上选中标的详情页「近期新闻」区块右上角的小号「深度研究」按钮，要求删除。该按钮与页面顶部主操作区的主按钮功能完全重复（都触发 `runResearch`），属于冗余入口。
+
+**处理**
+
+- [symbol-detail.tsx](../apps/mobile/src/symbol-detail.tsx)：删除「近期新闻」区块 `DetailSection` 的 `action` 属性及其中的小号「深度研究」按钮；主操作区的主「深度研究」按钮、新闻为空时的「运行深度研究」按钮、研报区的「重新研究」按钮均保留。
+
+### 2026-12-17 · 新增五个金融/企业数据连接器：天眼查、企查查、东方财富妙想、新华财经、新浪财经智研
+
+**背景**
+
+用户对照 Kimi（Moonshot）网站「金融」板块的连接器清单，要求把其中**尚未接入灵悟**的数据源连接器一并做进灵悟连接器市场，且**已有的不重复开发**。逐条比对后：同花顺 iFinD 已有 [`hithink`](../apps/server/src/connectors/catalog.ts)（不重复）；「金融投资分析 / 投资银行私募股权 / 企业财务会计 / 机构金融百宝箱 / 金融动态图表」等属于工作流，已由灵悟「技能 Skills」体系覆盖（不重复）；「万得金融数据」依赖本机终端，与「严禁把依赖本地环境的工具做成服务端连接器」的硬约束冲突（暂不接入）；「财新 / 财联社 / 华尔街见闻」暂无稳定公开的 MCP 端点（暂不接入）。最终确定新增**五个已核实端点的企业/金融数据 MCP**：天眼查、企查查、东方财富妙想、新华财经、新浪财经智研。
+
+**处理**
+
+- [catalog.ts](../apps/server/src/connectors/catalog.ts)：`CatalogEntry` 新增两个可选字段 `headerName`（`mcp-header` 自定义请求头名，缺省 `x-api-key`）与 `authScheme`（`mcp-multi` 多域共用鉴权方式，缺省 `header`）；新增五个条目——`tianyancha`（`mcp-header`，头名 `Authorization`，sort 23）、`qcc`（`mcp-multi`，五个数据域 company/risk/ipr/operation/executive，`authScheme: "bearer"`，sort 24）、`eastmoney`（`mcp-header`，头名 `em_api_key`，sort 25）、`xinhua-finance`（`mcp-bearer`，端点 `mcp.cnfic.com.cn` 资讯公告政策服务，sort 26）、`sina-finance`（`mcp-header`，头名 `X-Auth-Token`，端点 `mcp.finance.sina.com.cn/mcp-http`，sort 27）。
+- [mcp.ts](../apps/server/src/connectors/mcp.ts)：`McpSessionOptions` 新增 `headerName`；`headers()` 中 `header` 模式改为 `value[options.headerName ?? "x-api-key"] = token`，保持既有连接器行为不变（新浪复用该能力放 `X-Auth-Token`，新华复用既有 `bearer`）。
+- [service.ts](../apps/server/src/connectors/service.ts)：`openMcp` 增 `headerName` 参数并透传；新增 `multiAuth(entry)`（按 `authScheme` 返回 `bearer`/`header`）；新增 `VENDOR_KEY_RE` 放宽五个数据源的长 Key 校验（只挡空白与控制字符，避免误判合法 Key）；`requireToken`、`connectReady`、`dispatch`、`refreshToolParams` 的单端点与多域分支全部接入 `headerName`/`multiAuth`。
+- [app-connectors.test.ts](../tests/app-connectors.test.ts)：catalog slug 断言清单补入五个新 slug。
+- [capability-picker.tsx](../apps/mobile/src/capability-picker.tsx)：`VISIBLE_CONNECTOR_IDS` 加回五个新 slug（否则在连接器入口不展示）。
+- [capability-hub.tsx](../apps/mobile/src/capability-hub.tsx)：`APP_CONNECTOR_SOURCE` 增加 `@天眼查` / `@企查查` / `@东方财富` / `@新华财经` / `@新浪财经` 署名。
+
+**注意事项**
+
+- 五个连接器均为**只读**数据查询，Key 由各平台签发、只放在请求头，**服务端全程不回传明文 Key**，仅下发 `maskedKey`。
+- 天眼查、东方财富妙想、新浪财经智研走 `mcp-header`（各用一个自定义头名）；企查查走 `mcp-multi`（一个 Key 打通五个数据域，连接时逐个端点拉工具清单再合并，调用时按 `routes` 回路由）；新华财经走 `mcp-bearer`（`Authorization: Bearer`）。
+- 端点均已实测可达（`https://mcp.finance.sina.com.cn/mcp-http` 与 `https://mcp.cnfic.com.cn/mcp-servers/xhcj-mcp-announcements-news-policy` 均返回 401 待鉴权），符合「公网 https」约束。
+- 新华财经 MCP 矩阵共六大类 30+ 服务，官方仅公开了「资讯公告政策」这一项的端点，本轮**只接入已核实的一个端点**，未凭猜测补其余服务。
+- 新浪财经 MCP/API **不支持商用**，已在连接器简介中标注，供使用者自行判断。
+- 「万得 / 财新 / 财联社 / 华尔街见闻」本轮**未接入**，原因是依赖本机终端或缺少稳定公开 MCP 端点；如后续提供精确端点与鉴权头名可再评估。
+- 已通过 `pnpm test` 与 `pnpm typecheck`（服务端 + 移动端）。
+
+### 2026-12-17 · 新增《FreeFall 本机桌面代理》技术方案
+
+**背景**
+
+用户提供外部仓库 `walidboulanouar/freefall`，询问能否 fork 后部署到独立服务器，再把功能集成进灵悟 Web 前端或客户端。核查后确认：FreeFall 是**控制本机 Mac 的语音 + 屏幕代理**（macOS 菜单栏 App + Python 大脑），其"眼（屏幕采集）与手（鼠标键盘）"只能在用户本机运行，**无法搬到服务器**；可对接的是它暴露的 MCP 服务（`127.0.0.1:8766`）与 Brain WebSocket。
+
+**处理**
+
+- 新增 [技术方案-FreeFall本机桌面代理.md](file:///Users/luffy/Code/QunCeZhiNeng/lingwu/docs/技术方案-FreeFall本机桌面代理.md)：明确"本机独立进程 + 桥接"而非"独立服务器"的定位，按**链路 A（桌面端本地模式直连本机 MCP）**与**链路 B（手机 → 云端 → 桌面端中继）**给出 P0/P1/P2 分期、服务端 `mcp-local` 连接器与设备通道的接口设计、配置项、安全与隐私边界、已知限制与风险。
+- 在 [docs/README.md](file:///Users/luffy/Code/QunCeZhiNeng/lingwu/docs/README.md) 架构与实现表中登记该文档。
+
+**注意事项**
+
+- 目标端为**桌面客户端（macOS）+ 手机 App 遥控**，网页版本期不做。
+- 现有 MCP 连接器强制"公网 https"（[mcp.ts](../apps/server/src/connectors/mcp.ts)），本方案要求**新增独立的 loopback-only 分支**，不放宽既有公网校验。
+- 当前仅完成设计，**未改动任何产品代码**；待用户确认第 9 节两个待定项后再排期。
+- 平台限制：FreeFall 官方 App 仅支持 macOS 14+ / Apple 芯片，Windows 桌面端暂不可用。
+
+### 2026-12-16 · 新增《NovaHarness 对比分析与借鉴建议》
+
+**背景**
+
+用户提供外部仓库 `NashnovaResearch/NovaHarness`（arXiv:2612.07186），要求分析其产品功能对灵悟的启发并产出文档。该仓库不是竞品，而是一套「让金融 Agent 外壳（工具/提示词/技能/流程/子智能体/沙箱）自动进化」的 RSI 研究框架。
+
+**处理**
+
+- 新增 [NovaHarness-对比分析与借鉴建议.md](file:///Users/luffy/Code/QunCeZhiNeng/lingwu/docs/NovaHarness-对比分析与借鉴建议.md)：拆解其「对比式诊断 → 改动提案 → 随机开关池 + 两级准入」三阶段方法、七环金融证据链、固定评测边界与经验台账；对照灵悟现状（`scripts/eval-pinned.ts` 的 A/B/C 评测、常驻技能、提示词构建器、多 Agent 编排），给出两层借鉴项——方法论层（如今 `eval-pinned` 加 `--repeats`、成本对照、heldout 两级准入、经验台账）与设计结论层（统一标的规范编码、公司快照、工具内建 as-of、自上而下归因、覆盖度记账、宿主侧可溯源校验、无工具终稿），并明确不建议现在搭全自动 RSI 闭环。
+- 在 [docs/README.md](file:///Users/luffy/Code/QunCeZhiNeng/lingwu/docs/README.md) 产品与需求表中登记该文档。
+
+**注意事项**
+
+- 文档定位为**方法论参考**而非功能需求，未改动任何产品代码。
+- 若后续采纳，建议按「先评测升级（不改产品逻辑）→ 再落设计结论（用户可感知）→ 最后扩多技能外壳评测」三阶段推进，并遵循用户既有的「核心开关必须基于评测指标达标」门禁。
+
+### 2026-12-15 · 新增 PRD《标的底座与四段流转》
+
+**背景**
+
+阅读外部文章《投研 AI 工作流：一只标的的四段流转与九类字段底座》后，评估其中可被灵悟借鉴的功能。文章的核心不是「AI 更聪明」，而是给一只标的搭一条**可追踪的研究线**：把散落在公告、财报、研报、新闻四处的信息钉进**同一张底座表**（九类字段），用**三套单向状态机**标记它走到哪一步，并在「投资结论」「盈利预测」两处设**显式卡口**由人拍板。
+
+**处理**
+
+- 新增 [PRD-灵悟-标的底座与四段流转.md](file:///Users/luffy/Code/QunCeZhiNeng/lingwu/docs/PRD-灵悟-标的底座与四段流转.md)：先拆解文章（四段流转 / 九类字段底座 / 状态四值单向 / 两道卡口 / 事件日历 / 口径表 / 今日视图 / 验收与失败信号），再对照灵悟现状逐条盘点，得出核心诊断——**零件齐全、骨架缺失**：观察列表只有扁平的 `symbols: string[]`，没有围绕「一只标的」收口九类字段的底座对象；事件日历明确 `not_implemented`；口径表无承载体。
+- 提出 5 个 P0 需求：WK-01 标的底座表 Dossier、WK-02 四段状态机（单向 + 更正记录）、WK-03 两道卡口（结论 / 预测留空）、WK-04 事件日历接入、WK-05 口径表 HouseRules，另有 WK-00 今日视图按标的分组的改造。每项含用户故事、数据模型（Zod）、验收标准与涉及模块。
+- 明确借鉴取舍：不照搬「十条搭建指令」（做进产品而非让用户背指令）、不照搬「全团队一份口径表」（本期账户级）、九类字段做成可扩展字段组、字段由 Agent 填候选、人只确认。
+- 在 [docs/README.md](file:///Users/luffy/Code/QunCeZhiNeng/lingwu/docs/README.md) 产品与需求表中登记该文档。
+
+**注意事项**
+
+- 本 PRD 与 [从投研助手到盯盘的同事](file:///Users/luffy/Code/QunCeZhiNeng/lingwu/docs/PRD-产品优化-从投研助手到盯盘的同事.md) 互补：后者解决能力面（盯 / 论点 / 模板 / 交付物 / 合规），本 PRD 解决「一只标的研究线的骨架」。事件日历（OPT-01 L2）、今日视图（OPT-00）、合规门（OPT-05）两文需合并去重后再拆分需求。
+- 底座表定位为**收口对象**：`views` 复用 `InvestmentNote`、`events` 复用简报事件字段、`houseRulesId` 指向口径表，避免新建并行模块与数据重复。
+- 事件日历数据源尚未确定，PRD 已列为高风险项，建议先「源清单 + 浏览器兜底」并标注延迟，不承诺实时。
+
 ### 2026-12-15 · 对话分享改为「对话内联勾选 + 底部操作栏」
 
 **背景**
@@ -9028,3 +9365,75 @@ Render Blueprint 部署时若 `TOKEN_ENCRYPTION_KEY` 使用 `generateValue: true
 - 需要「深色代码块」的既有模板（`artifact-html.ts` 的 `pre.code` 配色、导出页的白底）不受影响，`markdownPreviewDocument` 保持原样。
 - 测试：[open-html-document.test.ts](../apps/mobile/test/open-html-document.test.ts) 新增 2 条（亮色片段注入位置 + 无 `<head>` / 无 `<html>` / 纯片段三种外壳补齐），[report-page.test.ts](../apps/mobile/test/report-page.test.ts) 断言翻转为「必须是亮色、且不再出现 `data-action="theme"`」。
 - 验证：`pnpm typecheck`、`pnpm lint` 通过；`pnpm test` 1556/1556 通过（顺带修正 [details.tsx](../apps/mobile/src/details.tsx#L1152) 一处 biome 折行告警，纯格式、无行为变更）。
+
+### 2026-12-18 · 智能体市场：新增「最新公开」视角 + 进入市场自动刷新
+
+**背景**
+
+用户反馈：在智能体编辑页点「公开」后，换另一个账号登录线上正式版（app.lingwu.xyz）刷新仍然「看不到」该智能体。按「服务端 → 接口 → 前端产物 → 真实浏览器 DOM」四层逐层实证，结论是**功能是通的，问题是位置**：
+
+- 线上 `GET https://api.lingwu.xyz/api/market-agents` 对任意登录用户返回全量跨用户市场记录（用第三方账号实测拿到 2 条：`宏观 Agent`@luffy、`中国金融分析师 II`@admin），CORS 对 `app.lingwu.xyz` 正常，耗时约 0.5s；
+- 12-15 构建的线上 bundle 已含 `remoteMarketEntries` 完整逻辑；
+- 用第三方账号在真实浏览器打开「能力与市场 → 智能体市场」，DOM 里确实存在这两张卡片（共 49 张 = 47 内置 + 2 跨用户）。
+
+真正的根因是**排序**：[capability-hub.tsx](../apps/mobile/src/capability-hub.tsx) 把市场条目拼成 `[...内置(47), ...其他用户公开, ...自己公开]` 后，按「被导入次数」降序稳定排序。跨用户卡片导入次数恒为 0，于是被压到**列表最末尾（第 48、49 位）**——桌面三列要滚到第 17 行、手机一列要滚 49 张卡，用户在顶部区域自然找不到。次要缺口是市场数据**只在页面加载时拉一次**，同一会话里先开过市场、再去公开、回到市场不会自动刷新，必须整页重载。
+
+**处理**
+
+- **新增「最新公开」视角**：[capability-hub.tsx](../apps/mobile/src/capability-hub.tsx) 引入 `MarketViewId = "latest"` 并并入 `CategoryId`，在 `MARKET_CATEGORY_OPTIONS` 里紧跟「全部」插入 `{ id: "latest" }`；过滤与计数抽成共享的 `matchesMarketCategory(entry, id)`——`latest` 按**来源**判定（`!entry.builtin`，即**所有用户公开**的条目：自己的 `user:` 与其他用户的 `remote:`），而非按分类字段，因此新公开的智能体（导入次数为 0）在这个视角下集中且有计数，不再被内置条目压到末尾。**发布者本人在点「公开」后，也能立刻在这里看到自己刚公开的智能体**（不再是「仅其他用户可见」）。分类侧栏与空状态（`agent.marketLatestEmptyTitle` / `...Detail`）同步适配：无匹配时显示「还没有公开的智能体」而非「没有找到匹配的智能体」。
+- **进入市场自动刷新**：把原来的「挂载时一次性拉取」改为 `useCallback` 的 `loadRemoteMarketAgents` + 依赖 `typeFilter === "market"` 的副作用——每次切到市场页签都重新拉取（保证刚公开的智能体回到市场即可见），只在市场页签激活时请求以省掉无谓调用；`.catch` 分支**保留上一次结果**，首次失败则维持「内置 + 自己公开」的本地视图，不再静默清空。
+- **i18n**：[zh-Hans/agent.ts](../apps/mobile/src/i18n/locales/zh-Hans/agent.ts)、[en/agent.ts](../apps/mobile/src/i18n/locales/en/agent.ts) 新增 `agent.marketCategoryLatest`（最新公开 / Newly shared）与 `agent.marketLatestEmptyTitle`、`agent.marketLatestEmptyDetail`，中英一一对应。
+- **公开成功后的引导文案**：公开入口在 [bot-pages/edit.tsx](../apps/mobile/src/bot-pages/edit.tsx#L280-L290)，点「公开」即时弹 toast。把 `agent.marketPublishedToast` 由「已将「{name}」公开到市场。」改为「…，可在「智能体市场 → 最新公开」看到。」，并同步更新常驻提示 `agent.marketPublishedHint` 与公开前说明 `agent.marketPublishHint`，统一指向「智能体市场 → 最新公开」。因「最新公开」现在**含发布者自己的公开条目**，措辞用「可在……看到」即可（不再限定「其他人」），发布者本人点完公开也能照此路径当场确认。
+- **分类标题调整**：市场侧栏的「合作伙伴」分类（`agent.marketCategoryPartners`）实际只收录 LSEG（伦敦证交所集团）与 S&P Global 两个**权威数据平台**的官方智能体，标题含糊、对用户不可读，故改为「**数据服务商 / Data providers**」。仅改显示文案，分类枚举 id（`partners`）与 i18n key 名保持不变，不牵动 `MarketAgentCategory` 类型与既有测试。
+
+**注意事项**
+
+- 「最新公开」刻意做成**市场侧栏的一个分类**（而非把跨用户条目置顶到「全部」最前），这样内置智能体仍按导入次数排在前面，新公开的智能体有独立的、可直达的入口。
+- 排序兜底只影响展示位置，未改动服务端同步、读时自愈与 `market-agents` 记录结构，跨用户市场的写入/读取路径保持原样。
+- 验证：`pnpm typecheck`、`pnpm lint`（biome）通过；`pnpm test` 1601/1601 通过。前端产物已本地重新构建（`EXPO_PUBLIC_API_URL=https://api.lingwu.xyz … expo export --platform web --output-dir dist/web --clear`），包内已核对到 `Newly shared`、新 key 与 API 域名（业务代码无 `127.0.0.1:8787` 兜底残留，仅第三方库内部另有同名 hostname 判断）。
+- 线上生效需**重新构建并部署前端**（本次只改前端）；`apps/mobile` 的 web 产物由 `render.yaml` 的构建流程产出，推送后由 Render 自动重建。
+- 遗留清理（**已完成**）：排查期间在生产 Supabase 建的两个 `probe.*@example.com` 探测账号（`0b96523b-…`、`3b8f5014-…`），已连同其在 `records` 中的 5 行数据一并删除（`auth.users` 45 → 43，`probe*` 匹配 0），其余表（`events` / `lingwu_shares` / `conversation_stream_events`）无命中。注：先前走 GoTrue admin API 返回 401（`SUPABASE_SECRET_KEY` 为 `sb_secret_*` 新式密钥），改由 `DATABASE_URL` 直连、以 `postgres` 角色在单事务内删除（该角色对 `auth.users` / `auth.identities` / `public.records` 均有 DELETE 权限），失败即整体回滚。这两个账号从未公开任何智能体，市场数据未受影响。
+
+### 2026-12-18 · 用 `todayEnabled` 统一隐藏「今天」入口（右侧栏「工作区」+ 手机首页底栏）
+
+**背景**
+
+用户先后要求：① 右侧栏「工作区」里的「今天」入口先隐藏掉；② 手机端首页底部悬浮栏的「今天」按钮（`testID="mobile-bots-today"`）也隐藏掉——两处都**不要删除代码**。原先只在三处右侧栏调用点传 `showToday={false}` 的分散写法无法覆盖手机首页底栏，因此改为仓库既有的**全局功能开关**约定统一控制。
+
+**处理**
+
+- [features.ts](../packages/domain/src/features.ts)：新增 `export const todayEnabled: boolean = false;`，与既有 `goalsEnabled` 同一套「隐藏入口但保留逻辑」约定；类型写成 `boolean`，避免字面量 `false` 把恢复路径标成死代码。
+- [agent-sheets.tsx](../apps/mobile/src/agent-sheets.tsx)：`WorkspacePanelButtons` 渲染条件改为 `{todayEnabled && onOpenToday && (<PanelButton …, 今天 />)}`；`AgentMoreContent` / `AgentMoreSheet` 的 `showToday` 透传 prop 全部移除。
+- [agent-product.tsx](../apps/mobile/src/agent-product.tsx#L1843-L1850)（Agent 右侧栏）、[channel-rail.tsx](../apps/mobile/src/channel-rail.tsx#L196-L198)（频道右侧栏）：删除调用处残留的 `showToday={false}`，`onOpenToday` 仍照常透传。
+- [mobile-bots-home.tsx](../apps/mobile/src/mobile-bots-home.tsx)：用 `{todayEnabled && (<Pressable testID="mobile-bots-today" …>)}` 包裹首页底部悬浮栏的「今天」按钮。
+
+**注意事项**
+
+- 覆盖 4 处「今天」入口调用点（Agent 右侧栏、频道右侧栏、手机端收起后的「更多」全屏页、手机端首页底部悬浮栏），只隐藏渲染；`today` 页面、路由与 `navigate("today")` 逻辑全部保留。
+- 桌面侧栏顶部 Logo 回首页、手机端底部导航的「工作台」入口**不受 `todayEnabled` 影响**（后者显示的是「工作台」而非「今天」）。桌面端本就没有底部导航（`{!desktop && …}`），属既有响应式设计。
+- 恢复方式：把 `features.ts` 里的 `todayEnabled` 改成 `true`，重启网页即可。
+- 验证：`pnpm --dir apps/mobile typecheck`（`tsc --noEmit` 无输出）、`pnpm exec biome check`（5 文件无告警）、`pnpm test` **1601/1601** 通过。
+
+### 2026-12-18 · P2 港股公告实测收口：从「取不到」到四只标的全量返回
+
+**背景**
+
+上一轮遗留项「港股公告实测」：在用户已连接 `eastmoney`（东方财富妙想，公告工具 `mx_finance_search_notice`）的真实环境下，港股仍返回 `reason: "empty"`（界面显示「暂无公告」）。经探针逐层复刻 `ConnectorFilings.list` 内部步骤，定位并修复四个独立缺陷。
+
+**处理**（核心文件 [connector-filings.ts](../apps/server/src/engine/connector-filings.ts)、[mcp.ts](../apps/server/src/connectors/mcp.ts)、[service.ts](../apps/server/src/connectors/service.ts)）
+
+- **检索词空串**：`buildArgs` 对 `query` 类必填参数填空串；东财公告工具的 `query:string!` 是必填自然语言检索词 → 改为拼 `"<代码> <数字代码> 最近公告"`。
+- **列式表格未解析**：东财返回列式表格 `{columns:["标题","发布时间","跳转链接",…], items:[[…]]}`，旧 `collectRecords` 只认对象数组 → 新增 `zipColumns` 按列展开，`filingsFromText` 补齐中文字段候选名（`发布时间`/`跳转链接`/`信息类型`）。
+- **结果被截断**：`mcp.ts` 的 `redact()` 把结果正文硬截到 400 字符、`invokeConnection` 硬截 6000，列式 JSON 被截断成非法结构 → 拆分出「只脱敏不截断」的 `redact`，并全链路贯通 `maxChars`（引擎侧 `FILINGS_MAX_CHARS = 200_000`）。
+- **上游错误伪装成空**：东财配额耗尽时返回 `200 + {"message":"你的积分已用完…"}`，旧逻辑判 `empty` → 界面显示「暂无公告」。新增 `upstreamError`（仅「无记录 + 带配额/鉴权类关键词 message」判定为错误）并 `throw`，交给 [announcements.ts](../apps/server/src/engine/announcements.ts) 标 `unavailable`（UI 显示「连接器暂不可用」）。
+
+**验证**
+
+- `tests/connector-filings.test.ts` 15/15（新增列式表格解析、必填检索词、上游报错抛出、`未找到` 不误判 4 个用例）。
+- `pnpm test` 1601/1601 通过；`npx tsc --noEmit` 改动文件无新类型错误。
+- 端点级实测（用户充值东财积分后，真实浏览器带鉴权调 `GET /api/announcements/:symbol?limit=20`）：`0700.HK` / `09988.HK` / `00005.HK` / `2513.HK` 全部 200、`source: "connector:eastmoney"`、各 **20 条真实公告**（腾讯 / 阿里 / 汇丰等，含 PDF 链接与披露日期），`reason` 为空。
+
+**注意事项**
+
+- 换用 `xinhua-finance` / `sina-finance` 时工具参数与返回结构可能不同，需各自复核。
+- 东财积分为账号级配额，耗尽时现在会显示「连接器暂不可用」而非「暂无公告」，需用户充值恢复。

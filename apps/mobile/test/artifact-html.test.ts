@@ -218,3 +218,21 @@ test("长文折叠卡片的章节名随当前语言切换", () => {
     setActiveLocale(original);
   }
 });
+
+test("行情新鲜度标记 stale 是内部状态位，不进表格与键值表", () => {
+  const html = renderArtifactHtml(
+    artifact({
+      market_data: {
+        as_of: "2026-12-17T00:10:00.000Z",
+        indexes: [
+          { name: "上证指数", price: 3200.1, changePercent: 0.42, stale: false },
+          { name: "纳斯达克", price: 18000.5, changePercent: -0.31, stale: true },
+        ],
+      },
+      snapshot: { pe: 22.4, stale: true },
+    }),
+  );
+  assert.doesNotMatch(html, /stale/i);
+  assert.doesNotMatch(html, /<th[^>]*>Stale<\/th>/);
+  assert.match(html, /<th>Name<\/th>/);
+});

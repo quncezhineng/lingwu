@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Modal, Pressable, ScrollView, useWindowDimensions, View } from "react-native";
 import { type Channel, normalizeChannelAvatar } from "../../../packages/domain/src/channel";
+import { todayEnabled } from "../../../packages/domain/src/features";
 import { AccountAvatar } from "./account-avatar";
 import { AgentOrb } from "./agent-orb";
 import { useAgentSpace } from "./agent-space";
@@ -741,6 +742,25 @@ export function MobileBotsHome({
         >
           <Search size={18} color={colors.text} />
         </Pressable>
+        {/* 「今天」入口由 features.ts 的 todayEnabled 开关控制：默认隐藏渲染，
+            today 页面与 navigate("today") 逻辑保留，恢复时把开关改成 true 即可。 */}
+        {todayEnabled && (
+          <Pressable
+            testID="mobile-bots-today"
+            accessibilityRole="button"
+            accessibilityLabel={t("agentSpace.today")}
+            onPress={() => navigate("today")}
+            style={({ pressed }) => [
+              mobileGlassStyle(pressed),
+              floatingControl,
+              { paddingHorizontal: 14, borderRadius: radius.full },
+            ]}
+          >
+            <Text numberOfLines={1} style={{ fontSize: 13, lineHeight: 20, fontWeight: "600" }}>
+              {t("agentSpace.today")}
+            </Text>
+          </Pressable>
+        )}
         <Pressable
           testID="mobile-bots-connections"
           accessibilityRole="button"

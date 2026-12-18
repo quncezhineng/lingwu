@@ -222,7 +222,7 @@ function companyOverview(input: {
 function buildRisks(quote: Quote, newsNote?: string, peerNote?: string): string[] {
   const risks = [
     "行情为延迟数据（约 15 分钟），盘中波动可能与本报告不一致。",
-    "P0 未接入完整财报与公告源，财务指标与估值区间为启发式结果。",
+    "财务指标与估值区间为启发式结果。",
     "本报告由自动流程生成，不构成投资建议。",
   ];
   if (newsNote) risks.push(newsNote);

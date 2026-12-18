@@ -75,7 +75,7 @@ import { unreadCount } from "./notification-actions";
 import { PinnedSkillsTag } from "./pinned-skills-tag";
 import { delegatedSectionTitle } from "./plan-card";
 import { PreferencesScreen } from "./preferences-screen";
-import { BrowserScreen, CalendarScreen, FilesScreen, MailScreen } from "./screens";
+import { BrowserScreen, CalendarScreen, FilesScreen, MailScreen, TodayScreen } from "./screens";
 import { GlobalSearchSheet } from "./search-sheet";
 import { TaskHubScreen } from "./task-hub";
 import { breakpoints } from "./theme";
@@ -1767,6 +1767,11 @@ function CapabilityRail({
         channel={activeChannel}
         onOpenSettings={onOpenChannelSettings}
         onOpenPanel={onOpen}
+        // 「今天」是页面：收起全屏页（手机）后切到 today。
+        onOpenToday={() => {
+          leave();
+          navigate("today");
+        }}
         onCollapse={onCollapse}
         page={page}
       />
@@ -1840,6 +1845,11 @@ function CapabilityRail({
             compact={false}
             showCapabilities={false}
             onInspectSkill={setInspectSkillId}
+            // 「今天」是页面：收起全屏页（手机）后切到 today。
+            onOpenToday={() => {
+              leave();
+              navigate("today");
+            }}
             onOpenAgentSkills={() => {
               leave();
               onOpenAgentSkills();
@@ -1895,39 +1905,41 @@ function AgentHeader({
       />
     );
   const sectionTitle =
-    section === "agent"
-      ? t("agentSpace.agentDetails")
-      : section === "channel"
-        ? t("channels.settingsTitle")
-        : section === "account"
-          ? t("app.titleAccount")
-          : section === "memories"
-            ? t("app.titleMemories")
-            : section === "files"
-              ? t("app.navFiles")
-              : section === "notes"
-                ? t("app.titleNotes")
-                : section === "watchlist" || section === "portfolio"
-                  ? t("app.navWatchlist")
-                  : section === "ideas"
-                    ? t("agentSpace.openIdeasPage")
-                    : section === "activity" || section === "goals"
-                      ? t("app.navActivity")
-                      : section === "mail"
-                        ? t("app.titleMail")
-                        : section === "calendar"
-                          ? t("app.titleCalendar")
-                          : section === "browser"
-                            ? t("app.titleBrowser")
-                            : section === "computer"
-                              ? t("threads.agentComputer")
-                              : section === "apps" || section === "connections"
-                                ? t("app.titleApps")
-                                : section === "settings"
-                                  ? t("details.settingsTitle")
-                                  : section === "channels"
-                                    ? t("app.navChannels")
-                                    : t("app.navChat");
+    section === "today"
+      ? t("agentSpace.today")
+      : section === "agent"
+        ? t("agentSpace.agentDetails")
+        : section === "channel"
+          ? t("channels.settingsTitle")
+          : section === "account"
+            ? t("app.titleAccount")
+            : section === "memories"
+              ? t("app.titleMemories")
+              : section === "files"
+                ? t("app.navFiles")
+                : section === "notes"
+                  ? t("app.titleNotes")
+                  : section === "watchlist" || section === "portfolio"
+                    ? t("app.navWatchlist")
+                    : section === "ideas"
+                      ? t("agentSpace.openIdeasPage")
+                      : section === "activity" || section === "goals"
+                        ? t("app.navActivity")
+                        : section === "mail"
+                          ? t("app.titleMail")
+                          : section === "calendar"
+                            ? t("app.titleCalendar")
+                            : section === "browser"
+                              ? t("app.titleBrowser")
+                              : section === "computer"
+                                ? t("threads.agentComputer")
+                                : section === "apps" || section === "connections"
+                                  ? t("app.titleApps")
+                                  : section === "settings"
+                                    ? t("details.settingsTitle")
+                                    : section === "channels"
+                                      ? t("app.navChannels")
+                                      : t("app.navChat");
   return (
     <View
       style={{
@@ -2002,6 +2014,9 @@ function SecondarySection({
   const stacked = width < breakpoints.mobile;
   const content = (() => {
     switch (section) {
+      case "today":
+        // WK-00 今日视图：右侧栏「今天」入口进入，按标的分组展示异动 / 待审 / 临近事件。
+        return <TodayScreen />;
       case "account":
         // 「称呼与投资偏好」= PreferencesSheet（称呼 / 投资风格 / 投资时间 / 关注方向），
         // 不是 memories 分区的记忆页；入口挂在 onOpenPreferences 上，不传整块不渲染。

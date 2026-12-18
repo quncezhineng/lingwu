@@ -60,11 +60,13 @@ LingWu（灵悟）是面向个人投资者的 AI 投研智能体。它把行情�
 | [Wiki](WIKI.md) | 项目总览、快速开始、概念、配置、部署与 FAQ |
 | [个人投研智能体 PRD](PRD-LingWu-个人投研智能体.md) | P0/P1/P2 功能规划与验收标准 |
 | [从投研助手到盯盘的同事](PRD-产品优化-从投研助手到盯盘的同事.md) | 从聊天驱动转向事件驱动、注意力和交付物 |
+| [标的底座与四段流转](PRD-灵悟-标的底座与四段流转.md) | 一只标的的九类字段底座、单向状态机、两道卡口与事件日历 |
 | [任务、目标与提醒](PRD-任务目标提醒.md) | 目标轨道、接下来、提醒关联 |
 | [多 Agent 记忆系统](PRD-多Agent记忆系统.md) | 投研术语化记忆与多 Agent 隔离 |
 | [OpenBot 对标](PRD-LingWu-openbot对标借鉴.md) | 外部架构参考与取舍 |
 | [OpenDots 对比分析](OpenDots-对比分析与借鉴建议.md) | 通用 AI 工作台对比、借鉴点与不建议照搬项 |
 | [R9AIHub 对比分析](R9AIHub-对比分析与借鉴建议.md) | 场景智能体工作台对比与借鉴点 |
+| [NovaHarness 对比分析](NovaHarness-对比分析与借鉴建议.md) | 金融 Agent 外壳自我进化（RSI）方法论、方差感知评测与七条设计结论 |
 | [R9AIHub 场景智能体 PRD](PRD-R9AIHub场景智能体.md) | 场景智能体的设计参考与取舍 |
 | [8P 进化](PRD-灵悟-个人投研智能体-8P进化.md) | 投研闭环、事件驱动与跟踪计划的演进方向 |
 | [主动服务与信任架构](PRD-灵悟-主动服务与信任架构.md) | 主动服务、判级可信与降噪偏好 |
@@ -92,6 +94,7 @@ LingWu（灵悟）是面向个人投资者的 AI 投研智能体。它把行情�
 | [Rich Threads](RICH-THREADS.md) | CopilotKit Intelligence 配置 |
 | [交互设计](EXPERIENCE.md) | 对话行为、卡片、反馈与边界 |
 | [OpenBot 集成契约](OPENBOT-INTEGRATION.md) | 适配器、身份与范围 |
+| [FreeFall 本机桌面代理](技术方案-FreeFall本机桌面代理.md) | 桌面端接入本机屏幕代理、手机遥控与安全边界 |
 
 ### 运行与部署
 

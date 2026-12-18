@@ -19,7 +19,8 @@ import { useAgentSpace } from "./agent-space";
 import { ArtifactCard } from "./agent-ui";
 import { useAgentWorkspace } from "./agent-workspace";
 import { Text, TextInput } from "./app-text";
-import { MarketBriefingCard } from "./briefing-card";
+import { MarketBriefingCard, WatchlistSection } from "./briefing-card";
+import { briefingMovers, type TodayFocusKind, todayFocusSections } from "./briefing-view";
 import { browserAddress } from "./browser-address";
 import { useChannels } from "./channels";
 import { localDateTime, startOfZonedDay, zonedInstant } from "./date-time";
@@ -65,6 +66,7 @@ import {
 } from "./icons";
 import { InsightCard } from "./insight-card";
 import { workbenchInsightView } from "./insight-view";
+import { loadBriefing, useBriefingState } from "./market";
 import { NotesScreen } from "./notes-screen";
 import { PageHeader } from "./page-header";
 import { toggleSavedInsight, useSavedInsightIds } from "./saved-insights";
@@ -92,11 +94,11 @@ import {
 import { useWorkspace } from "./workspace";
 
 /**
- * 首页 Today 里暂不展示的版块。
- * 日历版块已恢复，目前只隐藏邮件；只隐藏渲染入口，页面、统计与数据逻辑全部保留；
- * 需要恢复时清空这个集合即可。
+ * 首页 Today 里暂不展示的版块（WK-00：通用卡片降级到「我的 → 连接器」）。
+ * 邮件 / 日历卡片不再占用首页首屏，改为在「我的」里进入；
+ * 只隐藏渲染入口，页面、统计与数据逻辑全部保留；需要恢复时从集合里移除即可。
  */
-const HIDDEN_TODAY_SECTIONS = new Set<string>(["mail"]);
+const HIDDEN_TODAY_SECTIONS = new Set<string>(["mail", "calendar"]);
 
 function todayDate() {
   return localDateTime(new Date().toISOString(), Intl.DateTimeFormat().resolvedOptions().timeZone)
@@ -105,9 +107,12 @@ function todayDate() {
 function eventDate(event: CalendarEvent) {
   return event.allDay ? event.start : localDateTime(event.start, event.timeZone).date;
 }
+/** 今日聚焦「临近事件日」分组最多展示的条数。 */
+const TODAY_FOCUS_EVENT_LIMIT = 4;
+
 export function TodayScreen() {
-  const { workspace: w, navigate, open, prefillPrompt } = useWorkspace();
-  const { t } = useTranslation();
+  const { workspace: w, navigate, open, prefillPrompt, api } = useWorkspace();
+  const { t, locale } = useTranslation();
   const wide = useWindowDimensions().width > 1180;
   const pending = w.actions.filter((a) => a.status === "awaiting_review");
   const unread = w.mail.filter((m) => m.unread);
@@ -115,6 +120,32 @@ export function TodayScreen() {
   const events = w.events
     .filter((e) => eventDate(e) === today)
     .sort((a, b) => a.start.localeCompare(b.start));
+  // 今日聚焦三段（WK-00）：与首页的简报卡共享同一 store，重复订阅不会重复拉取。
+  const briefing = useBriefingState();
+  useEffect(() => {
+    void loadBriefing(api, locale);
+  }, [api, locale]);
+  // ① 有异动的标的：只取带 alert 的简报标的，按波动幅度降序。
+  const movers = useMemo(
+    () => briefingMovers(briefing.briefing?.symbolUpdates ?? []),
+    [briefing.briefing?.symbolUpdates],
+  );
+  // ③ 临近事件日：今天及以后的工作区日历事件，按开始时间升序取前几条。
+  const upcoming = useMemo(
+    () =>
+      [...w.events]
+        .filter((e) => eventDate(e) >= today)
+        .sort((a, b) => a.start.localeCompare(b.start))
+        .slice(0, TODAY_FOCUS_EVENT_LIMIT),
+    [w.events, today],
+  );
+  // 只渲染非空分组：没有异动时不出「有异动的标的」，没有待审时不出「待我审批」。
+  const focus = todayFocusSections({
+    movers: movers.length,
+    review: pending.length,
+    events: upcoming.length,
+  });
+  const showsFocus = (kind: TodayFocusKind) => focus.some((section) => section.kind === kind);
   return (
     <View style={{ gap: 20 }}>
       <View
@@ -293,6 +324,52 @@ export function TodayScreen() {
             </Pressable>
           ))}
       </View>
+      {/* 今日聚焦（WK-00）：① 有异动的标的 · ② 待我审批 · ③ 临近事件日；空分组不渲染。 */}
+      {focus.length > 0 && (
+        <View style={{ flexDirection: wide ? "row" : "column", gap: 16, alignItems: "flex-start" }}>
+          {showsFocus("movers") && (
+            <Card style={{ flex: 1 }}>
+              <SectionHeading
+                title={t("screens.todayFocusMovers")}
+                action={t("screens.todayViewAll")}
+                onPress={() => navigate("watchlist")}
+              />
+              <WatchlistSection rows={movers} />
+            </Card>
+          )}
+          {showsFocus("review") && (
+            <Card style={{ flex: 1 }}>
+              <SectionHeading
+                title={t("screens.todayFocusReview")}
+                action={t("screens.todayViewAll")}
+                onPress={() => navigate("activity")}
+              />
+              {pending.slice(0, 3).map((a) => (
+                <LinkRow
+                  key={a.id}
+                  title={runtimeLabel(a.title)}
+                  detail={t("screens.todayReviewDetail")}
+                  onPress={() => open({ type: "review", action: a })}
+                  icon={ShieldCheck}
+                  tint={colors.surface}
+                />
+              ))}
+            </Card>
+          )}
+          {showsFocus("events") && (
+            <Card style={{ flex: 1 }}>
+              <SectionHeading
+                title={t("screens.todayFocusEvents")}
+                action={t("screens.todayCalendarAction")}
+                onPress={() => navigate("calendar")}
+              />
+              {upcoming.map((e) => (
+                <AgendaRow key={e.id} event={e} />
+              ))}
+            </Card>
+          )}
+        </View>
+      )}
       <MarketBriefingCard />
       {(!HIDDEN_TODAY_SECTIONS.has("calendar") || !HIDDEN_TODAY_SECTIONS.has("mail")) && (
         <View style={{ flexDirection: wide ? "row" : "column", gap: 16 }}>
@@ -428,44 +505,29 @@ export function TodayScreen() {
           ))}
         </Card>
         <Card style={{ flex: 1 }}>
+          {/* 待办（审批）内容已上移为「今日聚焦 · 待我审批」；此处只保留最近动态。 */}
           <SectionHeading
-            title={
-              pending.length ? t("screens.todayReviewHeading") : t("screens.todayActivityHeading")
-            }
+            title={t("screens.todayActivityHeading")}
             action={t("screens.todayViewAll")}
             onPress={() => navigate("activity")}
           />
-          {pending.length
-            ? pending.slice(0, 3).map((a) => (
-                <LinkRow
-                  key={a.id}
-                  title={runtimeLabel(a.title)}
-                  detail={t("screens.todayReviewDetail")}
-                  onPress={() => open({ type: "review", action: a })}
-                  icon={ShieldCheck}
-                  // 图标底座回到中性面 surface，品牌浅底只用于小面积状态 Chip
-                  tint={colors.surface}
-                />
-              ))
-            : w.activity.slice(0, 3).map((a) => (
-                <View key={a.id} style={[s.row, { gap: 12, paddingVertical: 10 }]}>
-                  <View
-                    style={[
-                      s.iconBox,
-                      { width: 32, height: 32, borderRadius: 10, backgroundColor: colors.green },
-                    ]}
-                  >
-                    <Check size={14} color={colors.text} />
-                  </View>
-                  <View style={{ flex: 1 }}>
-                    <Text style={[s.text, { fontSize: 12 }]}>{runtimeLabel(a.title)}</Text>
-                    <Text style={s.small}>{relativeDate(a.date)}</Text>
-                  </View>
-                </View>
-              ))}
-          {!pending.length && !w.activity.length && (
-            <Text style={s.muted}>{t("screens.todayWorkspaceReady")}</Text>
-          )}
+          {w.activity.slice(0, 3).map((a) => (
+            <View key={a.id} style={[s.row, { gap: 12, paddingVertical: 10 }]}>
+              <View
+                style={[
+                  s.iconBox,
+                  { width: 32, height: 32, borderRadius: 10, backgroundColor: colors.green },
+                ]}
+              >
+                <Check size={14} color={colors.text} />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={[s.text, { fontSize: 12 }]}>{runtimeLabel(a.title)}</Text>
+                <Text style={s.small}>{relativeDate(a.date)}</Text>
+              </View>
+            </View>
+          ))}
+          {!w.activity.length && <Text style={s.muted}>{t("screens.todayWorkspaceReady")}</Text>}
         </Card>
       </View>
     </View>

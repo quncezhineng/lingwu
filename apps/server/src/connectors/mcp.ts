@@ -26,12 +26,21 @@ export class McpError extends Error {
 
 export type McpFetch = typeof fetch;
 
+/**
+ * 抹掉文本里的凭据。**只做脱敏、不做截断**：结果正文可能很长（如公告列式表格），
+ * 截断会让 JSON 不完整而无法解析；需要限制长度的调用方（错误提示）自行 `.slice()`。
+ */
 function redact(text: string, secrets: string[]): string {
   let out = text;
   for (const secret of secrets) {
     if (secret.length >= 6) out = out.split(secret).join("***");
   }
-  return out.replace(/(token|apikey|api_key|key)=[^&\s"']+/gi, "$1=***").slice(0, 400);
+  return out.replace(/(token|apikey|api_key|key)=[^&\s"']+/gi, "$1=***");
+}
+
+/** 错误提示给模型看即可，控制长度；结果正文用调用方的完整长度。 */
+function redactBrief(text: string, secrets: string[]): string {
+  return redact(text, secrets).slice(0, 400);
 }
 
 export type McpSessionOptions = {
@@ -40,6 +49,8 @@ export type McpSessionOptions = {
   /** 用户粘贴的地址要按 DNS 解析结果再校验一次；目录里写死的官方端点只做字面量检查。 */
   verifyDns?: boolean;
   resolve?: Resolver;
+  /** `header` 鉴权时 API Key 放在哪个请求头，缺省 `x-api-key`（东方财富妙想用 `em_api_key`）。 */
+  headerName?: string;
 };
 
 const BLOCKED_ENDPOINT = "连接地址必须是公网 https 地址";
@@ -150,7 +161,12 @@ export async function mcpSession(
   options: McpSessionOptions = {},
 ): Promise<{
   tools: () => Promise<McpTool[]>;
-  call: (name: string, args: Record<string, unknown>) => Promise<string>;
+  /** 调用工具；`maxChars` 用于放宽结果长度上限（如公告列式表格会被截断成无效 JSON）。 */
+  call: (
+    name: string,
+    args: Record<string, unknown>,
+    options?: { maxChars?: number },
+  ) => Promise<string>;
 }> {
   const url = endpointUrl(endpoint, auth, token, options);
   if (options.verifyDns) {
@@ -177,7 +193,7 @@ export async function mcpSession(
     };
     if (sessionId) value["Mcp-Session-Id"] = sessionId;
     if (auth === "bearer" && token) value.Authorization = `Bearer ${token}`;
-    if (auth === "header" && token) value["x-api-key"] = token;
+    if (auth === "header" && token) value[options.headerName ?? "x-api-key"] = token;
     return value;
   };
   const post = async (payload: unknown): Promise<Record<string, unknown> | null> => {
@@ -201,7 +217,7 @@ export async function mcpSession(
     try {
       parsed = parseBody(raw, response.headers.get("content-type") ?? "");
     } catch {
-      if (response.status >= 400) throw new McpError(redact(raw || "凭证被拒绝", secrets));
+      if (response.status >= 400) throw new McpError(redactBrief(raw || "凭证被拒绝", secrets));
       throw new McpError("MCP 响应不是 JSON");
     }
     if (response.status >= 400) {
@@ -212,7 +228,7 @@ export async function mcpSession(
             ? String((parsed.error as { message?: string }).message ?? "凭证被拒绝")
             : raw || "凭证被拒绝";
       throw new McpError(
-        redact(message, secrets),
+        redactBrief(message, secrets),
         response.status === 401 ? "invalid_token" : "upstream",
       );
     }
@@ -260,10 +276,10 @@ export async function mcpSession(
         .filter((item) => item.name)
         .slice(0, 24);
     },
-    call: async (name, args) => {
+    call: async (name, args, callOptions) => {
       const result = await rpc("tools/call", { name, arguments: args });
-      if (result.isError) throw new McpError(redact(contentText(result), secrets));
-      return redact(contentText(result), secrets).slice(0, 6000);
+      if (result.isError) throw new McpError(redactBrief(contentText(result), secrets));
+      return redact(contentText(result), secrets).slice(0, callOptions?.maxChars ?? 6000);
     },
   };
 }

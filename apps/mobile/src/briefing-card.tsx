@@ -199,7 +199,8 @@ function MarketDataSection({ rows }: { rows: IndexQuote[] }) {
   );
 }
 
-function WatchlistSection({ rows }: { rows: BriefingSymbolUpdate[] }) {
+/** 简报的标的行列表；首页「有异动的标的」分组（WK-00）复用同一套行样式。 */
+export function WatchlistSection({ rows }: { rows: BriefingSymbolUpdate[] }) {
   const { t } = useTranslation();
   return (
     <Panel>

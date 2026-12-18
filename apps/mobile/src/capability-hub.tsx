@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect, useMemo, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useMemo, useState } from "react";
 import {
   Linking,
   Platform,
@@ -122,7 +122,15 @@ type CapabilityCategoryId =
   | "documents"
   | "files"
   | "development";
-type CategoryId = "all" | CapabilityCategoryId | SkillCategory | MarketAgentCategory;
+/**
+ * 市场侧栏里「最新公开」的专用视角。
+ *
+ * 它不是智能体自身的分类（内置分类见 `MarketAgentCategory`），而是按来源过滤的一组条目：
+ * 收录所有**用户公开**的智能体（自己 + 其他用户），避免它们因为被导入次数为 0 而被内置条目
+ * 压到列表最末尾；发布者本人刚公开的智能体也会立刻出现在这里，便于当场确认。
+ */
+type MarketViewId = "latest";
+type CategoryId = "all" | CapabilityCategoryId | SkillCategory | MarketAgentCategory | MarketViewId;
 type CatalogTag = Exclude<CategoryId, "all">;
 type CapabilityState = "ready" | "connected" | "available" | "open";
 type CategoryOption = { id: CategoryId; labelKey: TranslationKey };
@@ -193,6 +201,8 @@ const CONNECTOR_CATEGORY_OPTIONS: CategoryOption[] = [
 
 const MARKET_CATEGORY_OPTIONS: CategoryOption[] = [
   { id: "all", labelKey: "agent.hubCategoryAll" },
+  // 「最新公开」置顶在内置分类之前：用户公开的智能体（自己 + 其他用户）集中在这里，新公开的一眼可见。
+  { id: "latest", labelKey: "agent.marketCategoryLatest" },
   { id: "market-analysis", labelKey: "agent.marketCategoryMarketAnalysis" },
   { id: "valuation-modeling", labelKey: "agent.marketCategoryValuationModeling" },
   { id: "deals-ib", labelKey: "agent.marketCategoryDealsIb" },
@@ -2445,7 +2455,7 @@ export function SkillDeleteConfirm({
 
 /**
  * 应用连接器卡片作者行（卡片左下角来源署名）的连接器 → 署名映射。
- * Tushare / Tavily / FMP / 盈米 / 同花顺 / 钉钉 / GitHub 等第三方官方服务按其品牌署名，与 Gmail「@Google」、
+ * Tushare / Tavily / FMP / 盈米 / 同花顺 / 天眼查 / 企查查 / 东方财富妙想 / 新华财经 / 新浪财经智研 / 钉钉 / GitHub 等第三方官方服务按其品牌署名，与 Gmail「@Google」、
  * OpenBot「@OpenBot」的口径一致；未登记的连接器沿用连接状态文案，避免误署名。
  */
 const APP_CONNECTOR_SOURCE: Record<string, string> = {
@@ -2454,6 +2464,11 @@ const APP_CONNECTOR_SOURCE: Record<string, string> = {
   fmp: "@FMP",
   yingmi: "@盈米",
   hithink: "@同花顺",
+  tianyancha: "@天眼查",
+  qcc: "@企查查",
+  eastmoney: "@东方财富",
+  "xinhua-finance": "@新华财经",
+  "sina-finance": "@新浪财经",
   dingtalk: "@钉钉",
   dingdoc: "@钉钉",
   dingtable: "@钉钉",
@@ -2573,22 +2588,22 @@ export function CapabilityHubScreen() {
   const [detailEntry, setDetailEntry] = useState<MarketAgentEntry>();
   /** 删除前二次确认：待删除的「我的技能」条目。 */
   const [deletingMySkill, setDeletingMySkill] = useState<MySkillEntry>();
-  /** 服务端跨用户市场：其他人已公开的智能体快照；拉取失败时静默降级为只看本地市场。 */
+  /** 服务端跨用户市场：其他人已公开的智能体快照；拉取失败时保留上一次结果。 */
   const [remoteMarketAgents, setRemoteMarketAgents] = useState<RemoteMarketAgent[]>();
-  useEffect(() => {
-    let cancelled = false;
+  const loadRemoteMarketAgents = useCallback(() => {
     api
       .request<RemoteMarketAgent[]>("/api/market-agents")
-      .then((records) => {
-        if (!cancelled) setRemoteMarketAgents(records);
-      })
+      .then((records) => setRemoteMarketAgents(records))
       .catch(() => {
-        // 网络异常时不打断市场页，保持「内置 + 自己公开」的本地视图。
+        // 网络异常时不打断市场页：保留上一次拉取到的跨用户条目，首次失败则维持本地视图。
       });
-    return () => {
-      cancelled = true;
-    };
   }, [api]);
+  // 每次切到市场页签都重新拉取，保证刚公开的智能体回到市场即可见；
+  // 只在市场页签激活时请求，避免其他页签下的无谓调用。
+  useEffect(() => {
+    if (typeFilter !== "market") return;
+    loadRemoteMarketAgents();
+  }, [typeFilter, loadRemoteMarketAgents]);
   // 带着页签意图进入（如对话 / 频道的「管理连接器」跳连接器页）：直接把页签切过去，
   // 并重置分类与关键词，与点页签时的行为一致，随后清掉意图避免下次进入仍然生效。
   useEffect(() => {
@@ -2920,8 +2935,16 @@ export function CapabilityHubScreen() {
   const marketByTab = (marketTab === "mine" ? marketMineEntries : marketAllEntries)
     .slice()
     .sort((a, b) => (counters.agents[b.key] ?? 0) - (counters.agents[a.key] ?? 0));
-  const marketByCategory =
-    category === "all" ? marketByTab : marketByTab.filter((entry) => entry.category === category);
+  // 「最新公开」按来源过滤（所有用户公开的智能体：自己 + 其他用户），而非按分类字段：
+  // 新公开的智能体导入次数为 0，在「全部」里会被内置条目压到末尾，
+  // 这个视角让它们集中、显眼地出现在最前面，发布者本人也能在这里立刻确认自己的智能体。
+  const matchesMarketCategory = (entry: MarketAgentEntry, id: CategoryId) => {
+    if (id === "all") return true;
+    // 非内置即用户公开：自己的公开条目（`user:`）与其他用户的（`remote:`）都归入「最新公开」。
+    if (id === "latest") return !entry.builtin;
+    return entry.category === id;
+  };
+  const marketByCategory = marketByTab.filter((entry) => matchesMarketCategory(entry, category));
   const marketNormalizedQuery = query.trim().toLowerCase();
   const marketVisibleEntries = marketNormalizedQuery
     ? marketByCategory.filter((entry) =>
@@ -2931,13 +2954,12 @@ export function CapabilityHubScreen() {
           .includes(marketNormalizedQuery),
       )
     : marketByCategory;
-  // 市场分类侧栏的计数（只统计内置智能体，用户公开的归入「全部」）。
+  // 市场分类侧栏的计数：内置条目按自身分类统计，「latest」统计用户公开（含自己）的条数。
   const marketCategoryCounts = MARKET_CATEGORY_OPTIONS.reduce(
     (result, option) => {
-      result[option.id] =
-        option.id === "all"
-          ? marketByTab.length
-          : marketByTab.filter((entry) => entry.category === option.id).length;
+      result[option.id] = marketByTab.filter((entry) =>
+        matchesMarketCategory(entry, option.id),
+      ).length;
       return result;
     },
     {} as Record<CategoryId, number>,
@@ -3305,20 +3327,32 @@ export function CapabilityHubScreen() {
                   ) : (
                     <View style={EMPTY_STATE_BOX}>
                       <Empty
-                        icon={marketNormalizedQuery || category !== "all" ? Search : Users}
+                        icon={
+                          marketNormalizedQuery || (category !== "all" && category !== "latest")
+                            ? Search
+                            : Users
+                        }
                         title={t(
-                          marketNormalizedQuery || category !== "all"
+                          marketNormalizedQuery
                             ? "agent.hubAgentNoMatchTitle"
-                            : marketTab === "mine"
-                              ? "agent.marketMineEmptyTitle"
-                              : "agent.marketEmptyTitle",
+                            : category === "latest"
+                              ? "agent.marketLatestEmptyTitle"
+                              : category !== "all"
+                                ? "agent.hubAgentNoMatchTitle"
+                                : marketTab === "mine"
+                                  ? "agent.marketMineEmptyTitle"
+                                  : "agent.marketEmptyTitle",
                         )}
                         detail={t(
-                          marketNormalizedQuery || category !== "all"
+                          marketNormalizedQuery
                             ? "agent.hubNoMatchDetail"
-                            : marketTab === "mine"
-                              ? "agent.marketMineEmptyDetail"
-                              : "agent.marketEmptyDetail",
+                            : category === "latest"
+                              ? "agent.marketLatestEmptyDetail"
+                              : category !== "all"
+                                ? "agent.hubNoMatchDetail"
+                                : marketTab === "mine"
+                                  ? "agent.marketMineEmptyDetail"
+                                  : "agent.marketEmptyDetail",
                         )}
                       />
                     </View>

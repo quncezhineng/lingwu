@@ -1,6 +1,6 @@
 import type { AgentArtifact } from "../../../packages/domain/src/agent";
 import { markdownExcerpt } from "./file-library";
-import type { BriefingIndexGroup, BriefingSymbolUpdate, IndexQuote } from "./market";
+import type { AlertKind, BriefingIndexGroup, BriefingSymbolUpdate, IndexQuote } from "./market";
 import { inferIndexGroup } from "./market";
 
 export const BRIEFING_INSIGHT_LIMIT = 3;
@@ -127,6 +127,42 @@ export function briefingWatchlistRows(
   rows: readonly BriefingSymbolUpdate[],
 ): BriefingSymbolUpdate[] {
   return [...rows].sort((a, b) => Math.abs(b.changePercent) - Math.abs(a.changePercent));
+}
+
+/** 带异动标记的简报标的（alert 必有值），用于首页「有异动的标的」分组。 */
+export type BriefingMover = BriefingSymbolUpdate & { alert: AlertKind };
+
+/**
+ * 有异动的标的：只保留带 alert 的简报标的，并按波动幅度降序。
+ * 无 alert 的（无显著变化）不属于「异动」，交给完整简报承载。
+ */
+export function briefingMovers(rows: readonly BriefingSymbolUpdate[]): BriefingMover[] {
+  return briefingWatchlistRows(rows).filter((row): row is BriefingMover => !!row.alert);
+}
+
+/* ------------------------------------------------------------------ *
+ * 今日聚焦（WK-00）：把首页内容从「拥挤的卡片」改为按标的/事件分组的三段
+ * ------------------------------------------------------------------ */
+
+/** 今日聚焦的三段：① 有异动的标的 ② 待我审批 ③ 临近事件日。 */
+export type TodayFocusKind = "movers" | "review" | "events";
+
+/** 三段在首页的固定顺序（与 PRD 一致）。 */
+export const TODAY_FOCUS_ORDER: readonly TodayFocusKind[] = ["movers", "review", "events"];
+
+export interface TodayFocusSection {
+  kind: TodayFocusKind;
+  count: number;
+}
+
+/**
+ * 按固定顺序返回非空的今日聚焦分组；空分组不返回。
+ * 这样「无异动时不渲染空分组」，WK-03/WK-04 到位后补上入参即可自动接上。
+ */
+export function todayFocusSections(counts: Record<TodayFocusKind, number>): TodayFocusSection[] {
+  return TODAY_FOCUS_ORDER.map((kind) => ({ kind, count: counts[kind] })).filter(
+    (section) => section.count > 0,
+  );
 }
 
 export interface BriefingRelationDetail {

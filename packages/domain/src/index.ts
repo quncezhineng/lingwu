@@ -314,6 +314,14 @@ export {
   normalizeChannelAvatar,
 } from "./channel.ts";
 export type { ComputerCommand, ComputerDirectory, ComputerSnapshot } from "./computer.ts";
+export type { DossierFields, DossierSource, DossierStage, SymbolDossier } from "./dossier.ts";
+export {
+  dossierFieldsSchema,
+  dossierSourceSchema,
+  dossierStageSchema,
+  symbolDossierSchema,
+} from "./dossier.ts";
+export type { Filing, FilingList } from "./filings.ts";
 export type {
   EventCandidateInput,
   EventDecision,

@@ -58,7 +58,19 @@ const LABELS: ReportLabels = {
     fiftyTwoWeekHigh: "52 周最高",
     fiftyTwoWeekLow: "52 周最低",
     currency: "币种",
+    volume: "成交量",
+    marketCap: "总市值",
+    income: "利润表",
+    fina_indicator: "财务指标",
+    revenue: "营业收入",
+    n_income: "净利润",
+    basic_eps: "每股收益",
+    roe: "净资产收益率",
+    debt_to_assets: "资产负债率",
+    netprofit_margin: "净利率",
   },
+  statementsAsOf: "数据截至 {date}",
+  unavailableHint: "数据源未覆盖这些指标，不影响其余数据。",
 };
 
 const REPORT_PAYLOAD = {
@@ -73,6 +85,47 @@ const REPORT_PAYLOAD = {
         previousClose: 347.7,
         changePercent: -1.1,
         volume: null,
+        // 服务端把 finance-db 的原始查询结果整体塞进 financials.statements；
+        // 报告页必须把它排成表格，而不是打印原始 JSON。
+        statements: {
+          source: "financedb",
+          asOf: "20260930",
+          datasets: [
+            {
+              dataset: "income",
+              rows: [
+                {
+                  ts_code: "300750.SZ",
+                  ann_date: "20261021",
+                  end_date: "20260930",
+                  revenue: "442137424000",
+                  n_income: "69498453000",
+                  basic_eps: "14.13",
+                },
+                {
+                  ts_code: "300750.SZ",
+                  ann_date: "20260725",
+                  end_date: "20260630",
+                  revenue: "276916580000",
+                  n_income: "47030638000",
+                  basic_eps: "9.51",
+                },
+              ],
+            },
+            {
+              dataset: "fina_indicator",
+              rows: [
+                {
+                  ts_code: "300750.SZ",
+                  end_date: "20260930",
+                  roe: "17.8263",
+                  debt_to_assets: "64.2304",
+                  netprofit_margin: "15.7187",
+                },
+              ],
+            },
+          ],
+        },
         unavailable: ["volume", "marketCap"],
       },
       news: [
@@ -134,7 +187,7 @@ test("报告页面：保留免责声明、来源链接、启发式标注与缺�
   assert.ok(html.includes("启发式区间估算，非 DCF 模型"));
   assert.ok(html.includes("https://example.com/a"));
   assert.ok(html.includes("不可用字段"));
-  assert.ok(html.includes("volume"));
+  assert.ok(html.includes("总市值"));
   assert.ok(html.includes("380"));
 });
 
@@ -159,6 +212,41 @@ test("报告页面：复制回 Agent 的 Markdown 随页面一起下发", () => 
   assert.ok(html.includes('id="agent-html-markdown"'));
   assert.ok(html.includes("# Apple Inc. (AAPL) research report"));
   assert.ok(html.includes("| 项目 | 数值 |"));
+});
+
+test("报告页面：财务明细排成报表，不再打印原始 JSON", () => {
+  const html = buildDocument();
+  // 报表名与指标名走本地化标题，报告期收敛为 YYYY-MM-DD。
+  assert.ok(html.includes("数据截至 2026-09-30"));
+  assert.ok(html.includes("利润表"));
+  assert.ok(html.includes("财务指标"));
+  assert.ok(html.includes("营业收入"));
+  assert.ok(html.includes("净利润"));
+  assert.ok(html.includes("2026-06-30"));
+  // 金额按语言量级收敛（英文 M / B），比例保留两位小数。
+  assert.ok(html.includes("442.14 B"));
+  assert.ok(html.includes("17.83%"));
+  // 原始查询结果整体不再作为字符串落到页面，也不泄露内部数据源名。
+  assert.equal(html.includes('{"asOf"'), false);
+  assert.equal(html.includes("financedb"), false);
+});
+
+test("报告页面：财务明细同步进「复制回 Agent」的 Markdown", () => {
+  const html = buildDocument();
+  assert.ok(html.includes("### 利润表"));
+  assert.ok(html.includes("### 财务指标"));
+  assert.ok(html.includes("> 数据截至 2026-09-30"));
+});
+
+test("报告页面：缺失字段换成可读标题并附带说明，不出现裸字段名", () => {
+  const html = buildDocument();
+  // volume / marketCap → 成交量 / 总市值，并给出「不影响其余数据」的说明。
+  assert.ok(html.includes("成交量、总市值"));
+  assert.ok(html.includes("数据源未覆盖这些指标，不影响其余数据。"));
+  assert.equal(html.includes("marketCap"), false);
+  // Markdown 侧同源，同样不落裸字段名。
+  const markdown = html.slice(html.indexOf('id="agent-html-markdown"'));
+  assert.ok(markdown.includes("成交量、总市值"));
 });
 
 test("报告页面：缺估值、缺新闻、缺同业时降级为空态而不是留死链", () => {

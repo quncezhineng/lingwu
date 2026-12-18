@@ -6,6 +6,7 @@ import chat from "./chat";
 import common from "./common";
 import computer from "./computer";
 import details from "./details";
+import dossier from "./dossier";
 import financials from "./financials";
 import markets from "./markets";
 import notes from "./notes";
@@ -40,6 +41,7 @@ export const zhHans = {
   ...notes,
   ...quotes,
   ...financials,
+  ...dossier,
   ...computer,
   ...threads,
   ...tools,

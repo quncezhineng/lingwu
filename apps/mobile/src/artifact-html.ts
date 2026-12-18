@@ -330,6 +330,15 @@ const TECHNICAL_KEYS = new Set([
   "date",
 ]);
 
+/**
+ * 读者不该看到的「内部状态位」：不是业务数据，原样打印（false / true / ✗）只会让人
+ * 以为字段坏了。记录与表格两处渲染都要剔除。
+ *
+ * 不并入 TECHNICAL_KEYS，是因为那份名单里的 title / date 在资讯类表格中是正常列，
+ * 表格渲染不能一并删掉；这里只放「纯粹给程序看」的状态标记。
+ */
+const HIDDEN_STATUS_KEYS = new Set(["stale"]);
+
 /** 数字列右对齐：纯数字 / 百分比 / 带常见单位的数值。 */
 function isNumeric(value: unknown): boolean {
   return (
@@ -340,7 +349,9 @@ function isNumeric(value: unknown): boolean {
 
 /** 表格：表头、斑马线已去除（改用细行线）、数值列右对齐，外层负责窄屏横向滚动。 */
 function renderTable(rows: Record<string, unknown>[]): string {
-  const keys = Array.from(new Set(rows.flatMap((row) => Object.keys(row))));
+  const keys = Array.from(new Set(rows.flatMap((row) => Object.keys(row)))).filter(
+    (key) => !HIDDEN_STATUS_KEYS.has(key),
+  );
   const numericKeys = new Set(
     keys.filter((key) => rows.every((row) => row[key] === undefined || isNumeric(row[key]))),
   );
@@ -359,6 +370,7 @@ function renderTable(rows: Record<string, unknown>[]): string {
 /** 键值明细：两列定义列表，带 1px 行分隔；数值行右对齐便于纵向比对。 */
 function renderKeyValue(value: Record<string, unknown>): string {
   return `<dl class="kv">${Object.entries(value)
+    .filter(([key]) => !HIDDEN_STATUS_KEYS.has(key))
     .map(
       ([key, item]) =>
         `<dt>${label(key)}</dt><dd${isNumeric(item) ? ' class="num"' : ""}>${renderCell(item)}</dd>`,
@@ -680,7 +692,9 @@ function pushSection(
     sections.push({ id: sectionId(key), title, value });
     return;
   }
-  const entries = Object.entries(value).filter(([childKey]) => !TECHNICAL_KEYS.has(childKey));
+  const entries = Object.entries(value).filter(
+    ([childKey]) => !TECHNICAL_KEYS.has(childKey) && !HIDDEN_STATUS_KEYS.has(childKey),
+  );
   const structured = entries.filter(([, item]) => !isShortScalar(item));
   const meta = entries.filter(([, item]) => isShortScalar(item));
 
@@ -729,6 +743,7 @@ function splitGeneric(artifact: AgentArtifact): {
   const data = stripDuplicateTitle(artifact.data, artifact.title);
   for (const [key, value] of Object.entries(data)) {
     if (TECHNICAL_KEYS.has(key) || INSIGHT_SECTION_KEYS.has(key)) continue;
+    if (HIDDEN_STATUS_KEYS.has(key)) continue;
     // 产物摘要已在正文顶部单独成节，data 里的同名字段不再重复一遍。
     if (key === "summary" && artifact.summary.trim()) continue;
     if (isMetric(value) && !CONTENT_KEYS.has(key)) {

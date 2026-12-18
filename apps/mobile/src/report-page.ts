@@ -27,6 +27,11 @@ import {
   statCard,
   statRow,
 } from "./agent-html.ts";
+import {
+  formatStatementValue,
+  parseStatements,
+  statementDatasetBase,
+} from "./financial-statements.ts";
 import { activeLocaleTag, formatTemplate } from "./i18n/translate.ts";
 import type { ResearchReport } from "./research.ts";
 
@@ -95,6 +100,18 @@ export interface ReportLabels {
 
   /** 财务字段的本地化标题：字段名 → 展示名；缺省回退到原始字段名。 */
   financialLabels?: Record<string, string>;
+  /** 财务明细的「数据截至 {date}」文案；缺省时不渲染这行说明。 */
+  statementsAsOf?: string;
+  /** 「本次未取到的字段」的补充说明；缺省时不渲染这行。 */
+  unavailableHint?: string;
+}
+
+/**
+ * 「本次未取到的字段」清单：把字段名换成可读标题（总市值 / 市盈率 …），
+ * 未登记的字段回退原始名，避免报告里出现裸字段名。
+ */
+function missingFieldLabel(report: ResearchReport, labels: ReportLabels): string {
+  return report.unavailable.map((field) => labels.financialLabels?.[field] ?? field).join("、");
 }
 
 function formatNumber(value: number | undefined): string {
@@ -126,10 +143,13 @@ function metaItem(icon: string, text: string): string {
   return `<span class="report-meta-item">${icon}<span>${escapeHtml(text)}</span></span>`;
 }
 
-/** 财务字段 → 「标签 / 数值」行；跳过 null 与内部标记字段。 */
+/** 财务字段 → 「标签 / 数值」行；跳过 null、内部标记字段与嵌套的财务明细。 */
 function financialRows(report: ResearchReport, labels: ReportLabels) {
   return Object.entries(report.financials)
-    .filter(([key, value]) => key !== "unavailable" && value !== null && value !== undefined)
+    .filter(
+      ([key, value]) =>
+        key !== "unavailable" && key !== "statements" && value !== null && value !== undefined,
+    )
     .map(([key, value]) => ({
       key,
       label: labels.financialLabels?.[key] ?? key,
@@ -140,6 +160,106 @@ function financialRows(report: ResearchReport, labels: ReportLabels) {
             ? value
             : JSON.stringify(value),
     }));
+}
+
+/** 财务明细的归一化表格：指标行 × 报告期列。 */
+interface StatementTable {
+  title: string;
+  periods: string[];
+  rows: { label: string; cells: string[] }[];
+}
+
+/**
+ * 把研报 `financials.statements` 排成可读表格，替代直接渲染原始 JSON。
+ *
+ * 指标行按首次出现顺序取并集，港美股长表（各期指标不一致）也能对齐到同一张表；
+ * 缺值格保留「—」，不补数字。
+ */
+function statementsView(
+  report: ResearchReport,
+  labels: ReportLabels,
+  locale: string,
+): { asOf: string; tables: StatementTable[] } | undefined {
+  const view = parseStatements(report.financials);
+  if (!view) return undefined;
+  const dict = labels.financialLabels;
+  const tables = view.datasets.map((dataset) => {
+    const metricKeys: string[] = [];
+    for (const period of dataset.periods) {
+      for (const item of period.items) {
+        if (!metricKeys.includes(item.key)) metricKeys.push(item.key);
+      }
+    }
+    return {
+      title: dict?.[statementDatasetBase(dataset.dataset)] ?? dataset.dataset,
+      periods: dataset.periods.map((period) => period.date || "—"),
+      rows: metricKeys.map((metricKey) => {
+        const first = dataset.periods
+          .flatMap((period) => period.items)
+          .find((item) => item.key === metricKey);
+        return {
+          label: first?.indicator ?? dict?.[metricKey] ?? metricKey,
+          cells: dataset.periods.map((period) => {
+            const item = period.items.find((entry) => entry.key === metricKey);
+            return item ? formatStatementValue(item, locale) : "—";
+          }),
+        };
+      }),
+    };
+  });
+  return { asOf: view.asOf, tables };
+}
+
+/** 财务明细的 HTML：每张报表一个「指标 × 报告期」表格。 */
+function statementTablesHtml(
+  statements: { asOf: string; tables: StatementTable[] },
+  labels: ReportLabels,
+): string {
+  const note = labels.statementsAsOf
+    ? `<p class="muted">${escapeHtml(
+        formatTemplate(labels.statementsAsOf, { date: statements.asOf }),
+      )}</p>`
+    : "";
+  const tables = statements.tables
+    .map((table) =>
+      dataTable({
+        head: [
+          { label: table.title },
+          ...table.periods.map((period) => ({ label: period, numeric: true })),
+        ],
+        rows: table.rows.map((row) => [
+          `<span class="mono strong">${escapeHtml(row.label)}</span>`,
+          ...row.cells.map((cell) => escapeHtml(cell)),
+        ]),
+        empty: table.title,
+      }),
+    )
+    .join('<div style="height:10px"></div>');
+  return `<div class="statement-block">${note}${tables}</div>`;
+}
+
+/** 财务明细的 Markdown：与 HTML 同源，供「复制回 Agent」时带上完整口径。 */
+function statementTablesMarkdown(
+  statements: { asOf: string; tables: StatementTable[] },
+  labels: ReportLabels,
+): string {
+  const lines: string[] = [];
+  if (labels.statementsAsOf) {
+    lines.push(`> ${formatTemplate(labels.statementsAsOf, { date: statements.asOf })}`, "");
+  }
+  for (const table of statements.tables) {
+    lines.push(
+      `### ${table.title}`,
+      "",
+      `| ${labels.fieldColumn} | ${table.periods.join(" | ")} |`,
+      `| ${Array.from({ length: table.periods.length + 1 }, () => "---").join(" | ")} |`,
+    );
+    for (const row of table.rows) {
+      lines.push(`| ${row.label} | ${row.cells.join(" | ")} |`);
+    }
+    lines.push("");
+  }
+  return lines.join("\n").trimEnd();
 }
 
 /** 估值区间轴：横向带 + 中值刻度 + 当前价标记；纯 SVG，不引图表库。 */
@@ -299,18 +419,19 @@ function reportMarkdown(report: ResearchReport, labels: ReportLabels, stamp: str
   }
 
   const financials = financialRows(report, labels);
-  if (financials.length) {
-    lines.push(
-      "",
-      `## ${labels.financials}`,
-      "",
-      `| ${labels.fieldColumn} | ${labels.valueColumn} |`,
-      "| --- | --- |",
-    );
-    for (const row of financials) lines.push(`| ${row.label} | ${row.value} |`);
+  const statements = statementsView(report, labels, activeLocaleTag());
+  if (financials.length || statements) {
+    lines.push("", `## ${labels.financials}`, "");
+    if (financials.length) {
+      lines.push(`| ${labels.fieldColumn} | ${labels.valueColumn} |`, "| --- | --- |");
+      for (const row of financials) lines.push(`| ${row.label} | ${row.value} |`);
+      lines.push("");
+    }
+    if (statements) lines.push(statementTablesMarkdown(statements, labels));
   }
   if (report.unavailable.length) {
-    lines.push("", `${labels.unavailable}: ${report.unavailable.join(", ")}`);
+    lines.push("", `${labels.unavailable}：${missingFieldLabel(report, labels)}`);
+    if (labels.unavailableHint) lines.push(labels.unavailableHint);
   }
 
   if (report.valuation) {
@@ -470,7 +591,8 @@ ${report.id ? metaItem(icons.hash, report.id) : ""}
   ];
 
   const financials = financialRows(report, labels);
-  if (financials.length || report.unavailable.length) {
+  const statements = statementsView(report, labels, locale);
+  if (financials.length || statements || report.unavailable.length) {
     toc.push({ id: "financials", label: labels.financials });
     const table = financials.length
       ? `<div class="table-wrap"><table class="kv"><tbody>${financials
@@ -482,17 +604,22 @@ ${report.id ? metaItem(icons.hash, report.id) : ""}
           )
           .join("")}</tbody></table></div>`
       : `<div class="empty">—</div>`;
+    const details = statements ? statementTablesHtml(statements, labels) : "";
     const missing = report.unavailable.length
-      ? `<div class="card-note">${escapeHtml(labels.unavailable)}：${escapeHtml(
-          report.unavailable.join("、"),
-        )}</div>`
+      ? `<div class="card-note"><span class="strong">${escapeHtml(
+          labels.unavailable,
+        )}</span> · ${escapeHtml(missingFieldLabel(report, labels))}${
+          labels.unavailableHint
+            ? `<div class="muted" style="margin-top:2px">${escapeHtml(labels.unavailableHint)}</div>`
+            : ""
+        }</div>`
       : "";
     sections.push(
       card({
         id: "financials",
         title: labels.financials,
         badge: `${financials.length}`,
-        body: `${table}${missing}`,
+        body: `${table}${details}${missing}`,
       }),
     );
   }

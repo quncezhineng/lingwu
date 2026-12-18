@@ -56,10 +56,12 @@ import {
 } from "./conversation-history.ts";
 import type { Store } from "./db.ts";
 import { aguiRoutes } from "./engine/agui-routes.ts";
+import { announcementRoutes } from "./engine/announcement-routes.ts";
 import { auditRoutes } from "./engine/audit-routes.ts";
 import { loadBuiltinSkills } from "./engine/bot-skills.ts";
 import { briefingRoutes } from "./engine/briefing-routes.ts";
 import { listChannelMessages, runChannelChat } from "./engine/channel-chat.ts";
+import { dossierRoutes } from "./engine/dossier-routes.ts";
 import { financialRoutes } from "./engine/financial-routes.ts";
 import { investorRoutes } from "./engine/investor-routes.ts";
 import { marketRoutes } from "./engine/market-routes.ts";
@@ -1379,6 +1381,8 @@ export async function createApp(
   app.route("/api/investor", investorRoutes(agent));
   app.route("/api/audit", auditRoutes(agent));
   app.route("/api/financials", financialRoutes(agent));
+  app.route("/api/announcements", announcementRoutes(agent));
+  app.route("/api/dossiers", dossierRoutes(agent));
   app.route("/api/market", marketRoutes(agent));
   // 常驻技能只读接口：生效清单、平台策略、常驻段预览（灰度关闭时整组 404）。
   app.route("/api", skillRoutes({ db, config }));

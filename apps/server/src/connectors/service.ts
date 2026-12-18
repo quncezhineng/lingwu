@@ -23,6 +23,9 @@ const GITHUB_RE = /^(?:ghp_|gho_|github_pat_)[A-Za-z0-9_]{16,220}$/;
 const HITHINK_RE = /^[A-Za-z0-9+/=_.-]{8,256}$/;
 const EMAIL_RE = /^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,24}$/;
 const CODE_RE = /^[A-Za-z0-9][A-Za-z0-9+/=_.\-@#$%]{7,127}$/;
+/** 企业信息类数据源（天眼查 / 企查查 / 东方财富妙想）的 Key 由各平台签发、格式不公开，
+ *  只挡空白与控制字符，避免把合法的长 Key 误判为格式错误。 */
+const VENDOR_KEY_RE = /^[A-Za-z0-9+/=_.:-]{8,512}$/;
 
 /** 单条连接最多记多少个工具。多域连接（同花顺）一个 Key 就覆盖上百个工具。 */
 const TOOL_LIMIT = 24;
@@ -121,11 +124,12 @@ export function missingConfig(entry: CatalogEntry, config: Config): string[] {
 /**
  * 目录里的端点是写死的官方地址；`url` 模式的地址由用户粘贴，必须按 DNS 结果再拦一次内网。
  */
-function openMcp(deps: Deps, endpoint: string, token: string, auth: McpAuth) {
+function openMcp(deps: Deps, endpoint: string, token: string, auth: McpAuth, headerName?: string) {
   return mcpSession(endpoint, token, auth, deps.fetcher, {
     allowPrivate: deps.config.allowPrivateOutboundUrls,
     verifyDns: auth === "url",
     resolve: deps.resolveHost,
+    headerName,
   });
 }
 
@@ -134,6 +138,11 @@ function authMode(entry: CatalogEntry): McpAuth {
   if (entry.transport === "mcp-header") return "header";
   if (entry.transport === "mcp-url") return "url";
   return "query";
+}
+
+/** `mcp-multi` 的多域共用鉴权方式，缺省按 `x-api-key`；企查查等按 Bearer 授权。 */
+function multiAuth(entry: CatalogEntry): McpAuth {
+  return entry.authScheme === "bearer" ? "bearer" : "header";
 }
 
 const OVERLAP =
@@ -260,6 +269,17 @@ function requireToken(entry: CatalogEntry, token: string) {
       throw new AppError("API Key 格式不正确。请到 fuyao.aicubes.cn/admin 复制完整的 Key。");
     return;
   }
+  if (
+    entry.slug === "tianyancha" ||
+    entry.slug === "qcc" ||
+    entry.slug === "eastmoney" ||
+    entry.slug === "xinhua-finance" ||
+    entry.slug === "sina-finance"
+  ) {
+    if (!VENDOR_KEY_RE.test(token))
+      throw new AppError(`API Key 格式不正确。请到 ${entry.name} 控制台复制完整的 Key。`);
+    return;
+  }
   if (entry.auth === "token" && !TOKEN_RE.test(token))
     throw new AppError("MCP key 格式不正确。请到 tushare.pro 个人中心 → MCP Server 复制完整 key。");
   if (entry.auth === "api_key" && !API_KEY_RE.test(token))
@@ -303,7 +323,13 @@ async function connectReady(deps: Deps, owner: string, entry: CatalogEntry, inpu
   ) {
     const token = (input.token ?? "").trim();
     requireToken(entry, token);
-    const session = await openMcp(deps, entry.endpoint ?? "", token, authMode(entry));
+    const session = await openMcp(
+      deps,
+      entry.endpoint ?? "",
+      token,
+      authMode(entry),
+      entry.headerName,
+    );
     const tools = (await session.tools()).filter((tool) => !overlapsBuiltin(entry.slug, tool.name));
     if (entry.slug === "tushare" && tools.some((tool) => tool.name === "trade_cal"))
       await session.call("trade_cal", {
@@ -326,7 +352,7 @@ async function connectReady(deps: Deps, owner: string, entry: CatalogEntry, inpu
     let firstError: unknown = null;
     for (const endpoint of endpoints) {
       try {
-        const session = await openMcp(deps, endpoint, token, "header");
+        const session = await openMcp(deps, endpoint, token, multiAuth(entry), entry.headerName);
         for (const tool of await session.tools()) {
           // 同名工具只在第一个域里记一次，路由保持先到先得。
           if (routes[tool.name] || overlapsBuiltin(entry.slug, tool.name)) continue;
@@ -469,12 +495,16 @@ export function selectedConnectorGuidance(input: {
   );
 }
 
+/** 工具结果回给调用方的默认上限：给模型看，控制在上下文预算内。 */
+const RESULT_MAX_CHARS = 6000;
+
 export async function invokeConnection(
   deps: Deps,
   owner: string,
   slug: string,
   tool?: string,
   args: Record<string, unknown> = {},
+  options: { maxChars?: number } = {},
 ): Promise<unknown> {
   const entry = connectorBySlug(slug);
   if (!entry) return { error: "没有这个连接" };
@@ -490,10 +520,18 @@ export async function invokeConnection(
       note: "Required arguments are marked with !, for example thscode:string!, report:string. Pass every required argument in arguments before calling the tool.",
     };
   try {
-    const text = await dispatch(scoped, entry, open(deps.config, saved), tool, clean, saved.routes);
+    const text = await dispatch(
+      scoped,
+      entry,
+      open(deps.config, saved),
+      tool,
+      clean,
+      saved.routes,
+      options,
+    );
     // 成功调用一次即计入「连接器使用次数」（全局累计，供市场卡片展示）。
     await recordConnectorUsage(deps.db, slug);
-    return { slug, tool, result: text.slice(0, 6000) };
+    return { slug, tool, result: text.slice(0, options.maxChars ?? RESULT_MAX_CHARS) };
   } catch (error) {
     const secret = open(deps.config, saved);
     const message = error instanceof Error ? error.message : "工具调用失败";
@@ -547,7 +585,7 @@ async function refreshToolParams(
   let token = secret.token ?? "";
   if (entry.transport === "mcp-multi") {
     endpoint = saved.routes?.[tool] ?? "";
-    auth = "header";
+    auth = multiAuth(entry);
   } else if (entry.transport === "mcp-url") {
     endpoint = secret.url ?? "";
     auth = "url";
@@ -604,14 +642,21 @@ async function dispatch(
   tool: string,
   args: Record<string, unknown>,
   routes?: Record<string, string>,
+  options: { maxChars?: number } = {},
 ): Promise<string> {
   if (
     entry.transport === "mcp-query" ||
     entry.transport === "mcp-bearer" ||
     entry.transport === "mcp-header"
   ) {
-    const session = await openMcp(deps, entry.endpoint ?? "", secret.token ?? "", authMode(entry));
-    return session.call(tool, args);
+    const session = await openMcp(
+      deps,
+      entry.endpoint ?? "",
+      secret.token ?? "",
+      authMode(entry),
+      entry.headerName,
+    );
+    return session.call(tool, args, options);
   }
   if (entry.transport === "mcp-multi") {
     const endpoint = routes?.[tool];
@@ -620,12 +665,18 @@ async function dispatch(
         `这条连接里没有 ${tool}。不带 tool 再调一次可以看到当前可用的工具清单。`,
         400,
       );
-    const session = await openMcp(deps, endpoint, secret.token ?? "", "header");
-    return session.call(tool, args);
+    const session = await openMcp(
+      deps,
+      endpoint,
+      secret.token ?? "",
+      multiAuth(entry),
+      entry.headerName,
+    );
+    return session.call(tool, args, options);
   }
   if (entry.transport === "mcp-url") {
     const session = await openMcp(deps, secret.url ?? "", "", "url");
-    return session.call(tool, args);
+    return session.call(tool, args, options);
   }
   if (entry.transport === "fmp") return fmpCall(deps, secret.token ?? "", tool, args);
   if (entry.transport === "mail") return mailCall(entry, secret, tool, args);

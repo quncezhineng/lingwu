@@ -41,7 +41,18 @@ import {
   useNotesState,
 } from "./notes";
 import { localizedSymbolName } from "./symbol-names";
-import { Button, Chip, colors, DisclaimerNote, ErrorNotice, Sheet, s } from "./ui";
+import {
+  Button,
+  Chip,
+  colors,
+  DisclaimerNote,
+  ErrorNotice,
+  radius,
+  SectionHeading,
+  Sheet,
+  s,
+  space,
+} from "./ui";
 import { useWorkspace } from "./workspace";
 
 const TYPE_LABEL: Record<NoteType, TranslationKey> = {
@@ -1022,95 +1033,107 @@ export function SymbolNotesSection({
     : symbolNotes;
 
   return (
-    <View style={{ gap: 10 }}>
-      <View style={[s.between, { flexWrap: "wrap", gap: 10, minHeight: 34 }]}>
-        <Text style={{ fontSize: 14, lineHeight: 20, fontWeight: "600", color: colors.text }}>
-          {t("notes.symbolNotesTitle")}
-        </Text>
-        <View style={[s.row, { gap: 10 }]}>
-          <Button
-            small
-            icon={Plus}
-            hitSlop={6}
-            style={{ minHeight: 44 }}
-            onPress={() => setEditorOpen(true)}
+    <View>
+      {/* 模块标题统一走 SectionHeading（16/24），与价格提醒 / 近期新闻 / 研究报告同档 */}
+      <SectionHeading
+        title={t("notes.symbolNotesTitle")}
+        actions={
+          <View style={[s.row, { gap: space.tight }]}>
+            <Button
+              small
+              icon={Plus}
+              hitSlop={6}
+              style={{ minHeight: 44 }}
+              onPress={() => setEditorOpen(true)}
+            >
+              {t("notes.writeNote")}
+            </Button>
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => setAllOpen(true)}
+              style={{ minHeight: 44, justifyContent: "center" }}
+            >
+              <Text style={[s.small, { color: colors.primaryStrong, fontWeight: "600" }]}>
+                {t("notes.viewAll")}
+              </Text>
+            </Pressable>
+          </View>
+        }
+      />
+      <View style={{ gap: space.tight }}>
+        {state.status === "loading" && symbolNotes.length === 0 ? (
+          <View style={{ gap: space.xs }}>
+            {[0, 1].map((index) => (
+              <View
+                key={index}
+                style={{
+                  height: 64,
+                  borderRadius: radius.medium,
+                  backgroundColor: colors.surface,
+                  borderWidth: 1,
+                  borderColor: colors.line,
+                }}
+              />
+            ))}
+          </View>
+        ) : symbolNotes.length ? (
+          symbolNotes
+            .slice(0, 3)
+            .map((note) => (
+              <NoteCard key={note.id} note={note} compact onPress={() => setDetail(note)} />
+            ))
+        ) : (
+          /* 空态与其他板块一致：浅底面板承载说明文字，而不是几行裸文本 */
+          <View
+            style={{
+              gap: space.sm,
+              padding: space.md,
+              borderRadius: radius.medium,
+              borderWidth: 1,
+              borderColor: colors.line,
+              backgroundColor: colors.surface,
+            }}
           >
-            {t("notes.writeNote")}
-          </Button>
-          <Pressable
-            accessibilityRole="button"
-            onPress={() => setAllOpen(true)}
-            style={{ minHeight: 44, justifyContent: "center" }}
-          >
-            <Text style={[s.small, { color: colors.primaryStrong, fontWeight: "600" }]}>
-              {t("notes.viewAll")}
+            <Text style={s.small}>{t("notes.symbolNotesEmpty")}</Text>
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => setEditorOpen(true)}
+              style={{ minHeight: 44, justifyContent: "center" }}
+            >
+              <Text style={[s.small, { color: colors.primaryStrong, fontWeight: "600" }]}>
+                {t("notes.writeFirst")}
+              </Text>
+            </Pressable>
+          </View>
+        )}
+
+        {theses.length > 0 && (
+          <View style={[s.row, { gap: space.xs, flexWrap: "wrap" }]}>
+            <Text style={[s.small, { fontWeight: "600", color: colors.text }]}>
+              {t("notes.thesisCount", { count: theses.length })}
             </Text>
-          </Pressable>
-        </View>
+            {counts.VALIDATED > 0 && (
+              <Chip>
+                {t("notes.statusValid")} {counts.VALIDATED}
+              </Chip>
+            )}
+            {counts.ACTIVE > 0 && (
+              <Chip>
+                {t("notes.statusPending")} {counts.ACTIVE}
+              </Chip>
+            )}
+            <Pressable
+              accessibilityRole="button"
+              onPress={onOpenTheses}
+              style={{ minHeight: 44, justifyContent: "center" }}
+            >
+              <Text style={[s.small, { color: colors.primaryStrong, fontWeight: "600" }]}>
+                {t("notes.viewThesis")}
+              </Text>
+            </Pressable>
+          </View>
+        )}
       </View>
-
-      {state.status === "loading" && symbolNotes.length === 0 ? (
-        <View style={{ gap: 8 }}>
-          {[0, 1].map((index) => (
-            <View
-              key={index}
-              style={{
-                height: 64,
-                borderRadius: 14,
-                backgroundColor: colors.surface,
-                borderWidth: 1,
-                borderColor: colors.line,
-              }}
-            />
-          ))}
-        </View>
-      ) : symbolNotes.length ? (
-        symbolNotes
-          .slice(0, 3)
-          .map((note) => (
-            <NoteCard key={note.id} note={note} compact onPress={() => setDetail(note)} />
-          ))
-      ) : (
-        <View style={{ gap: 6 }}>
-          <Text style={s.muted}>{t("notes.symbolNotesEmpty")}</Text>
-          <Pressable
-            accessibilityRole="button"
-            onPress={() => setEditorOpen(true)}
-            style={{ minHeight: 44, justifyContent: "center" }}
-          >
-            <Text style={[s.small, { color: colors.primaryStrong, fontWeight: "600" }]}>
-              {t("notes.writeFirst")}
-            </Text>
-          </Pressable>
-        </View>
-      )}
-
-      {theses.length > 0 && (
-        <View style={[s.row, { gap: 8, flexWrap: "wrap", marginTop: 4 }]}>
-          <Text style={[s.small, { fontWeight: "600", color: colors.text }]}>
-            {t("notes.thesisCount", { count: theses.length })}
-          </Text>
-          {counts.VALIDATED > 0 && (
-            <Chip>
-              {t("notes.statusValid")} {counts.VALIDATED}
-            </Chip>
-          )}
-          {counts.ACTIVE > 0 && (
-            <Chip>
-              {t("notes.statusPending")} {counts.ACTIVE}
-            </Chip>
-          )}
-          <Pressable
-            accessibilityRole="button"
-            onPress={onOpenTheses}
-            style={{ minHeight: 44, justifyContent: "center" }}
-          >
-            <Text style={[s.small, { color: colors.primaryStrong, fontWeight: "600" }]}>
-              {t("notes.viewThesis")}
-            </Text>
-          </Pressable>
-        </View>
-      )}
 
       {editorOpen && (
         <NoteEditorSheet

@@ -36,6 +36,10 @@ export type CatalogEntry = {
   endpoint?: string;
   /** `mcp-multi` 专用：共用同一个 Key 的全部端点，连接时逐个拉工具清单。 */
   endpoints?: readonly string[];
+  /** `mcp-header` 专用：API Key 放在哪个请求头，缺省 `x-api-key`（东方财富妙想用 `em_api_key`）。 */
+  headerName?: string;
+  /** `mcp-multi` 专用：多个端点共用的鉴权方式，缺省 `header`（x-api-key）；企查查按 Bearer 授权。 */
+  authScheme?: "header" | "bearer";
   hint: string;
   docsUrl?: string;
   mailDomains?: readonly string[];
@@ -162,6 +166,86 @@ export const APP_CONNECTORS: readonly CatalogEntry[] = [
     hint: "打开 fuyao.aicubes.cn/admin 创建 API Key 后粘贴。八个数据域共用这一个 Key，只放在请求头里。",
     docsUrl: "https://github.com/Hithink-Tech-Org/Financial-API",
     sort: 19,
+  },
+  {
+    slug: "tianyancha",
+    name: "天眼查",
+    summary:
+      "天眼查官方企业数据 MCP。查工商登记、股东与集团关系、司法风险、知识产权、经营数据与历史变更；只读。",
+    category: "research-data",
+    featured: true,
+    auth: "api_key",
+    transport: "mcp-header",
+    endpoint: "https://mcp.tianyancha.com/v1",
+    headerName: "Authorization",
+    hint: "打开 ai.tianyancha.com 个人中心 → API Key，复制密钥后粘贴。密钥只放在请求头里。",
+    docsUrl: "https://ai.tianyancha.com/guide",
+    sort: 23,
+  },
+  {
+    slug: "qcc",
+    name: "企查查",
+    summary:
+      "企查查官方企业数据 MCP。一个 Key 打通工商、司法风险、知识产权、经营、董监高等五个数据域；只读。",
+    category: "research-data",
+    featured: true,
+    auth: "api_key",
+    transport: "mcp-multi",
+    authScheme: "bearer",
+    endpoint: "https://agent.qcc.com/mcp/company/stream",
+    endpoints: [
+      "https://agent.qcc.com/mcp/company/stream",
+      "https://agent.qcc.com/mcp/risk/stream",
+      "https://agent.qcc.com/mcp/ipr/stream",
+      "https://agent.qcc.com/mcp/operation/stream",
+      "https://agent.qcc.com/mcp/executive/stream",
+    ],
+    hint: "打开 agent.qcc.com 接入指南复制 API Key 后粘贴。五个数据域共用这一个 Key，只放在请求头里。",
+    docsUrl: "https://agent.qcc.com/guide",
+    sort: 24,
+  },
+  {
+    slug: "eastmoney",
+    name: "东方财富妙想",
+    summary:
+      "东方财富妙想官方 MCP。提供股票、基金、债券、指数板块与宏观产业数据，以及公告、研报和新闻检索。",
+    category: "research-data",
+    featured: true,
+    auth: "api_key",
+    transport: "mcp-header",
+    endpoint: "https://mxapi.eastmoney.com/mxds/mcp",
+    headerName: "em_api_key",
+    hint: "到东方财富妙想 Skills 官网（ai.eastmoney.com/skills）领取 API Key 后粘贴。Key 只放在请求头里。",
+    docsUrl: "https://github.com/ai-eastmoney/EastmoneyMCP",
+    sort: 25,
+  },
+  {
+    slug: "xinhua-finance",
+    name: "新华财经",
+    summary:
+      "新华财经官方 MCP（资讯公告政策服务）。提供上市公司公告、财经新闻与政策信息的检索；只读。",
+    category: "research-data",
+    featured: true,
+    auth: "api_key",
+    transport: "mcp-bearer",
+    endpoint: "https://mcp.cnfic.com.cn/mcp-servers/xhcj-mcp-announcements-news-policy",
+    hint: "在 mcp.cnfic.com.cn（新华财经 MCP 服务矩阵）申领 API Key 后粘贴。Key 以 Bearer 方式放在请求头里。",
+    sort: 26,
+  },
+  {
+    slug: "sina-finance",
+    name: "新浪财经智研",
+    summary:
+      "新浪财经智研平台 MCP。以语义化接口提供行情、财务、公告、新闻、研报等金融数据；只读，请遵守其非商用条款。",
+    category: "research-data",
+    featured: true,
+    auth: "api_key",
+    transport: "mcp-header",
+    endpoint: "https://mcp.finance.sina.com.cn/mcp-http",
+    headerName: "X-Auth-Token",
+    hint: "在 zyhub.finance.sina.cn 注册并申请 API Key 后粘贴。Key 放在 X-Auth-Token 请求头里。",
+    docsUrl: "https://zyhub.finance.sina.cn/help/mcp",
+    sort: 27,
   },
   {
     slug: "dingtalk",
