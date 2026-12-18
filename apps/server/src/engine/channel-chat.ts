@@ -20,6 +20,7 @@ import {
 import { goalsEnabled } from "../../../../packages/domain/src/features.ts";
 import { calendarRangeSchema } from "../../../../packages/domain/src/index.ts";
 import type { MarketDataService } from "../../../../packages/integrations/src/market-data.ts";
+import { agentMailInstructions, createAgentMailTools } from "../agent-mail/tools.ts";
 import { agentIdForThread, agentModelForThread, type PersistedAgentSpace } from "../agent-space.ts";
 import type { BrowserService } from "../browser.ts";
 import type { ChannelMirrorReply, ChannelMirrorTurn } from "../channel-mirror.ts";
@@ -1385,6 +1386,27 @@ export async function runChannelChat(
             )}`
           : "No long-term memory was preloaded this turn to save context. Call recall_memory when earlier saved context may matter.";
       const useTools = mode === "reply" || mode === "work";
+      const mailService = deps.service?.agentMail;
+      const channelMailTool = <S extends z.ZodType>(
+        name: string,
+        description: string,
+        parameters: S,
+        execute: (args: z.output<S>) => Promise<unknown>,
+      ) =>
+        defineTool({
+          name,
+          description,
+          parameters,
+          execute: async (args) => {
+            signal.throwIfAborted();
+            try {
+              return await execute(parameters.parse(args));
+            } catch (error) {
+              signal.throwIfAborted();
+              return { error: error instanceof Error ? error.message : "Agent mail tool failed" };
+            }
+          },
+        });
       const tools = useTools
         ? [
             ...channelMemberTools(
@@ -1415,6 +1437,12 @@ export async function runChannelChat(
                 };
               },
             ),
+            ...(mailService?.enabled
+              ? createAgentMailTools(
+                  { service: mailService, owner, agentId: member.id },
+                  channelMailTool,
+                )
+              : []),
             defineTool({
               name: "use_connection",
               description:
@@ -1501,6 +1529,7 @@ export async function runChannelChat(
         channel.instructions?.trim()
           ? `Channel standing instructions: ${channel.instructions.trim()}`
           : "",
+        mailService?.enabled ? agentMailInstructions() : "",
       ]
         .filter(Boolean)
         .join("\n");

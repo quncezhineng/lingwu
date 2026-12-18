@@ -1,5 +1,6 @@
 import type { TranslationKey } from "../en";
 import agent from "./agent";
+import agentMail from "./agentMail";
 import app from "./app";
 import channels from "./channels";
 import chat from "./chat";
@@ -46,6 +47,7 @@ export const zhHans = {
   ...threads,
   ...tools,
   ...channels,
+  ...agentMail,
 } satisfies Record<TranslationKey, string>;
 
 export default zhHans;

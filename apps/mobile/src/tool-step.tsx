@@ -14,12 +14,14 @@ import {
   CircleDollarSign,
   Globe2,
   type IconComponent,
+  Inbox,
   ListChecks,
   Mail,
   Monitor,
   Search,
   Send,
   Target,
+  Trash2,
   X,
 } from "./icons";
 import { colors } from "./ui";
@@ -34,6 +36,13 @@ const toolIcons: Record<string, IconComponent> = {
   search_web: Search,
   search_mail: Mail,
   read_mail_thread: Mail,
+  mail_list: Inbox,
+  mail_read: Mail,
+  mail_search: Search,
+  mail_draft_reply: Mail,
+  mail_send: Send,
+  mail_forward: Send,
+  mail_move_to_trash: Trash2,
   browse_web: Globe2,
   use_desktop: Monitor,
   present_choices: ListChecks,
@@ -116,6 +125,16 @@ function mailSubject(value: unknown): string {
   return isRecord(message) && typeof message.subject === "string" ? message.subject : "";
 }
 
+function agentMailSubject(value: unknown): string {
+  const parsed = parseResult(value);
+  if (!isRecord(parsed)) return "";
+  if (typeof parsed.subject === "string") return parsed.subject;
+  if (isRecord(parsed.thread) && typeof parsed.thread.subject === "string") {
+    return parsed.thread.subject;
+  }
+  return "";
+}
+
 function resultError(value: unknown): string {
   const parsed = parseResult(value);
   return isRecord(parsed) && typeof parsed.error === "string" ? parsed.error : "";
@@ -138,6 +157,38 @@ function toolTitle(tool: string, args: ToolArguments, result: unknown, t: Transl
         ? t("tools.toolStepReadEmailSubject", { subject: clip(subject) })
         : t("tools.toolStepReadEmail");
     }
+    case "mail_list":
+      return t("tools.toolStepAgentMailList");
+    case "mail_read": {
+      const subject = agentMailSubject(result);
+      return subject
+        ? t("tools.toolStepAgentMailReadSubject", { subject: clip(subject) })
+        : t("tools.toolStepAgentMailRead");
+    }
+    case "mail_search":
+      return query
+        ? t("tools.toolStepAgentMailSearchFor", { query: clip(query) })
+        : t("tools.toolStepAgentMailSearch");
+    case "mail_draft_reply": {
+      const subject = agentMailSubject(result);
+      return subject
+        ? t("tools.toolStepAgentMailDraftReplySubject", { subject: clip(subject) })
+        : t("tools.toolStepAgentMailDraftReply");
+    }
+    case "mail_send": {
+      const subject = textArgument(args, "subject") || agentMailSubject(result);
+      return subject
+        ? t("tools.toolStepAgentMailSendSubject", { subject: clip(subject) })
+        : t("tools.toolStepAgentMailSend");
+    }
+    case "mail_forward": {
+      const subject = agentMailSubject(result);
+      return subject
+        ? t("tools.toolStepAgentMailForwardSubject", { subject: clip(subject) })
+        : t("tools.toolStepAgentMailForward");
+    }
+    case "mail_move_to_trash":
+      return t("tools.toolStepAgentMailTrash");
     case "browse_web": {
       const title = resultTitle(result);
       if (title) return t("tools.toolStepBrowsePage", { title: clip(title) });

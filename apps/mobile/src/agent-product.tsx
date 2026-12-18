@@ -15,6 +15,7 @@ import { AccountScreen } from "./account";
 import { AccountAvatar } from "./account-avatar";
 import { AgentFloatingHeader, floatingHeaderClearance } from "./agent-floating-header";
 import { agentLayout } from "./agent-layout";
+import { AgentMailHubScreen } from "./agent-mail-hub";
 import { AgentOnboarding } from "./agent-onboarding";
 import { AgentOrb } from "./agent-orb";
 import { AgentSettingsScreen, type AgentSettingsTab } from "./agent-settings-screen";
@@ -97,6 +98,7 @@ import {
   typography,
 } from "./ui";
 import { useDesktopColumns } from "./use-desktop-columns";
+import { useViewScroll } from "./use-view-scroll";
 import { WatchlistHubScreen } from "./watchlist-hub";
 import { type ComposerPrompt, type Detail, useWorkspace } from "./workspace";
 
@@ -1927,19 +1929,21 @@ function AgentHeader({
                         ? t("app.navActivity")
                         : section === "mail"
                           ? t("app.titleMail")
-                          : section === "calendar"
-                            ? t("app.titleCalendar")
-                            : section === "browser"
-                              ? t("app.titleBrowser")
-                              : section === "computer"
-                                ? t("threads.agentComputer")
-                                : section === "apps" || section === "connections"
-                                  ? t("app.titleApps")
-                                  : section === "settings"
-                                    ? t("details.settingsTitle")
-                                    : section === "channels"
-                                      ? t("app.navChannels")
-                                      : t("app.navChat");
+                          : section === "agent-mail"
+                            ? t("agentMail.hubTitle")
+                            : section === "calendar"
+                              ? t("app.titleCalendar")
+                              : section === "browser"
+                                ? t("app.titleBrowser")
+                                : section === "computer"
+                                  ? t("threads.agentComputer")
+                                  : section === "apps" || section === "connections"
+                                    ? t("app.titleApps")
+                                    : section === "settings"
+                                      ? t("details.settingsTitle")
+                                      : section === "channels"
+                                        ? t("app.navChannels")
+                                        : t("app.navChat");
   return (
     <View
       style={{
@@ -2012,6 +2016,11 @@ function SecondarySection({
   const { t } = useTranslation();
   const { width } = useWindowDimensions();
   const stacked = width < breakpoints.mobile;
+  const { scrollRef, onScroll, onViewModeChange, reset } = useViewScroll();
+  useEffect(() => {
+    reset();
+    scrollRef.current?.scrollTo({ y: 0, animated: false });
+  }, [section, reset, scrollRef]);
   const content = (() => {
     switch (section) {
       case "today":
@@ -2041,6 +2050,8 @@ function SecondarySection({
         return <SettingsScreen />;
       case "mail":
         return <MailScreen />;
+      case "agent-mail":
+        return <AgentMailHubScreen onViewModeChange={onViewModeChange} />;
       case "calendar":
         return <CalendarScreen />;
       case "browser":
@@ -2060,6 +2071,9 @@ function SecondarySection({
   })();
   return (
     <ScrollView
+      ref={scrollRef}
+      onScroll={onScroll}
+      scrollEventThrottle={16}
       contentContainerStyle={{
         width: "100%",
         // 与 AgentHeader 共用 agentLayout.pageMaxWidth 与同一套横向内距，

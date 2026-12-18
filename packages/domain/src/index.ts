@@ -22,6 +22,7 @@ export type Section =
   | "agent"
   | "channel"
   | "channels"
+  | "agent-mail"
   | "account";
 export interface Mail {
   id: string;
@@ -281,6 +282,30 @@ export interface ExecutionBackend {
   health(): Promise<{ available: boolean; detail: string }>;
 }
 
+export type {
+  AgentMailAddressChange,
+  AgentMailAttachment,
+  AgentMailbox,
+  AgentMailboxListResponse,
+  AgentMailboxPatch,
+  AgentMailDecision,
+  AgentMailMessage,
+  AgentMailMessageStatus,
+  AgentMailReplyInput,
+  AgentMailSendInput,
+  AgentMailStatusResponse,
+  AgentMailThread,
+  AgentMailThreadMessagesResponse,
+  AgentMailThreadView,
+} from "./agent-mail.ts";
+export {
+  agentMailAddressChangeSchema,
+  agentMailboxPatchSchema,
+  agentMailDecisionSchema,
+  agentMailReplySchema,
+  agentMailSendSchema,
+  normalizeAgentMailAddress,
+} from "./agent-mail.ts";
 export type {
   AgentActionActor,
   AgentActionKind,

@@ -31,6 +31,9 @@ import {
   makeRuntime,
   observeRun,
 } from "./agent.ts";
+import { type AgentMailProvider, ResendProvider } from "./agent-mail/provider.ts";
+import { agentMailRoutes, agentMailWebhookRoutes } from "./agent-mail/routes.ts";
+import { AgentMailService } from "./agent-mail/service.ts";
 import {
   agentSpaceSchema,
   backfillMarketSource,
@@ -498,6 +501,8 @@ export async function createApp(
     docker?: DockerRunner;
     market?: MarketDataService;
     search?: SearchService;
+    agentMailProvider?: AgentMailProvider;
+    now?: () => Date;
   } = {},
 ) {
   assertApiDeploymentConfig(config);
@@ -539,6 +544,26 @@ export async function createApp(
     options.market,
     options.search,
   );
+  // 智能体邮箱：Provider 走可替换抽象；未配置 Resend 密钥时仍可查看地址与策略，只是不能收发。
+  const agentMailProvider =
+    options.agentMailProvider ??
+    (config.agentMailProvider === "resend"
+      ? new ResendProvider({
+          apiKey: config.resendApiKey,
+          webhookSecret: config.resendInboundWebhookSecret,
+          eventsWebhookSecret: config.resendEventsWebhookSecret,
+        })
+      : null);
+  const agentMail = new AgentMailService({
+    db,
+    config,
+    files,
+    agent,
+    provider: agentMailProvider,
+    now: options.now,
+  });
+  agent.emailTaskSettled = (owner, task) => agentMail.onEmailTaskSettled(owner, task);
+  agent.agentMail = agentMail;
   const intelligence = new CopilotKitIntelligence({ apiKey: config.intelligenceApiKey });
   const conversationStream = new ConversationStream(db);
   // 单聊消息的永久归档：CopilotKit 只管运行与回放窗口，正文副本落在自有库（自动进 Supabase）。
@@ -658,7 +683,10 @@ export async function createApp(
   app.use(
     "*",
     bodyLimit({
-      maxSize: 12 * 1024 * 1024,
+      // 入站邮件原始体上限默认 25 MB（含附件）；开启智能体邮箱时整体放宽，由各接口自行校验。
+      maxSize: config.agentMailEnabled
+        ? Math.max(12 * 1024 * 1024, config.agentMailMaxInboundBytes ?? 25 * 1024 * 1024)
+        : 12 * 1024 * 1024,
       onError: (c) =>
         c.json({ error: "Request is too large; files must be 10 MB or smaller" }, 413),
     }),
@@ -834,6 +862,8 @@ export async function createApp(
       501,
     ),
   );
+  // 智能体邮箱 Webhook：靠 Provider 验签，不走用户登录态，必须挂在鉴权中间件之前。
+  agentMailWebhookRoutes(app, agentMail);
   app.use("/api/*", async (c, next) => {
     const signedRoute =
       /^\/api\/files\/[^/]+\/content$|^\/api\/browsers\/[^/]+\/(?:preview|console)$/.test(
@@ -997,6 +1027,10 @@ export async function createApp(
     await db.put(owner, "agent-settings", { id: "space", ...state });
     // 已公开到市场的智能体会随空间一并同步（公开/撤回/改名/删除都走这里）。
     await syncAgentMarket(db, owner, state, accounts);
+    // 智能体邮箱按当前成员幂等补齐/回收（地址全局唯一、删除即墓碑）。
+    await agentMail
+      .reconcile(owner)
+      .catch((error) => backgroundFailure("agent mail reconcile", error));
     return c.json({ ok: true, ...(sanitized ? { sanitized: true } : {}) });
   });
   // 备份状态：前端据此决定是否展示「恢复」入口（只在确有一份更完整的备份时有意义）。
@@ -1026,6 +1060,9 @@ export async function createApp(
     const restored = agentSpaceSchema.parse(state);
     await db.put(owner, "agent-settings", { id: "space", ...restored });
     await syncAgentMarket(db, owner, restored, accounts);
+    await agentMail
+      .reconcile(owner)
+      .catch((error) => backgroundFailure("agent mail reconcile", error));
     return c.json(restored);
   });
   // 智能体市场：任何登录用户都能读到所有人已公开的智能体（跨用户共享）。
@@ -1371,6 +1408,7 @@ export async function createApp(
     return c.json(await workspace.models.removeCustom(c.get("owner"), model));
   });
   app.route("/api/agent", agentRoutes(agent));
+  app.route("/api/agent-mail", agentMailRoutes(agentMail));
   app.route("/api/watchlists", watchlistRoutes(agent));
   app.route("/api/symbols", symbolRoutes(agent));
   app.route("/api/briefings", briefingRoutes(agent));
@@ -1810,5 +1848,5 @@ export async function createApp(
       c.json({ name: "LingWu", app: "http://localhost:8081", health: "/api/health" }),
     );
   }
-  return { app, auth, files, actions, workspace, agent, computer, conversationStream };
+  return { app, auth, files, actions, workspace, agent, computer, conversationStream, agentMail };
 }

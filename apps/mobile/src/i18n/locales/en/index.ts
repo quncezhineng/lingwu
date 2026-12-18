@@ -1,5 +1,6 @@
 import type { Dictionary } from "../../types";
 import agent from "./agent";
+import agentMail from "./agentMail";
 import app from "./app";
 import channels from "./channels";
 import chat from "./chat";
@@ -45,6 +46,7 @@ export const en = {
   ...threads,
   ...tools,
   ...channels,
+  ...agentMail,
 } satisfies Dictionary;
 
 /** 所有合法的文案 key，用于为 `t()` 提供编译期校验。 */

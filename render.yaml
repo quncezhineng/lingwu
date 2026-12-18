@@ -236,6 +236,23 @@ services:
         sync: false
       - key: HINDSIGHT_API_KEY
         sync: false
+      # 智能体邮箱（@agent.lingwu.xyz）。域名 DNS 需配置 Resend 入站 MX、
+      # SPF、DKIM 与 DMARC（先 p=none）。当前套餐只允许一个 Webhook 端点，指向
+      # https://api.lingwu.xyz/api/agent-mail/webhook，并订阅入站与投递事件；
+      # 两个签名密钥环境变量填同一个 whsec_...。
+      # 凭据只在控制台手动填入（sync: false），不写入仓库。
+      - key: AGENT_MAIL_ENABLED
+        value: "true"
+      - key: AGENT_MAIL_DOMAIN
+        value: agent.lingwu.xyz
+      - key: AGENT_MAIL_PROVIDER
+        value: resend
+      - key: RESEND_API_KEY
+        sync: false
+      - key: RESEND_INBOUND_WEBHOOK_SECRET
+        sync: false
+      - key: RESEND_EVENTS_WEBHOOK_SECRET
+        sync: false
       # Delete these two entries, and the lingwu-browser service below, to
       # deploy without browsing. The API boots either way.
       - key: BROWSER_WORKER_URL

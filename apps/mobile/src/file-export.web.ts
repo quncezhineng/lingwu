@@ -12,9 +12,17 @@ import type { Artifact } from "../../../packages/domain/src";
 import type { LingWuApi } from "./api";
 import { fileMimeType } from "./file-kind";
 
+export interface AuthenticatedFile {
+  /** 需要鉴权的服务端路径（相对 API_URL）。 */
+  path: string;
+  /** 保存到设备时展示的文件名。 */
+  name: string;
+  mime?: string;
+}
+
 /** 带鉴权取回文件内容；不经过 `<a href>`，避免 401 页面被当成文件下载。 */
-async function readBlob(api: LingWuApi, file: Artifact): Promise<Blob> {
-  const response = await fetch(api.url(file.url || `/api/files/${file.id}/content`), {
+async function readBlob(api: LingWuApi, path: string): Promise<Blob> {
+  const response = await fetch(api.url(path), {
     headers: { Authorization: `Bearer ${api.token}` },
   });
   if (!response.ok) throw new Error(`Could not read this file (${response.status}).`);
@@ -33,11 +41,23 @@ function saveBlob(blob: Blob, name: string) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+/** 带鉴权下载任意服务端文件到浏览器下载目录，返回文件名。 */
+export async function saveAuthenticatedFile(
+  api: LingWuApi,
+  input: AuthenticatedFile,
+): Promise<string> {
+  const blob = await readBlob(api, input.path);
+  saveBlob(blob, input.name);
+  return input.name;
+}
+
 /** 保存到浏览器下载目录，返回文件名。 */
 export async function saveRemoteFile(api: LingWuApi, file: Artifact): Promise<string> {
-  const blob = await readBlob(api, file);
-  saveBlob(blob, file.name);
-  return file.name;
+  return saveAuthenticatedFile(api, {
+    path: file.url || `/api/files/${file.id}/content`,
+    name: file.name,
+    mime: fileMimeType(file),
+  });
 }
 
 /**
@@ -45,7 +65,7 @@ export async function saveRemoteFile(api: LingWuApi, file: Artifact): Promise<st
  * `"saved"` 表示浏览器不支持分享文件、已改为保存。
  */
 export async function shareRemoteFile(api: LingWuApi, file: Artifact): Promise<"shared" | "saved"> {
-  const blob = await readBlob(api, file);
+  const blob = await readBlob(api, file.url || `/api/files/${file.id}/content`);
   const shareFile = new File([blob], file.name, { type: fileMimeType(file) });
   const navigatorApi = typeof navigator === "undefined" ? undefined : navigator;
   if (navigatorApi?.share && navigatorApi.canShare?.({ files: [shareFile] })) {

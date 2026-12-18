@@ -13,6 +13,7 @@ import {
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import type { Section, Workspace } from "../../packages/domain/src";
 import { AccountScreen } from "./src/account";
+import { AgentMailHubScreen } from "./src/agent-mail-hub";
 import { AgentProductShell } from "./src/agent-product";
 import { AgentSpaceProvider } from "./src/agent-space";
 import { AgentStatus, IdeasScreen } from "./src/agent-ui";
@@ -109,6 +110,7 @@ const titles: Partial<Record<Section, { titleKey: TranslationKey; subtitleKey: T
     settings: { titleKey: "details.settingsTitle", subtitleKey: "details.settingsSubtitle" },
     connections: { titleKey: "app.titleConnections", subtitleKey: "app.subtitleConnections" },
     mail: { titleKey: "app.titleMail", subtitleKey: "app.subtitleMail" },
+    "agent-mail": { titleKey: "agentMail.hubTitle", subtitleKey: "agentMail.hubDetail" },
     calendar: { titleKey: "app.titleCalendar", subtitleKey: "app.subtitleCalendar" },
     browser: { titleKey: "app.titleBrowser", subtitleKey: "app.subtitleBrowser" },
     files: { titleKey: "app.titleFiles", subtitleKey: "app.subtitleFiles" },
@@ -807,19 +809,21 @@ function WorkspaceShell({
         ? WatchlistHubScreen
         : section === "mail"
           ? MailScreen
-          : section === "calendar"
-            ? CalendarScreen
-            : section === "browser"
-              ? BrowserScreen
-              : section === "activity" || section === "goals"
-                ? TaskHubScreen
-                : section === "ideas"
-                  ? IdeasScreen
-                  : section === "memories"
-                    ? PreferencesScreen
-                    : section === "settings"
-                      ? SettingsScreen
-                      : CapabilityHubScreen;
+          : section === "agent-mail"
+            ? AgentMailHubScreen
+            : section === "calendar"
+              ? CalendarScreen
+              : section === "browser"
+                ? BrowserScreen
+                : section === "activity" || section === "goals"
+                  ? TaskHubScreen
+                  : section === "ideas"
+                    ? IdeasScreen
+                    : section === "memories"
+                      ? PreferencesScreen
+                      : section === "settings"
+                        ? SettingsScreen
+                        : CapabilityHubScreen;
   return (
     <>
       <WorkspaceTools />

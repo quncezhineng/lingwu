@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { EventType, type RunAgentInput } from "@ag-ui/core";
-import { defineTool } from "@copilotkit/runtime/v2";
+import { defineTool, type ToolDefinition } from "@copilotkit/runtime/v2";
 import { z } from "zod";
 import type { AgentTask } from "../../../../packages/domain/src/agent.ts";
 import {
@@ -9,6 +9,7 @@ import {
   ORCHESTRATION_REQUIRED_MARKER,
 } from "../../../../packages/domain/src/index.ts";
 import { orchestrationPlanInputSchema } from "../../../../packages/domain/src/orchestration.ts";
+import { agentMailInstructions, createAgentMailTools } from "../agent-mail/tools.ts";
 import { agentModelForThread } from "../agent-space.ts";
 import { computerInstructions, computerTools } from "../computer-tools.ts";
 import {
@@ -126,7 +127,7 @@ export async function executeModelTask(
     await checkpoint();
     return result;
   };
-  const tools = [
+  const tools: ToolDefinition<z.ZodTypeAny>[] = [
     ...computerTools(service.computer, service.files, owner, `task:${task.id}`, {
       signal: ctx.signal,
       before: async () => {
@@ -408,6 +409,29 @@ export async function executeModelTask(
     threadId: task.threadId,
     ...(memoryScope.channelId ? { channelId: memoryScope.channelId } : {}),
   });
+  let agentMailGuide = "";
+  if (config.agentMailEnabled && service.agentMail) {
+    const mailboxes = await service.agentMail.listMailboxes(owner);
+    const inboundMailboxId =
+      typeof initial.input?.mailboxId === "string" ? initial.input.mailboxId : undefined;
+    const activeMailbox =
+      (inboundMailboxId ? mailboxes.find((item) => item.id === inboundMailboxId) : undefined) ??
+      (promptCtx.agent?.id
+        ? mailboxes.find((item) => item.agentId === promptCtx.agent?.id)
+        : undefined);
+    agentMailGuide = agentMailInstructions(activeMailbox?.address);
+    tools.push(
+      ...createAgentMailTools(
+        {
+          service: service.agentMail,
+          owner,
+          ...(promptCtx.agent?.id ? { agentId: promptCtx.agent.id } : {}),
+          ...(inboundMailboxId ? { defaultMailboxId: inboundMailboxId } : {}),
+        },
+        tool,
+      ),
+    );
+  }
   // 平台策略与生效技能：灰度关闭时不解析、不产出常驻段（T13）。
   const policy: SkillPolicy | undefined = config.pinnedSkills
     ? await loadSkillPolicy(service.db)
@@ -559,7 +583,8 @@ export async function executeModelTask(
     (browserConfigured
       ? "read_web can read public pages; interactive reservations currently require user browser takeover."
       : "Full-page browsing is not configured. Do not claim to have opened pages; distinguish search excerpts from full-page content.") +
-    " You cannot cancel subscriptions or transact purchases without a supported tool and separate approval. Save useful structured artifacts. When the requested output is a visual or interactive page, write a self-contained HTML file with inline CSS and JavaScript, no external resources, always with a light theme (a light background with dark text; never a dark background, a dark page shell, or a prefers-color-scheme dark variant), export it with export_computer_file, and mention its exact filename. End by finish_task or ask_user.";
+    " You cannot cancel subscriptions or transact purchases without a supported tool and separate approval. Save useful structured artifacts. When the requested output is a visual or interactive page, write a self-contained HTML file with inline CSS and JavaScript, no external resources, always with a light theme (a light background with dark text; never a dark background, a dark page shell, or a prefers-color-scheme dark variant), export it with export_computer_file, and mention its exact filename. End by finish_task or ask_user." +
+    (agentMailGuide ? ` ${agentMailGuide}` : "");
   const sections: PromptSection[] = [
     { key: "platform", text: platformText, required: true },
     { key: "pinned-pointer", text: renderPinnedPointer(pinned), required: true },

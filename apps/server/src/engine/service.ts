@@ -37,6 +37,7 @@ import { resolveMonitorCurrency } from "../../../../packages/domain/src/monitor-
 import type { OrchestrationPlan } from "../../../../packages/domain/src/orchestration.ts";
 import { MarketDataService } from "../../../../packages/integrations/src/market-data.ts";
 import type { ActionService } from "../actions.ts";
+import type { AgentMailService } from "../agent-mail/service.ts";
 import {
   agentIdForThread,
   agentModelForThread,
@@ -246,6 +247,10 @@ export class AgentService {
   readonly thesisEvidence: ThesisEvidenceService;
   /** Agent 动作审计（R6）：做过什么、能不能撤。 */
   readonly actionLog: ActionLogService;
+  /** 智能体邮箱任务终态回调（app.ts 注入）：把智能体产出的回复落成待批准草稿。 */
+  emailTaskSettled?: (owner: string, task: AgentTask) => Promise<void>;
+  /** 智能体邮箱服务（app.ts 注入）：供任务与对话工具读写当前智能体邮箱。 */
+  agentMail?: AgentMailService;
   private readonly briefings: ReturnType<typeof createBriefingScheduler>;
   private maintenance?: ReturnType<typeof setInterval>;
   private refreshing = false;
@@ -2167,6 +2172,11 @@ export class AgentService {
   /** 任务终态统一入口：先走原有 outcome 发布，再驱动编排依赖解锁。 */
   private async onTaskSettled(owner: string, task: AgentTask): Promise<void> {
     await this.publishOutcome(owner, task);
+    if (task.kind === "agent" && task.input?.origin === "email" && this.emailTaskSettled) {
+      await this.emailTaskSettled(owner, task).catch((error) =>
+        backgroundFailure("agent mail task settled", error),
+      );
+    }
     if (!task.orchestrationId) return;
     const plan = await this.db.get<{ id: string; nodes: { id: string; taskId?: string }[] }>(
       owner,

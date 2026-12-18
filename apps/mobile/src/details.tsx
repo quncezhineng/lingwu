@@ -55,6 +55,7 @@ import {
   ExternalLink,
   FileText,
   Globe2,
+  Inbox,
   Languages,
   Lightbulb,
   Mail as MailIcon,
@@ -162,6 +163,7 @@ export function Details({ detail }: { detail: Detail }) {
       onClose={close}
     >
       {[
+        { section: "agent-mail" as const, title: t("agentMail.hubTitle"), icon: Inbox },
         { section: "mail" as const, title: t("app.titleMail"), icon: MailIcon },
         { section: "calendar" as const, title: t("app.titleCalendar"), icon: CalendarDays },
         { section: "browser" as const, title: t("app.titleBrowser"), icon: Globe2 },
@@ -282,6 +284,14 @@ export function SettingsScreen() {
             detail={t("computer.sheetSubtitle")}
             onPress={() => {
               open({ type: "computer" });
+            }}
+          />
+          <LinkRow
+            icon={Inbox}
+            title={t("agentMail.hubTitle")}
+            detail={t("agentMail.hubDetail")}
+            onPress={() => {
+              navigate("agent-mail");
             }}
           />
           {!HIDDEN_WORKSPACE_ENTRIES.has("mail") && (

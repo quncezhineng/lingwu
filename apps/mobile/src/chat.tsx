@@ -37,6 +37,7 @@ import type { AgentArtifact, AgentTask } from "../../../packages/domain/src/agen
 import { longformBriefOf } from "../../../packages/domain/src/longform";
 import type { OrchestrationNode } from "../../../packages/domain/src/orchestration";
 import { conversationColumnStyle } from "./agent-layout";
+import { AgentMailToolCard } from "./agent-mail-tool-card";
 import { AgentOrb } from "./agent-orb";
 import { AgentSkillInspectSheet } from "./agent-sheets";
 import { useAgentSpace } from "./agent-space";
@@ -250,6 +251,84 @@ export function WorkspaceTools() {
     render: ({ args, result, status }) => (
       <ToolStep tool="read_mail_thread" args={args} result={result} status={status}>
         <MailToolCard result={result} loading={status !== "complete"} />
+      </ToolStep>
+    ),
+  });
+  useRenderTool({
+    name: "mail_list",
+    description: "Show the agent listing its own mailbox",
+    parameters: displayParameters,
+    render: ({ args, result, status }) => (
+      <ToolStep tool="mail_list" args={args} result={result} status={status}>
+        <AgentMailToolCard tool="mail_list" result={result} loading={status !== "complete"} />
+      </ToolStep>
+    ),
+  });
+  useRenderTool({
+    name: "mail_read",
+    description: "Show a conversation from the agent's mailbox",
+    parameters: displayParameters,
+    render: ({ args, result, status }) => (
+      <ToolStep tool="mail_read" args={args} result={result} status={status}>
+        <AgentMailToolCard tool="mail_read" result={result} loading={status !== "complete"} />
+      </ToolStep>
+    ),
+  });
+  useRenderTool({
+    name: "mail_search",
+    description: "Show the agent searching its own mailbox",
+    parameters: displayParameters,
+    render: ({ args, result, status }) => (
+      <ToolStep tool="mail_search" args={args} result={result} status={status}>
+        <AgentMailToolCard tool="mail_search" result={result} loading={status !== "complete"} />
+      </ToolStep>
+    ),
+  });
+  useRenderTool({
+    name: "mail_draft_reply",
+    description: "Show a reply draft awaiting approval",
+    parameters: displayParameters,
+    render: ({ args, result, status }) => (
+      <ToolStep tool="mail_draft_reply" args={args} result={result} status={status}>
+        <AgentMailToolCard
+          tool="mail_draft_reply"
+          result={result}
+          loading={status !== "complete"}
+        />
+      </ToolStep>
+    ),
+  });
+  useRenderTool({
+    name: "mail_send",
+    description: "Show a new email draft awaiting approval",
+    parameters: displayParameters,
+    render: ({ args, result, status }) => (
+      <ToolStep tool="mail_send" args={args} result={result} status={status}>
+        <AgentMailToolCard tool="mail_send" result={result} loading={status !== "complete"} />
+      </ToolStep>
+    ),
+  });
+  useRenderTool({
+    name: "mail_forward",
+    description: "Show a forward draft awaiting approval",
+    parameters: displayParameters,
+    render: ({ args, result, status }) => (
+      <ToolStep tool="mail_forward" args={args} result={result} status={status}>
+        <AgentMailToolCard tool="mail_forward" result={result} loading={status !== "complete"} />
+      </ToolStep>
+    ),
+  });
+  useRenderTool({
+    name: "mail_move_to_trash",
+    description: "Show a conversation moved to trash",
+    parameters: displayParameters,
+    render: ({ args, result, status }) => (
+      <ToolStep tool="mail_move_to_trash" args={args} result={result} status={status}>
+        <AgentMailToolCard
+          tool="mail_move_to_trash"
+          result={result}
+          loading={status !== "complete"}
+        />
       </ToolStep>
     ),
   });

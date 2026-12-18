@@ -121,6 +121,26 @@ export interface Config {
   pinnedFullMax?: number;
   /** 记忆注入的 Top-K 条数（`MEMORY_TOP_K`）。默认 8。 */
   memoryTopK?: number;
+  /** 智能体邮箱（@agent.lingwu.xyz）功能总开关。 */
+  agentMailEnabled?: boolean;
+  /** 智能体邮箱域名，默认 `agent.lingwu.xyz`。 */
+  agentMailDomain?: string;
+  /** 邮件服务商适配层实现；目前内置 `resend`。 */
+  agentMailProvider?: "resend" | "cloudflare";
+  /** Resend 发信 API Key（只从环境变量读取）。 */
+  resendApiKey?: string;
+  /** Resend 入站 webhook 验签密钥（`whsec_...`）。 */
+  resendInboundWebhookSecret?: string;
+  /** Resend 投递事件 webhook 验签密钥；缺省沿用入站密钥。 */
+  resendEventsWebhookSecret?: string;
+  /** 入站原始邮件大小上限，默认 25 MB。 */
+  agentMailMaxInboundBytes?: number;
+  /** 单邮箱每小时/每天发信上限与单账户每天发信上限。 */
+  agentMailRatePerHour?: number;
+  agentMailRatePerDay?: number;
+  agentMailAccountRatePerDay?: number;
+  /** 全局停收/停发开关。 */
+  agentMailKillSwitch?: boolean;
 }
 
 /** 单聊长对话压缩的默认阈值：超过即触发。 */
@@ -135,6 +155,11 @@ export const defaultPromptPinnedBudget = 6_000;
 export const defaultPinnedFullMax = 3_000;
 /** 记忆注入 Top-K 默认值（设计 §9.2）。 */
 export const defaultMemoryTopK = 8;
+export const defaultAgentMailDomain = "agent.lingwu.xyz";
+export const defaultAgentMailMaxInboundBytes = 25 * 1024 * 1024;
+export const defaultAgentMailRatePerHour = 20;
+export const defaultAgentMailRatePerDay = 100;
+export const defaultAgentMailAccountRatePerDay = 200;
 
 export type ComputerProvider = "docker" | "e2b-desktop";
 
@@ -209,6 +234,9 @@ export function readConfig(): Config {
   const typesafeApiKey = process.env.TYPESAFE_API_KEY?.trim();
   if (jevMode === "live" && !typesafeApiKey)
     throw new Error("JEV_MODE=live requires a nonblank TYPESAFE_API_KEY");
+  const agentMailProvider = process.env.AGENT_MAIL_PROVIDER?.trim() || "resend";
+  if (agentMailProvider !== "resend" && agentMailProvider !== "cloudflare")
+    throw new Error("AGENT_MAIL_PROVIDER must be resend or cloudflare");
   const eventJudge = process.env.EVENT_JUDGE ?? "rules";
   if (eventJudge !== "rules" && eventJudge !== "model" && eventJudge !== "shadow")
     throw new Error("EVENT_JUDGE must be rules, model or shadow");
@@ -315,6 +343,25 @@ export function readConfig(): Config {
     pinnedFullMax:
       positiveInt(process.env.PINNED_FULL_MAX, "PINNED_FULL_MAX") ?? defaultPinnedFullMax,
     memoryTopK: positiveInt(process.env.MEMORY_TOP_K, "MEMORY_TOP_K") ?? defaultMemoryTopK,
+    agentMailEnabled: process.env.AGENT_MAIL_ENABLED === "true",
+    agentMailDomain: process.env.AGENT_MAIL_DOMAIN?.trim().toLowerCase() || defaultAgentMailDomain,
+    agentMailProvider,
+    resendApiKey: process.env.RESEND_API_KEY?.trim(),
+    resendInboundWebhookSecret: process.env.RESEND_INBOUND_WEBHOOK_SECRET?.trim(),
+    resendEventsWebhookSecret: process.env.RESEND_EVENTS_WEBHOOK_SECRET?.trim(),
+    agentMailMaxInboundBytes:
+      positiveInt(process.env.AGENT_MAIL_MAX_INBOUND_BYTES, "AGENT_MAIL_MAX_INBOUND_BYTES") ??
+      defaultAgentMailMaxInboundBytes,
+    agentMailRatePerHour:
+      positiveInt(process.env.AGENT_MAIL_RATE_PER_HOUR, "AGENT_MAIL_RATE_PER_HOUR") ??
+      defaultAgentMailRatePerHour,
+    agentMailRatePerDay:
+      positiveInt(process.env.AGENT_MAIL_RATE_PER_DAY, "AGENT_MAIL_RATE_PER_DAY") ??
+      defaultAgentMailRatePerDay,
+    agentMailAccountRatePerDay:
+      positiveInt(process.env.AGENT_MAIL_ACCOUNT_RATE_PER_DAY, "AGENT_MAIL_ACCOUNT_RATE_PER_DAY") ??
+      defaultAgentMailAccountRatePerDay,
+    agentMailKillSwitch: process.env.AGENT_MAIL_KILL_SWITCH === "true",
   };
   if (mode === "live" && !config.encryptionKey)
     throw new Error("Live mode requires TOKEN_ENCRYPTION_KEY (32-byte base64)");

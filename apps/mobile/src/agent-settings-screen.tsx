@@ -10,17 +10,30 @@ import { BotGoalsMemoryPage } from "./bot-pages/goals-memory";
 import { BotHistoryPage } from "./bot-pages/history";
 import { BotInstructionsPage } from "./bot-pages/instructions";
 import { BotLibraryPage } from "./bot-pages/library";
+import { BotMailboxPage } from "./bot-pages/mailbox";
 import { BotSkillsPage } from "./bot-pages/skills";
 import { type TranslationKey, useTranslation } from "./i18n";
-import { Brain, Cpu, FolderOpen, Heart, Link2, ListChecks, Settings2, Terminal } from "./icons";
+import {
+  Brain,
+  Cpu,
+  FolderOpen,
+  Heart,
+  Inbox,
+  Link2,
+  ListChecks,
+  Settings2,
+  Terminal,
+} from "./icons";
 import { ModelSelector } from "./model-selector";
 import { breakpoints, colors, radius, shadow, space, typography } from "./theme";
 import { HoverPressable, s } from "./ui";
+import { useViewScroll } from "./use-view-scroll";
 import { useWorkspace } from "./workspace";
 
 /** Agent 详情页的左栏分区，右栏渲染对应分区的设置内容。 */
 export type AgentSettingsTab =
   | "profile"
+  | "mailbox"
   | "instructions"
   | "skills"
   | "connectors"
@@ -35,6 +48,7 @@ const TABS: ReadonlyArray<{
   labelKey: TranslationKey;
 }> = [
   { id: "profile", icon: Settings2, labelKey: "agentSpace.persona" },
+  { id: "mailbox", icon: Inbox, labelKey: "agentMail.tab" },
   // 「任务」（history）紧跟职责与人设，放在指令之前：任务比全局指令更高频。
   // 图标与右侧栏「任务与自动化」一致，都是 ListChecks（勾选清单）。
   { id: "history", icon: ListChecks, labelKey: "agentSpace.analysisHistory" },
@@ -66,6 +80,11 @@ export function AgentSettingsScreen({
   const { navigate, notify, workspace } = useWorkspace();
   const { width: windowWidth } = useWindowDimensions();
   const [tab, setTab] = useState<AgentSettingsTab>("profile");
+  const { scrollRef, onScroll, onViewModeChange, reset } = useViewScroll();
+  useEffect(() => {
+    reset();
+    scrollRef.current?.scrollTo({ y: 0, animated: false });
+  }, [tab, reset, scrollRef]);
   // 意图可能在页面挂载后才被设置（例如桌面端常驻侧栏），因此用 effect 监听
   // 而不是只在首次渲染读取一次 props。
   useEffect(() => {
@@ -90,6 +109,10 @@ export function AgentSettingsScreen({
 
   const content = (() => {
     switch (tab) {
+      case "mailbox":
+        return (
+          <BotMailboxPage embedded onClose={() => undefined} onViewModeChange={onViewModeChange} />
+        );
       case "instructions":
         return <BotInstructionsPage embedded onClose={notifySaved} />;
       case "skills":
@@ -255,6 +278,9 @@ export function AgentSettingsScreen({
         )}
 
         <ScrollView
+          ref={scrollRef}
+          onScroll={onScroll}
+          scrollEventThrottle={16}
           style={{ flex: 1, minHeight: 0 }}
           contentContainerStyle={{ gap: space.sm, paddingBottom: 40 }}
           showsVerticalScrollIndicator={false}
