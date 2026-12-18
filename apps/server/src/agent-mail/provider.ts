@@ -88,7 +88,10 @@ export function normalizeHeaders(
 ): HeaderMap {
   const out: HeaderMap = {};
   if (typeof Headers !== "undefined" && input instanceof Headers) {
-    for (const [key, value] of input.entries()) out[key.toLowerCase()] = value;
+    // 用 forEach 而非 for...of，避免依赖 DOM.Iterable lib 声明。
+    input.forEach((value, key) => {
+      out[key.toLowerCase()] = value;
+    });
     return out;
   }
   for (const [key, value] of Object.entries(input)) {

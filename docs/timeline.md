@@ -9437,3 +9437,23 @@ Render Blueprint 部署时若 `TOKEN_ENCRYPTION_KEY` 使用 `generateValue: true
 
 - 换用 `xinhua-finance` / `sina-finance` 时工具参数与返回结构可能不同，需各自复核。
 - 东财积分为账号级配额，耗尽时现在会显示「连接器暂不可用」而非「暂无公告」，需用户充值恢复。
+
+### 2026-12-19 · 修复 Render 部署失败：`Headers.entries()` 缺 `DOM.Iterable` 类型声明
+
+**背景**
+
+Render 构建在 `tsc -p tsconfig.build.json` 阶段失败：`apps/server/src/agent-mail/provider.ts(91,38): error TS2339: Property 'entries' does not exist on type 'Headers'`。根因是 [tsconfig.json](../tsconfig.json) 的 `lib` 为 `["ES2023", "DOM"]`，缺少 `DOM.Iterable`——`Headers` 的迭代器方法（`entries()` / `for...of`）只声明在 `lib.dom.iterable.d.ts` 里，服务端 agent-mail 模块新引入的该用法因此编译不过。
+
+**处理**
+
+- [provider.ts](../apps/server/src/agent-mail/provider.ts#L90-L96)：`normalizeHeaders` 中改用 `input.forEach((value, key) => …)` 遍历，语义与 `for...of input.entries()` 完全等价，且不依赖 `DOM.Iterable`，无需改动全局 `tsconfig`（避免影响整个仓库的类型检查面）。
+
+**验证**
+
+- `npx tsc -p tsconfig.build.json --noEmit` → 0 错误（与 Render 构建同一条命令）。
+- `npx tsx --import ./tests/setup.ts --test tests/agent-mail.test.ts tests/agent-mail-tools.test.ts` → 9/9 通过。
+
+**注意事项**
+
+- 根目录 `pnpm typecheck`（`tsc --noEmit`）仍有一批**历史遗留**报错（`setTimeout` 返回 `number` 导致 `.unref()` 不存在、`lib.dom` 的 `URL` 与 `@types/node` 的 `URL` 不兼容），集中在 `demo/entry.ts`、`engine/stream*.ts`、`apps/worker/src/browser.ts` 及数个 test 文件；这是 `DOM` lib 与 node 全局类型混用的既有问题，与本次改动无关。`tsconfig.build.json` 排除了 `tests` / `apps/worker`，故 Render 侧不受影响。
+- 后续在服务端使用 `Headers` / `URLSearchParams` / `NodeList` 等**仅 iterable 可用的方法**时，要么用 `forEach`，要么在 `lib` 里补 `DOM.Iterable`。
