@@ -307,7 +307,8 @@ export function ToolStep({
   const running = status !== "complete";
   const failed = !running && !!error;
   const canExpand = !!children || Object.keys(args).length > 0 || result !== undefined;
-  const expanded = toggledOpen ?? (defaultOpen || failed);
+  // 默认折叠：成功与失败都保持收起，交由用户手动展开查看明细。
+  const expanded = toggledOpen ?? defaultOpen;
   const Icon = toolIcons[tool] ?? Bot;
   const statusText = failed
     ? t("tools.toolStepFailed")

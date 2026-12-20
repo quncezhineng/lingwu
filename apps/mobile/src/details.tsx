@@ -112,10 +112,10 @@ import { type Detail, useWorkspace } from "./workspace";
 
 /**
  * 「工作区」里暂不展示的入口（设置页分组行 + 工作区浮层分区列表共用）。
- * WK-00 把首页的邮件 / 日历通用卡片降级到「我的」，这里全部恢复展示；
  * 只隐藏 UI 入口，页面、路由与数据逻辑全部保留；需要再次隐藏时把对应键加回集合即可。
+ * 当前隐藏：mail（普通邮箱入口，按需求先藏起来，未删除）。
  */
-const HIDDEN_WORKSPACE_ENTRIES = new Set<string>();
+const HIDDEN_WORKSPACE_ENTRIES = new Set<string>(["mail"]);
 export function Details({ detail }: { detail: Detail }) {
   const { t } = useTranslation();
   const { close, navigate } = useWorkspace();

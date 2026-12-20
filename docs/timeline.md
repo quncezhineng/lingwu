@@ -9457,3 +9457,44 @@ Render 构建在 `tsc -p tsconfig.build.json` 阶段失败：`apps/server/src/ag
 
 - 根目录 `pnpm typecheck`（`tsc --noEmit`）仍有一批**历史遗留**报错（`setTimeout` 返回 `number` 导致 `.unref()` 不存在、`lib.dom` 的 `URL` 与 `@types/node` 的 `URL` 不兼容），集中在 `demo/entry.ts`、`engine/stream*.ts`、`apps/worker/src/browser.ts` 及数个 test 文件；这是 `DOM` lib 与 node 全局类型混用的既有问题，与本次改动无关。`tsconfig.build.json` 排除了 `tests` / `apps/worker`，故 Render 侧不受影响。
 - 后续在服务端使用 `Headers` / `URLSearchParams` / `NodeList` 等**仅 iterable 可用的方法**时，要么用 `forEach`，要么在 `lib` 里补 `DOM.Iterable`。
+
+### 2026-12-19 · 对话回复流程工具步骤改为默认收起（失败不再自动展开）
+
+**背景**
+
+对话回复里的工具步骤卡片（`ToolStep`，如「工具 · Run computer command」）在调用失败时会自动展开「参数 / 结果」明细，原因是展开态计算写成 `expanded = toggledOpen ?? (defaultOpen || failed)`。用户要求：在对话回复流程中，无论流程有没有出问题，详细步骤都默认收起，由用户手动点开。
+
+**处理**
+
+- [tool-step.tsx](../apps/mobile/src/tool-step.tsx#L310-L311)：改为 `expanded = toggledOpen ?? defaultOpen`，去掉失败态的自动展开；卡片本身仍保留「失败」红叉状态标识，点标题照常可展开。
+
+**验证**
+
+- `pnpm --dir apps/mobile typecheck`、`npx biome check apps/mobile/src/tool-step.tsx` 均无告警。
+- `pnpm test` **1610/1610** 通过。
+
+**注意事项**
+
+- 显式传 `defaultOpen` 的调用点行为不变（`browse_web`、`present_choices`、`get_quote`、`submit_orchestration` 仍首次渲染即展开），本次只取消「因失败而展开」这一条隐式规则。
+- `channel-chat.tsx` 的频道工具步骤本就传 `defaultOpen={false}`，不受影响。
+
+### 2026-12-19 · 设置页「工作区」隐藏邮件入口（仅隐藏，不删除）
+
+**背景**
+
+用户要求先把「设置 → 工作区」里的「邮件」入口藏起来，但**不要删除该功能入口**，方便日后恢复。
+
+**处理**
+
+- [details.tsx](../apps/mobile/src/details.tsx#L113-L118)：沿用既有的 `HIDDEN_WORKSPACE_ENTRIES` 隐藏开关，加入 `"mail"` 键（`new Set<string>(["mail"])`）。该集合同时作用于「设置页工作区分组行」与「工作区浮层分区列表」，因此两处「邮件」行一并隐藏。
+- [details.tsx](../apps/mobile/src/details.tsx#L297-L306) 的 `LinkRow`、`navigate("mail")` 路由、`apps/mobile/App.tsx` 的 `mail` 详情配置与 i18n 文案全部原样保留，恢复时只需把 `"mail"` 从集合里去掉。
+
+**验证**
+
+- `npx biome check apps/mobile/src/details.tsx`、`pnpm --dir apps/mobile typecheck` 无告警。
+- `pnpm test` **1610/1610** 通过。
+
+**注意事项**
+
+- 本次隐藏的是普通邮箱入口（`app.titleMail`），**不影响**「智能体邮箱 / agent-mail」那一行（`agentMail.hubTitle`）。
+- 能力市场里的邮件条目（`capability-hub.tsx`）未做改动。

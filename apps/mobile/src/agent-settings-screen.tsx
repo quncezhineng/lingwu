@@ -289,17 +289,21 @@ export function AgentSettingsScreen({
             <Text style={[typography.heading, { fontSize: 19 }]}>{t(active.labelKey)}</Text>
             {stacked && <Text style={s.small}>{current.name}</Text>}
           </View>
-          <View
-            style={{
-              padding: stacked ? space.md : space.lg,
-              borderRadius: 18,
-              borderWidth: 1,
-              borderColor: colors.line,
-              backgroundColor: colors.paper,
-            }}
-          >
-            {content}
-          </View>
+          {tab === "mailbox" ? (
+            content
+          ) : (
+            <View
+              style={{
+                padding: stacked ? space.md : space.lg,
+                borderRadius: 18,
+                borderWidth: 1,
+                borderColor: colors.line,
+                backgroundColor: colors.paper,
+              }}
+            >
+              {content}
+            </View>
+          )}
         </ScrollView>
       </View>
     </View>

@@ -6,13 +6,14 @@ import type {
   AgentMailThreadView,
 } from "../../../packages/domain/src";
 import { AgentMailboxPanel } from "./agent-mail-panel";
+import { AgentOrb } from "./agent-orb";
 import { useAgentSpace } from "./agent-space";
 import { Text } from "./app-text";
 import { type TranslationKey, useTranslation } from "./i18n";
-import { ChevronLeft, ChevronRight, Copy, Inbox, RefreshCw } from "./icons";
+import { ChevronLeft, ChevronRight, Copy, Inbox, RefreshCw, ShieldAlert } from "./icons";
 import { copyText } from "./message-share";
-import { StatusBadge } from "./status-badge";
-import { Button, Card, Chip, colors, Empty, ErrorNotice, s, space, typography } from "./ui";
+import { StatusBadge, type StatusTone } from "./status-badge";
+import { Button, Card, colors, Empty, ErrorNotice, radius, s, space } from "./ui";
 import { useWorkspace } from "./workspace";
 
 function policyLabelKey(policy: AgentMailbox["inboundPolicy"]): TranslationKey {
@@ -31,6 +32,69 @@ function mailboxStatusLabelKey(status: AgentMailbox["status"]): TranslationKey {
   if (status === "active") return "agentMail.statusActive";
   if (status === "paused") return "agentMail.statusPaused";
   return "agentMail.statusDisabled";
+}
+
+function mailboxStatusTone(status: AgentMailbox["status"]): StatusTone {
+  if (status === "active") return "done";
+  if (status === "paused") return "paused";
+  return "failed";
+}
+
+function StatTile({ label, value, accent }: { label: string; value: number; accent?: string }) {
+  return (
+    <View
+      style={{
+        flexGrow: 1,
+        flexBasis: 118,
+        minWidth: 0,
+        paddingHorizontal: 12,
+        paddingVertical: 10,
+        borderRadius: radius.medium,
+        backgroundColor: colors.surfaceSoft,
+        gap: 2,
+      }}
+    >
+      <Text
+        style={[
+          s.metric,
+          {
+            fontSize: 22,
+            lineHeight: 28,
+            fontWeight: "600",
+            color: accent ?? colors.text,
+          },
+        ]}
+      >
+        {value}
+      </Text>
+      <Text style={s.small}>{label}</Text>
+    </View>
+  );
+}
+
+function AlertBanner({ text }: { text: string }) {
+  return (
+    <View
+      style={[
+        s.row,
+        {
+          gap: 8,
+          alignItems: "flex-start",
+          paddingHorizontal: space.sm,
+          paddingVertical: 10,
+          borderRadius: radius.medium,
+          backgroundColor: colors.errorSoft,
+          borderLeftWidth: 2,
+          borderLeftColor: colors.danger,
+        },
+      ]}
+    >
+      <ShieldAlert size={15} color={colors.danger} />
+      <Text style={[s.text, { flex: 1, color: colors.danger, fontSize: 13, lineHeight: 20 }]}>
+        {text}
+      </Text>
+    </View>
+  );
 }
 
 /**
@@ -79,16 +143,18 @@ export function AgentMailHubScreen({
   }, [load]);
 
   const selected = listed?.mailboxes.find((item) => item.id === selectedId) ?? null;
-  const agentName = (mailbox: AgentMailbox) =>
-    agents.find((agent) => agent.id === mailbox.agentId)?.name ?? mailbox.displayName;
+  const agentFor = (mailbox: AgentMailbox) => agents.find((agent) => agent.id === mailbox.agentId);
+  const agentName = (mailbox: AgentMailbox) => agentFor(mailbox)?.name ?? mailbox.displayName;
 
   if (selected) {
+    const selectedAgent = agentFor(selected);
     return (
-      <View style={{ gap: space.md }}>
+      <View style={{ gap: space.sm }}>
         <Button
           small
           variant="ghost"
           icon={ChevronLeft}
+          style={{ alignSelf: "flex-start" }}
           onPress={() => {
             setSelectedId(null);
             onViewModeChange?.("list");
@@ -97,15 +163,13 @@ export function AgentMailHubScreen({
         >
           {t("agentMail.backToHub")}
         </Button>
-        <View style={{ gap: 3 }}>
-          <Text style={[typography.heading, { fontSize: 19 }]}>{agentName(selected)}</Text>
-          <Text style={s.small}>{selected.address}</Text>
-        </View>
         <AgentMailboxPanel
           key={selected.id}
           mailbox={selected}
           providerReady={listed?.providerReady}
           killSwitch={listed?.killSwitch}
+          agentName={agentName(selected)}
+          agentAvatar={selectedAgent?.avatar}
           onViewModeChange={onViewModeChange}
           onMailboxChange={(next) =>
             setListed((previous) =>
@@ -130,16 +194,41 @@ export function AgentMailHubScreen({
 
   return (
     <View style={{ gap: space.md }}>
-      <View style={[s.between, { alignItems: "flex-start", gap: 12 }]}>
-        <View style={{ gap: 4, flex: 1 }}>
-          <Text style={[typography.heading, { fontSize: 19 }]}>{t("agentMail.hubTitle")}</Text>
-          <Text style={s.muted}>
-            {listed ? t("agentMail.subtitle", { domain: listed.domain }) : t("agentMail.hubDetail")}
-          </Text>
+      <View style={[s.between, { alignItems: "flex-start", gap: 12, flexWrap: "wrap" }]}>
+        <View style={[s.row, { gap: 12, alignItems: "flex-start", flex: 1, minWidth: 220 }]}>
+          <View
+            style={{
+              width: 42,
+              height: 42,
+              borderRadius: radius.large,
+              backgroundColor: colors.sky,
+              alignItems: "center",
+              justifyContent: "center",
+            }}
+          >
+            <Inbox size={20} color={colors.primaryStrong} />
+          </View>
+          <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+            <Text
+              style={{
+                fontSize: 20,
+                lineHeight: 28,
+                fontWeight: "600",
+                color: colors.heading,
+              }}
+            >
+              {t("agentMail.hubTitle")}
+            </Text>
+            <Text style={s.small}>
+              {listed
+                ? t("agentMail.subtitle", { domain: listed.domain })
+                : t("agentMail.hubDetail")}
+            </Text>
+          </View>
         </View>
         <Button
           small
-          variant="ghost"
+          variant="outline"
           icon={RefreshCw}
           disabled={loading}
           onPress={() => void load()}
@@ -149,7 +238,9 @@ export function AgentMailHubScreen({
       </View>
       <ErrorNotice error={error} />
       {loading && !listed ? (
-        <ActivityIndicator color={colors.primary} />
+        <View style={{ paddingVertical: space.xl, alignItems: "center" }}>
+          <ActivityIndicator color={colors.primary} />
+        </View>
       ) : listed && !listed.enabled ? (
         <Empty
           icon={Inbox}
@@ -158,33 +249,35 @@ export function AgentMailHubScreen({
         />
       ) : listed ? (
         <>
-          {!listed.providerReady ? (
-            <View style={[s.error, { marginVertical: 0 }]}>
-              <Text style={[s.text, { flex: 1, color: colors.danger, fontSize: 13 }]}>
-                {t("agentMail.providerNotReady")}
-              </Text>
+          {!listed.providerReady ? <AlertBanner text={t("agentMail.providerNotReady")} /> : null}
+          {listed.killSwitch ? <AlertBanner text={t("agentMail.killSwitch")} /> : null}
+          <View
+            style={{
+              padding: space.md,
+              borderRadius: radius.large,
+              borderWidth: 1,
+              borderColor: colors.line,
+              backgroundColor: colors.paper,
+            }}
+          >
+            <View style={[s.row, { gap: 10, flexWrap: "wrap" }]}>
+              <StatTile label={t("agentMail.metricMailboxes")} value={listed.mailboxes.length} />
+              <StatTile
+                label={t("agentMail.metricActive")}
+                value={activeCount}
+                accent={activeCount > 0 ? colors.success : undefined}
+              />
+              <StatTile
+                label={t("agentMail.metricUnread")}
+                value={unreadTotal}
+                accent={unreadTotal > 0 ? colors.primaryStrong : undefined}
+              />
+              <StatTile
+                label={t("agentMail.metricPending")}
+                value={pendingTotal}
+                accent={pendingTotal > 0 ? colors.alertVolumeText : undefined}
+              />
             </View>
-          ) : null}
-          {listed.killSwitch ? (
-            <View style={[s.error, { marginVertical: 0 }]}>
-              <Text style={[s.text, { flex: 1, color: colors.danger, fontSize: 13 }]}>
-                {t("agentMail.killSwitch")}
-              </Text>
-            </View>
-          ) : null}
-          <View style={[s.row, { gap: 8, flexWrap: "wrap" }]}>
-            <Chip variant="secondary">
-              {t("agentMail.mailboxCount", { count: listed.mailboxes.length })}
-            </Chip>
-            <Chip variant="secondary">{t("agentMail.activeCount", { count: activeCount })}</Chip>
-            {unreadTotal > 0 ? (
-              <Chip tint={colors.sky}>{t("agentMail.unreadSummary", { count: unreadTotal })}</Chip>
-            ) : null}
-            {pendingTotal > 0 ? (
-              <Chip tint={colors.orange}>
-                {t("agentMail.pendingSummary", { count: pendingTotal })}
-              </Chip>
-            ) : null}
           </View>
           {listed.mailboxes.length === 0 ? (
             <Empty
@@ -194,52 +287,107 @@ export function AgentMailHubScreen({
             />
           ) : (
             <View style={{ gap: 10 }}>
+              <View style={[s.between, { gap: 8 }]}>
+                <Text
+                  style={{
+                    fontSize: 14,
+                    lineHeight: 22,
+                    fontWeight: "600",
+                    color: colors.text,
+                  }}
+                >
+                  {t("agentMail.allMailboxes")}
+                </Text>
+                <Text style={s.small}>
+                  {t("agentMail.mailboxCount", {
+                    count: listed.mailboxes.length,
+                  })}
+                </Text>
+              </View>
               {listed.mailboxes.map((mailbox) => {
+                const mailboxAgent = agentFor(mailbox);
                 const mailboxThreads = threads.filter((thread) => thread.mailboxId === mailbox.id);
                 const pending = mailboxThreads.reduce(
                   (sum, thread) => sum + thread.pendingCount,
                   0,
                 );
                 const unread = mailboxThreads.reduce((sum, thread) => sum + thread.unreadCount, 0);
+                const needsAttention = unread > 0 || pending > 0;
                 return (
-                  <Card key={mailbox.id} style={{ gap: 10 }}>
-                    <View style={[s.between, { alignItems: "flex-start", gap: 8 }]}>
-                      <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-                        <Text style={[s.text, { fontWeight: "600" }]}>{agentName(mailbox)}</Text>
-                        <Text selectable style={s.small}>
+                  <Card
+                    key={mailbox.id}
+                    style={{
+                      gap: 12,
+                      padding: space.md,
+                      borderColor: needsAttention ? colors.accentLine : colors.line,
+                    }}
+                  >
+                    <View style={[s.row, { gap: 10, alignItems: "flex-start" }]}>
+                      <AgentOrb avatar={mailboxAgent?.avatar ?? "orb"} size={38} />
+                      <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
+                        <View style={[s.row, { gap: 8, flexWrap: "wrap" }]}>
+                          <Text
+                            style={{
+                              fontSize: 15,
+                              lineHeight: 22,
+                              fontWeight: "600",
+                              color: colors.text,
+                            }}
+                          >
+                            {agentName(mailbox)}
+                          </Text>
+                          <StatusBadge
+                            tone={mailboxStatusTone(mailbox.status)}
+                            label={t(mailboxStatusLabelKey(mailbox.status))}
+                          />
+                        </View>
+                        <Text selectable style={[s.small, { fontSize: 12, lineHeight: 19 }]}>
                           {mailbox.address}
                         </Text>
                       </View>
-                      <StatusBadge
-                        tone={
-                          mailbox.status === "active"
-                            ? "done"
-                            : mailbox.status === "paused"
-                              ? "paused"
-                              : "failed"
-                        }
-                        label={t(mailboxStatusLabelKey(mailbox.status))}
-                      />
                     </View>
-                    <View style={[s.row, { gap: 6, flexWrap: "wrap" }]}>
-                      <Chip variant="outline">{t(policyLabelKey(mailbox.inboundPolicy))}</Chip>
-                      <Chip variant="outline">{t(replyModeLabelKey(mailbox.replyMode))}</Chip>
+                    <View style={[s.row, { gap: 8, flexWrap: "wrap" }]}>
                       {unread > 0 ? (
-                        <Chip tint={colors.sky}>
-                          {t("agentMail.unreadSummary", { count: unread })}
-                        </Chip>
+                        <StatusBadge
+                          tone="running"
+                          label={t("agentMail.unreadSummary", {
+                            count: unread,
+                          })}
+                          textColor={colors.primaryStrong}
+                          style={{ backgroundColor: colors.sky }}
+                        />
                       ) : null}
                       {pending > 0 ? (
-                        <Chip tint={colors.orange}>
-                          {t("agentMail.pendingSummary", { count: pending })}
-                        </Chip>
-                      ) : (
-                        <Text style={s.small}>{t("agentMail.pendingSummary", { count: 0 })}</Text>
-                      )}
+                        <StatusBadge
+                          tone="waiting"
+                          label={t("agentMail.pendingCount", {
+                            count: pending,
+                          })}
+                          textColor={colors.alertVolumeText}
+                          style={{ backgroundColor: colors.orange }}
+                        />
+                      ) : null}
+                      <View style={[s.row, { gap: 6, flexWrap: "wrap" }]}>
+                        <Text style={s.small}>{t(policyLabelKey(mailbox.inboundPolicy))}</Text>
+                        <Text style={[s.small, { color: colors.faint }]}>·</Text>
+                        <Text style={s.small}>{t(replyModeLabelKey(mailbox.replyMode))}</Text>
+                      </View>
                     </View>
                     <View style={[s.row, { gap: 8, flexWrap: "wrap" }]}>
                       <Button
                         small
+                        variant="default"
+                        icon={ChevronRight}
+                        onPress={() => {
+                          setSelectedId(mailbox.id);
+                          onViewModeChange?.("detail");
+                        }}
+                      >
+                        {t("agentMail.openMailbox")}
+                      </Button>
+                      <Button
+                        small
+                        variant="outline"
                         icon={Copy}
                         onPress={() => {
                           void copyText(mailbox.address)
@@ -249,17 +397,6 @@ export function AgentMailHubScreen({
                       >
                         {t("agentMail.copyAddress")}
                       </Button>
-                      <Button
-                        small
-                        variant="outline"
-                        icon={ChevronRight}
-                        onPress={() => {
-                          setSelectedId(mailbox.id);
-                          onViewModeChange?.("detail");
-                        }}
-                      >
-                        {t("agentMail.openMailbox")}
-                      </Button>
                     </View>
                   </Card>
                 );
@@ -268,7 +405,7 @@ export function AgentMailHubScreen({
           )}
         </>
       ) : !loading ? (
-        <Button small icon={RefreshCw} onPress={() => void load()}>
+        <Button small variant="outline" icon={RefreshCw} onPress={() => void load()}>
           {t("agentMail.refresh")}
         </Button>
       ) : null}
