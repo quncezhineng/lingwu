@@ -14,9 +14,14 @@ export async function modelFixture(
     dropAfterStart?: (index: number) => boolean;
     dropAfterText?: (index: number) => boolean;
     errorPart?: (index: number) => boolean;
+    /**
+     * 纯文本回复：当 `reply` 返回 undefined 时改用这里的文本作为助手正文，
+     * 不产生任何 function_call。用来模拟「模型只输出正文、没有调用结束工具」。
+     */
+    assistantText?: (index: number) => string | undefined;
   } = {},
 ) {
-  const { errorStatus, dropAfterStart, dropAfterText, errorPart } = options;
+  const { errorStatus, dropAfterStart, dropAfterText, errorPart, assistantText } = options;
   const requests: { path: string; body: string }[] = [];
   const server = createServer(async (request, response) => {
     let body = "";
@@ -129,11 +134,36 @@ export async function modelFixture(
         item: { ...item, status: "completed" },
       });
     }
+    // 纯文本回复：没有工具调用时，用 assistantText 生成一条完整的助手消息。
+    const textReply = item ? undefined : assistantText?.(index);
+    const messageItem =
+      textReply === undefined || textReply === null
+        ? undefined
+        : {
+            id: `msg-${index}`,
+            type: "message",
+            role: "assistant",
+            status: "completed",
+            content: [{ type: "output_text", text: textReply, annotations: [] }],
+          };
+    if (messageItem) {
+      emit("response.output_item.added", {
+        output_index: 0,
+        item: { ...messageItem, status: "in_progress", content: [] },
+      });
+      emit("response.output_text.delta", {
+        item_id: messageItem.id,
+        output_index: 0,
+        content_index: 0,
+        delta: textReply,
+      });
+      emit("response.output_item.done", { output_index: 0, item: messageItem });
+    }
     emit("response.completed", {
       response: {
         ...base,
         status: "completed",
-        output: item ? [{ ...item, status: "completed" }] : [],
+        output: item ? [{ ...item, status: "completed" }] : messageItem ? [messageItem] : [],
         usage: {
           input_tokens: 10,
           output_tokens: 5,

@@ -58,7 +58,7 @@ import {
 } from "./conversation-scroll";
 import { ComposerAttachments, FilePickerSheet } from "./file-picker";
 import { pickAndUploadFile } from "./file-upload";
-import { useTranslation } from "./i18n";
+import { runtimeLabel, useTranslation } from "./i18n";
 import {
   ArrowDown,
   Brain,
@@ -80,7 +80,7 @@ import { publishShare, type ShareBlock } from "./share-page";
 import { ShareCheckbox, ShareSelectionBar, shareCheckboxGap } from "./share-selection";
 import { skillCatalog } from "./skill-catalog";
 import { TaskAnalysisCard } from "./task-analysis-card";
-import { TASK_ANALYSIS_ACTIVE, taskStepCount } from "./task-analysis-logic";
+import { TASK_ANALYSIS_ACTIVE, taskAnalysisView } from "./task-analysis-logic";
 import { ToolStep } from "./tool-step";
 import { Button, colors, fonts, radius, Sheet, s, shadow } from "./ui";
 import { UserMessageMeta } from "./user-message-meta";
@@ -137,9 +137,9 @@ export function ChannelChatScreen({
   const channelTasks = (agentWorkspace?.tasks ?? []).filter(
     (task) => task.input?.channelId === channel.id,
   );
-  const analysisTask = channelTasks.find((task) => TASK_ANALYSIS_ACTIVE.has(task.status));
-  const analysisInProgress = analysisTask !== undefined;
-  const analysisStepProgress = analysisTask ? taskStepCount(analysisTask) : null;
+  const analysis = taskAnalysisView(
+    channelTasks.find((task) => TASK_ANALYSIS_ACTIVE.has(task.status)),
+  );
   // 长文折叠后的卡片：消息里只带 id，正文仍存产物（独立页读全文）。
   const artifactById = new Map(
     (agentWorkspace?.artifacts ?? []).map((artifact) => [artifact.id, artifact]),
@@ -1048,13 +1048,15 @@ export function ChannelChatScreen({
           })
         )}
 
-        {analysisInProgress && analysisTask && (
+        {analysis && (
           <View style={{ paddingVertical: 4 }}>
             <TaskAnalysisCard
-              label={t("chat.taskAnalysisInProgress")}
-              title={analysisTask.title}
+              label={t(analysis.labelKey)}
+              title={analysis.task.title}
+              waiting={analysis.waiting}
+              question={analysis.question ? runtimeLabel(analysis.question) : undefined}
               progress={
-                analysisStepProgress ? t("chat.taskAnalysisSteps", analysisStepProgress) : undefined
+                analysis.progress ? t("chat.taskAnalysisSteps", analysis.progress) : undefined
               }
             />
           </View>

@@ -716,12 +716,17 @@ export async function executeModelTask(
   });
   if (runError) throw new Error(runError);
   if (text) await ctx.event("step", "Agent update", text.slice(0, 12000));
-  return (
-    outcome ?? {
-      status: "waiting_input",
-      question:
-        "The agent reached the end of this run without confirming completion. Give it a follow-up instruction to continue.",
-      state: { ...task.state, lastUpdate: text },
-    }
-  );
+  if (outcome) return outcome;
+  // 邮件任务兜底：邮件提示词要求模型把回复正文作为任务结果提交，但模型可能只输出正文、
+  // 没有调用 finish_task。此时把本轮完整文本当作结果提交（status: succeeded），
+  // 避免任务永远停在 waiting_input、界面一直显示「正在进行任务分析…」。
+  const fallbackText = text.trim();
+  if (initial.input?.origin === "email" && fallbackText)
+    return service.finish(task, ctx, fallbackText);
+  return {
+    status: "waiting_input",
+    question:
+      "The agent reached the end of this run without confirming completion. Give it a follow-up instruction to continue.",
+    state: { ...task.state, lastUpdate: text },
+  };
 }

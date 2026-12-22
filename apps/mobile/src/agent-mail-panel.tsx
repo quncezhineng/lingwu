@@ -78,6 +78,7 @@ const THREAD_STATE_KEYS: Record<AgentMailThread["state"], TranslationKey> = {
 
 type CardTone = "sky" | "green" | "danger" | "neutral";
 type MailboxView = "mail" | "settings";
+type SenderListKind = "allowlist" | "blocklist" | "autoReplyAllowlist";
 
 const CARD_TONES: Record<CardTone, { background: string; foreground: string }> = {
   sky: { background: colors.sky, foreground: colors.primaryStrong },
@@ -601,6 +602,7 @@ function MessageCard({
   draftText,
   onDraftTextChange,
   onDecide,
+  onAutoReply,
   onSaveAttachment,
 }: {
   message: AgentMailMessage;
@@ -608,6 +610,7 @@ function MessageCard({
   draftText: string;
   onDraftTextChange: (value: string) => void;
   onDecide: (decision: AgentMailDecision["decision"], text?: string) => void;
+  onAutoReply?: () => void;
   onSaveAttachment: (attachment: AgentMailAttachment) => void;
 }) {
   const { t } = useTranslation();
@@ -778,6 +781,11 @@ function MessageCard({
           >
             {t(edited ? "agentMail.approveEditedSend" : "agentMail.approveSend")}
           </Button>
+          {onAutoReply ? (
+            <Button small variant="outline" icon={Reply} disabled={busy} onPress={onAutoReply}>
+              {t("agentMail.autoReplyEnableForSender")}
+            </Button>
+          ) : null}
           <Button small variant="ghost" disabled={busy} onPress={() => onDecide("deny")}>
             {t("agentMail.denyDraft")}
           </Button>
@@ -968,13 +976,26 @@ export function AgentMailboxPanel({
     });
   }
 
-  function updateList(kind: "allowlist" | "blocklist", next: string[]) {
-    const patch: AgentMailboxPatch =
-      kind === "allowlist" ? { allowlist: next } : { blocklist: next };
-    return patchMailbox(patch, t("agentMail.listUpdated"));
+  function emailList(kind: SenderListKind): string[] {
+    if (kind === "allowlist") return local.allowlist;
+    if (kind === "blocklist") return local.blocklist;
+    return local.autoReplyAllowlist;
   }
 
-  function addEmails(kind: "allowlist" | "blocklist", raw: string): boolean {
+  function updateList(kind: SenderListKind, next: string[]) {
+    const patch: AgentMailboxPatch =
+      kind === "allowlist"
+        ? { allowlist: next }
+        : kind === "blocklist"
+          ? { blocklist: next }
+          : { autoReplyAllowlist: next };
+    return patchMailbox(
+      patch,
+      t(kind === "autoReplyAllowlist" ? "agentMail.autoReplyListUpdated" : "agentMail.listUpdated"),
+    );
+  }
+
+  function addEmails(kind: SenderListKind, raw: string): boolean {
     const additions = raw
       .split(/[,;\s]+/)
       .map((item) => item.trim().toLowerCase())
@@ -984,17 +1005,33 @@ export function AgentMailboxPanel({
       setError(t("agentMail.emailInvalid"));
       return false;
     }
-    const current = kind === "allowlist" ? local.allowlist : local.blocklist;
-    const next = Array.from(new Set([...current, ...additions]));
+    if (kind === "autoReplyAllowlist" && additions.some((item) => local.blocklist.includes(item))) {
+      setError(t("agentMail.autoReplyBlockedSender"));
+      return false;
+    }
+    const next = Array.from(new Set([...emailList(kind), ...additions]));
     void updateList(kind, next);
     return true;
   }
 
-  function removeEmail(kind: "allowlist" | "blocklist", email: string) {
-    const current = kind === "allowlist" ? local.allowlist : local.blocklist;
+  function removeEmail(kind: SenderListKind, email: string) {
     void updateList(
       kind,
-      current.filter((item) => item !== email),
+      emailList(kind).filter((item) => item !== email),
+    );
+  }
+
+  function enableAutoReplyForSender(raw: string) {
+    const sender = raw.trim().toLowerCase();
+    if (!isEmail(sender)) return;
+    if (local.blocklist.includes(sender)) {
+      setError(t("agentMail.autoReplyBlockedSender"));
+      return;
+    }
+    const next = Array.from(new Set([...local.autoReplyAllowlist, sender]));
+    void patchMailbox(
+      { replyMode: "auto", autoReplyAllowlist: next },
+      t("agentMail.autoReplyEnabledForSender"),
     );
   }
 
@@ -1248,22 +1285,32 @@ export function AgentMailboxPanel({
           </View>
         ) : (
           <View style={{ gap: 10 }}>
-            {activeThread.messages.map((message) => (
-              <MessageCard
-                key={message.id}
-                message={message}
-                busy={busy !== null}
-                draftText={draftEdits[message.id] ?? message.text}
-                onDraftTextChange={(value) =>
-                  setDraftEdits((current) => ({
-                    ...current,
-                    [message.id]: value,
-                  }))
-                }
-                onDecide={(decision, text) => decide(message, decision, text)}
-                onSaveAttachment={(attachment) => saveAttachment(message, attachment)}
-              />
-            ))}
+            {activeThread.messages.map((message) => {
+              const recipient = message.to[0]?.trim().toLowerCase() ?? "";
+              const canAutoReply =
+                message.direction === "draft" &&
+                message.status === "awaiting_approval" &&
+                isEmail(recipient) &&
+                !local.autoReplyAllowlist.includes(recipient) &&
+                !local.blocklist.includes(recipient);
+              return (
+                <MessageCard
+                  key={message.id}
+                  message={message}
+                  busy={busy !== null}
+                  draftText={draftEdits[message.id] ?? message.text}
+                  onDraftTextChange={(value) =>
+                    setDraftEdits((current) => ({
+                      ...current,
+                      [message.id]: value,
+                    }))
+                  }
+                  onDecide={(decision, text) => decide(message, decision, text)}
+                  onAutoReply={canAutoReply ? () => enableAutoReplyForSender(recipient) : undefined}
+                  onSaveAttachment={(attachment) => saveAttachment(message, attachment)}
+                />
+              );
+            })}
           </View>
         )}
         {thread.state === "open" ? (
@@ -1448,7 +1495,11 @@ export function AgentMailboxPanel({
           </View>
           <View style={[s.row, { gap: 4 }]}>
             <Reply size={13} color={colors.muted} />
-            <Text style={s.small}>{t(replyModeKey(local.replyMode))}</Text>
+            <Text style={s.small}>
+              {local.replyMode === "auto"
+                ? t("agentMail.autoReplySummary", { count: local.autoReplyAllowlist.length })
+                : t(replyModeKey(local.replyMode))}
+            </Text>
           </View>
         </View>
       </View>
@@ -1793,13 +1844,34 @@ export function AgentMailboxPanel({
                       paddingHorizontal: 10,
                       paddingVertical: 8,
                       borderRadius: radius.medium,
-                      backgroundColor: colors.sky,
+                      backgroundColor:
+                        local.autoReplyAllowlist.length === 0 ? colors.errorSoft : colors.sky,
                     },
                   ]}
                 >
-                  <ShieldCheck size={14} color={colors.primaryStrong} />
-                  <Text style={[s.small, { flex: 1, color: colors.primaryStrong, lineHeight: 18 }]}>
-                    {t("agentMail.autoReplyNote")}
+                  {local.autoReplyAllowlist.length === 0 ? (
+                    <ShieldAlert size={14} color={colors.danger} />
+                  ) : (
+                    <ShieldCheck size={14} color={colors.primaryStrong} />
+                  )}
+                  <Text
+                    style={[
+                      s.small,
+                      {
+                        flex: 1,
+                        color:
+                          local.autoReplyAllowlist.length === 0
+                            ? colors.danger
+                            : colors.primaryStrong,
+                        lineHeight: 18,
+                      },
+                    ]}
+                  >
+                    {t(
+                      local.autoReplyAllowlist.length === 0
+                        ? "agentMail.autoReplyEmptyNote"
+                        : "agentMail.autoReplyNote",
+                    )}
                   </Text>
                 </View>
               ) : null}
@@ -1815,6 +1887,23 @@ export function AgentMailboxPanel({
               }}
             />
           </SectionCard>
+
+          {local.replyMode === "auto" ? (
+            <SenderListCard
+              icon={Reply}
+              tone="sky"
+              title={t("agentMail.autoReplyRecipientsLabel")}
+              hint={t("agentMail.autoReplyRecipientsHint")}
+              count={local.autoReplyAllowlist.length}
+              emptyLabel={t("agentMail.autoReplyRecipientsEmpty")}
+              items={local.autoReplyAllowlist}
+              placeholder={t("agentMail.emailPlaceholder")}
+              addLabel={t("agentMail.add")}
+              removeLabel={t("agentMail.remove")}
+              onAdd={(raw) => addEmails("autoReplyAllowlist", raw)}
+              onRemove={(email) => removeEmail("autoReplyAllowlist", email)}
+            />
+          ) : null}
 
           <SectionCard
             icon={Mail}

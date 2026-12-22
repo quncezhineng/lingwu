@@ -16,6 +16,11 @@ import { StatusBadge, type StatusTone } from "./status-badge";
 import { Button, Card, colors, Empty, ErrorNotice, radius, s, space } from "./ui";
 import { useWorkspace } from "./workspace";
 
+/** 邮箱卡栅格：列间距，以及开启两列 / 三列所需的容器宽度。 */
+const MAILBOX_GRID_GAP = 10;
+const MAILBOX_GRID_2COL = 560;
+const MAILBOX_GRID_3COL = 760;
+
 function policyLabelKey(policy: AgentMailbox["inboundPolicy"]): TranslationKey {
   if (policy === "allowlist") return "agentMail.policyAllowlist";
   if (policy === "open") return "agentMail.policyOpen";
@@ -116,6 +121,9 @@ export function AgentMailHubScreen({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  // 用列表容器的真实宽度（而不是窗口宽度）决定列数：本页嵌在设置页里，
+  // 窗口很宽时容器仍可能偏窄，用窗口宽度会算出过窄的卡片。
+  const [gridWidth, setGridWidth] = useState(0);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -191,6 +199,13 @@ export function AgentMailHubScreen({
   const activeCount = listed?.mailboxes.filter((item) => item.status === "active").length ?? 0;
   const pendingTotal = threads.reduce((sum, item) => sum + item.pendingCount, 0);
   const unreadTotal = threads.reduce((sum, item) => sum + item.unreadCount, 0);
+  // 宽栏三列、中栏两列、窄栏单列；容器太窄时退回单列，避免卡片内容被压扁。
+  const mailboxColumns =
+    gridWidth >= MAILBOX_GRID_3COL ? 3 : gridWidth >= MAILBOX_GRID_2COL ? 2 : 1;
+  const mailboxCellWidth =
+    mailboxColumns > 1
+      ? (gridWidth - MAILBOX_GRID_GAP * (mailboxColumns - 1)) / mailboxColumns
+      : undefined;
 
   return (
     <View style={{ gap: space.md }}>
@@ -286,7 +301,10 @@ export function AgentMailHubScreen({
               detail={t("agentMail.notProvisioned")}
             />
           ) : (
-            <View style={{ gap: 10 }}>
+            <View
+              style={{ gap: 10 }}
+              onLayout={(event) => setGridWidth(event.nativeEvent.layout.width)}
+            >
               <View style={[s.between, { gap: 8 }]}>
                 <Text
                   style={{
@@ -304,103 +322,123 @@ export function AgentMailHubScreen({
                   })}
                 </Text>
               </View>
-              {listed.mailboxes.map((mailbox) => {
-                const mailboxAgent = agentFor(mailbox);
-                const mailboxThreads = threads.filter((thread) => thread.mailboxId === mailbox.id);
-                const pending = mailboxThreads.reduce(
-                  (sum, thread) => sum + thread.pendingCount,
-                  0,
-                );
-                const unread = mailboxThreads.reduce((sum, thread) => sum + thread.unreadCount, 0);
-                const needsAttention = unread > 0 || pending > 0;
-                return (
-                  <Card
-                    key={mailbox.id}
-                    style={{
-                      gap: 12,
-                      padding: space.md,
-                      borderColor: needsAttention ? colors.accentLine : colors.line,
-                    }}
-                  >
-                    <View style={[s.row, { gap: 10, alignItems: "flex-start" }]}>
-                      <AgentOrb avatar={mailboxAgent?.avatar ?? "orb"} size={38} />
-                      <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
-                        <View style={[s.row, { gap: 8, flexWrap: "wrap" }]}>
-                          <Text
-                            style={{
-                              fontSize: 15,
-                              lineHeight: 22,
-                              fontWeight: "600",
-                              color: colors.text,
-                            }}
-                          >
-                            {agentName(mailbox)}
+              <View
+                style={
+                  mailboxColumns > 1
+                    ? { flexDirection: "row", flexWrap: "wrap", gap: MAILBOX_GRID_GAP }
+                    : { gap: 10 }
+                }
+              >
+                {listed.mailboxes.map((mailbox) => {
+                  const mailboxAgent = agentFor(mailbox);
+                  const mailboxThreads = threads.filter(
+                    (thread) => thread.mailboxId === mailbox.id,
+                  );
+                  const pending = mailboxThreads.reduce(
+                    (sum, thread) => sum + thread.pendingCount,
+                    0,
+                  );
+                  const unread = mailboxThreads.reduce(
+                    (sum, thread) => sum + thread.unreadCount,
+                    0,
+                  );
+                  const needsAttention = unread > 0 || pending > 0;
+                  return (
+                    <Card
+                      key={mailbox.id}
+                      style={{
+                        gap: 12,
+                        padding: space.md,
+                        borderColor: needsAttention ? colors.accentLine : colors.line,
+                        ...(mailboxCellWidth === undefined ? null : { width: mailboxCellWidth }),
+                      }}
+                    >
+                      <View style={[s.row, { gap: 10, alignItems: "flex-start" }]}>
+                        <AgentOrb avatar={mailboxAgent?.avatar ?? "orb"} size={38} />
+                        <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
+                          <View style={[s.row, { gap: 8, flexWrap: "wrap" }]}>
+                            <Text
+                              style={{
+                                fontSize: 15,
+                                lineHeight: 22,
+                                fontWeight: "600",
+                                color: colors.text,
+                              }}
+                            >
+                              {agentName(mailbox)}
+                            </Text>
+                            <StatusBadge
+                              tone={mailboxStatusTone(mailbox.status)}
+                              label={t(mailboxStatusLabelKey(mailbox.status))}
+                            />
+                          </View>
+                          <Text selectable style={[s.small, { fontSize: 12, lineHeight: 19 }]}>
+                            {mailbox.address}
                           </Text>
-                          <StatusBadge
-                            tone={mailboxStatusTone(mailbox.status)}
-                            label={t(mailboxStatusLabelKey(mailbox.status))}
-                          />
                         </View>
-                        <Text selectable style={[s.small, { fontSize: 12, lineHeight: 19 }]}>
-                          {mailbox.address}
-                        </Text>
                       </View>
-                    </View>
-                    <View style={[s.row, { gap: 8, flexWrap: "wrap" }]}>
-                      {unread > 0 ? (
-                        <StatusBadge
-                          tone="running"
-                          label={t("agentMail.unreadSummary", {
-                            count: unread,
-                          })}
-                          textColor={colors.primaryStrong}
-                          style={{ backgroundColor: colors.sky }}
-                        />
-                      ) : null}
-                      {pending > 0 ? (
-                        <StatusBadge
-                          tone="waiting"
-                          label={t("agentMail.pendingCount", {
-                            count: pending,
-                          })}
-                          textColor={colors.alertVolumeText}
-                          style={{ backgroundColor: colors.orange }}
-                        />
-                      ) : null}
-                      <View style={[s.row, { gap: 6, flexWrap: "wrap" }]}>
-                        <Text style={s.small}>{t(policyLabelKey(mailbox.inboundPolicy))}</Text>
-                        <Text style={[s.small, { color: colors.faint }]}>·</Text>
-                        <Text style={s.small}>{t(replyModeLabelKey(mailbox.replyMode))}</Text>
+                      <View style={[s.row, { gap: 8, flexWrap: "wrap" }]}>
+                        {unread > 0 ? (
+                          <StatusBadge
+                            tone="running"
+                            label={t("agentMail.unreadSummary", {
+                              count: unread,
+                            })}
+                            textColor={colors.primaryStrong}
+                            style={{ backgroundColor: colors.sky }}
+                          />
+                        ) : null}
+                        {pending > 0 ? (
+                          <StatusBadge
+                            tone="waiting"
+                            label={t("agentMail.pendingCount", {
+                              count: pending,
+                            })}
+                            textColor={colors.alertVolumeText}
+                            style={{ backgroundColor: colors.orange }}
+                          />
+                        ) : null}
+                        <View style={[s.row, { gap: 6, flexWrap: "wrap" }]}>
+                          <Text style={s.small}>{t(policyLabelKey(mailbox.inboundPolicy))}</Text>
+                          <Text style={[s.small, { color: colors.faint }]}>·</Text>
+                          <Text style={s.small}>
+                            {mailbox.replyMode === "auto"
+                              ? t("agentMail.autoReplySummary", {
+                                  count: mailbox.autoReplyAllowlist?.length ?? 0,
+                                })
+                              : t(replyModeLabelKey(mailbox.replyMode))}
+                          </Text>
+                        </View>
                       </View>
-                    </View>
-                    <View style={[s.row, { gap: 8, flexWrap: "wrap" }]}>
-                      <Button
-                        small
-                        variant="default"
-                        icon={ChevronRight}
-                        onPress={() => {
-                          setSelectedId(mailbox.id);
-                          onViewModeChange?.("detail");
-                        }}
-                      >
-                        {t("agentMail.openMailbox")}
-                      </Button>
-                      <Button
-                        small
-                        variant="outline"
-                        icon={Copy}
-                        onPress={() => {
-                          void copyText(mailbox.address)
-                            .then(() => notify(t("agentMail.addressCopied")))
-                            .catch(() => undefined);
-                        }}
-                      >
-                        {t("agentMail.copyAddress")}
-                      </Button>
-                    </View>
-                  </Card>
-                );
-              })}
+                      <View style={[s.row, { gap: 8, flexWrap: "wrap" }]}>
+                        <Button
+                          small
+                          variant="default"
+                          icon={ChevronRight}
+                          onPress={() => {
+                            setSelectedId(mailbox.id);
+                            onViewModeChange?.("detail");
+                          }}
+                        >
+                          {t("agentMail.openMailbox")}
+                        </Button>
+                        <Button
+                          small
+                          variant="outline"
+                          icon={Copy}
+                          onPress={() => {
+                            void copyText(mailbox.address)
+                              .then(() => notify(t("agentMail.addressCopied")))
+                              .catch(() => undefined);
+                          }}
+                        >
+                          {t("agentMail.copyAddress")}
+                        </Button>
+                      </View>
+                    </Card>
+                  );
+                })}
+              </View>
             </View>
           )}
         </>

@@ -111,7 +111,7 @@ import {
 import { ComposerAttachments, FilePickerSheet } from "./file-picker";
 import { pickAndUploadFile } from "./file-upload";
 import { type TranslationKey, useTranslation } from "./i18n";
-import { artifactTitle, statusLabel } from "./i18n/translate";
+import { artifactTitle, runtimeLabel, statusLabel } from "./i18n/translate";
 import {
   ArrowDown,
   ArrowUpRight,
@@ -148,7 +148,7 @@ import { SearchToolCard } from "./search-tool-card";
 import { publishShare, type ShareBlock } from "./share-page";
 import { ShareCheckbox, ShareSelectionBar, shareCheckboxGap } from "./share-selection";
 import { TaskAnalysisCard } from "./task-analysis-card";
-import { TASK_ANALYSIS_ACTIVE, taskStepCount } from "./task-analysis-logic";
+import { TASK_ANALYSIS_ACTIVE, taskAnalysisView } from "./task-analysis-logic";
 import { serverToolOutcome } from "./task-presentation";
 import { breakpoints, typography } from "./theme";
 import { FileThreadCard, TaskThreadCard } from "./thread-artifacts";
@@ -1588,10 +1588,12 @@ export function ChatScreen({
   }
   const threadTasks = (agentWorkspace?.tasks || []).filter((task) => task.threadId === threadId);
   // 对话内交后台的任务（delegate_task 创建）是否仍在分析：不依赖 SSE 流，
-  // 由工作区轮询驱动，直到任务进入终态才消失。
-  const analysisTask = threadTasks.find((task) => TASK_ANALYSIS_ACTIVE.has(task.status));
-  const analysisInProgress = analysisTask !== undefined;
-  const analysisStepProgress = analysisTask ? taskStepCount(analysisTask) : null;
+  // 由工作区轮询驱动，直到任务进入终态才消失。等待输入 / 审批时不再画成「分析中」，
+  // 改为展示需要用户处理的提示。
+  const analysis = taskAnalysisView(
+    threadTasks.find((task) => TASK_ANALYSIS_ACTIVE.has(task.status)),
+  );
+  const analysisInProgress = analysis !== undefined && !analysis.waiting;
   // 这版之前产生的消息没有真实时间记录。用对话里更早的真实记录（任务创建时间）
   // 当上界，在真实时间之间按顺序插值，历史对话才不会整片留白。
   const knownMessageTimes: Record<string, number> = {};
@@ -2404,15 +2406,15 @@ export function ChatScreen({
               );
             })
           )}
-          {analysisInProgress && analysisTask && (
+          {analysis && (
             <View key="task-analysis-card" style={{ width: "100%" }}>
               <TaskAnalysisCard
-                label={t("chat.taskAnalysisInProgress")}
-                title={analysisTask.title}
+                label={t(analysis.labelKey)}
+                title={analysis.task.title}
+                waiting={analysis.waiting}
+                question={analysis.question ? runtimeLabel(analysis.question) : undefined}
                 progress={
-                  analysisStepProgress
-                    ? t("chat.taskAnalysisSteps", analysisStepProgress)
-                    : undefined
+                  analysis.progress ? t("chat.taskAnalysisSteps", analysis.progress) : undefined
                 }
               />
             </View>

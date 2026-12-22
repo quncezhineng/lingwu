@@ -44,6 +44,8 @@ const chat = {
   "chat.recentResults": "Recent results",
   "chat.agentWorking": "Agent is working",
   "chat.taskAnalysisInProgress": "Task analysis in progress…",
+  "chat.taskAnalysisWaitingInput": "Waiting for your reply…",
+  "chat.taskAnalysisWaitingApproval": "Waiting for your approval…",
   "chat.taskAnalysisSteps": "{done}/{total} steps",
   "chat.retryResponse": "Retry response",
   "chat.streamingReply": "LingWu is writing a reply",

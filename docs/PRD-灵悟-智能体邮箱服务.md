@@ -235,7 +235,8 @@
 | 字段 | 取值 | 默认 | 说明 |
 | --- | --- | --- | --- |
 | `inboundPolicy` | `allowlist` / `open` / `disabled` | `allowlist` | 白名单默认含：账户资料里的用户邮箱、手动添加的联系人、平台内其他智能体（P1 内部直投） |
-| `replyMode` | `draft` / `auto` / `off` | `draft` | `draft`：自动起草回复，发送需用户批准；`auto`：白名单来信可自动回复（仍受限额/循环熔断约束）；`off`：只通知，不自动跑模型 |
+| `replyMode` | `draft` / `auto` / `off` | `draft` | `draft`：自动起草回复，发送需用户批准；`auto`：仅对 `autoReplyAllowlist` 中的发件人自动回复（仍受限额/循环熔断约束），其他来信仍生成待批准草稿；`off`：只通知，不自动跑模型 |
+| `autoReplyAllowlist` | 邮箱地址数组 | `[]` | `replyMode=auto` 时允许自动发送回复的发件人；与收信白名单解耦，黑名单优先 |
 | `notify` | `true` / `false` | `true` | 新邮件、待批准、隔离来信是否推通知 |
 
 **规则**：
@@ -481,6 +482,7 @@ export interface AgentMailbox {
   status: "active" | "paused" | "disabled" | "deleted";
   inboundPolicy: "allowlist" | "open" | "disabled";
   replyMode: "draft" | "auto" | "off";
+  autoReplyAllowlist: string[]; // replyMode=auto 时允许自动回复的发件人
   notify: boolean;
   allowlist: string[];        // 邮箱地址
   blocklist: string[];
@@ -549,7 +551,7 @@ export interface AgentMailMessage {
 | 方法 | 路径 | 说明 | 鉴权 |
 | --- | --- | --- | --- |
 | `GET` | `/api/agent-mail/mailboxes` | 当前账户的邮箱列表（按当前智能体 reconcile 后返回） | 用户登录态 |
-| `PATCH` | `/api/agent-mail/mailboxes/:id` | 修改策略（inboundPolicy / replyMode / notify / allowlist / blocklist / 状态） | 用户登录态 |
+| `PATCH` | `/api/agent-mail/mailboxes/:id` | 修改策略（inboundPolicy / replyMode / autoReplyAllowlist / notify / allowlist / blocklist / 状态） | 用户登录态 |
 | `POST` | `/api/agent-mail/mailboxes/:id/address` | 自定义/更换地址（校验唯一与保留名；旧地址停用） | 用户登录态 |
 | `GET` | `/api/agent-mail/threads?mailboxId=&state=` | 线程列表（分页） | 用户登录态 |
 | `GET` | `/api/agent-mail/threads/:id/messages` | 线程详情（邮件、草稿、工具轨迹） | 用户登录态 |

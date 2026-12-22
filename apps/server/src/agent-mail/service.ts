@@ -35,6 +35,13 @@ const MAX_TEXT_CHARS = 50_000;
 const MAX_HTML_CHARS = 200_000;
 const MAX_DRAFT_CHARS = 100_000;
 const INJECTION_QUARANTINE_SCORE = 40;
+/**
+ * 「无需回复」约定的固定文案。
+ *
+ * 邮件任务提示词要求模型用 `finish_task` 提交结果：需要回复时提交回复正文，
+ * 不需要回复时提交这段标记。`onEmailTaskSettled` 据此跳过起草，避免把标记本身当成回复发出去。
+ */
+const NO_REPLY_MARKER = "无需回复";
 
 const RESERVED_LOCAL_PARTS = new Set([
   "postmaster",
@@ -268,6 +275,17 @@ function isEmail(value: string): boolean {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value);
 }
 
+/** 兼容旧数据：未显式保存时按旧规则仅对白名单发件人自动回复。 */
+function normalizeMailboxRecord(mailbox: AgentMailbox): AgentMailbox {
+  if (Array.isArray(mailbox.autoReplyAllowlist)) {
+    return { ...mailbox, autoReplyAllowlist: uniqueEmails(mailbox.autoReplyAllowlist) };
+  }
+  return {
+    ...mailbox,
+    autoReplyAllowlist: mailbox.replyMode === "auto" ? uniqueEmails(mailbox.allowlist ?? []) : [],
+  };
+}
+
 export class AgentMailService {
   private readonly db: Store;
   private readonly config: Config;
@@ -390,6 +408,7 @@ export class AgentMailService {
       status: "active",
       inboundPolicy: "allowlist",
       replyMode: "draft",
+      autoReplyAllowlist: [],
       notify: true,
       allowlist: [],
       blocklist: [],
@@ -411,6 +430,7 @@ export class AgentMailService {
     if (!space || !Array.isArray(space.agents)) {
       return existing
         .filter((item) => item.status !== "deleted")
+        .map(normalizeMailboxRecord)
         .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
     }
     const deleted = new Set(space.deletedAgentIds ?? []);
@@ -443,6 +463,7 @@ export class AgentMailService {
     }
     return existing
       .filter((item) => item.status !== "deleted")
+      .map(normalizeMailboxRecord)
       .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
   }
 
@@ -454,7 +475,7 @@ export class AgentMailService {
     const mailbox = await this.db.get<AgentMailbox>(owner, MAILBOX_KIND, id);
     if (!mailbox || mailbox.status === "deleted")
       throw new AppError("Mailbox not found", 404, "MAILBOX_NOT_FOUND");
-    return mailbox;
+    return normalizeMailboxRecord(mailbox);
   }
 
   async patchMailbox(owner: string, id: string, patch: Patch): Promise<AgentMailbox> {
@@ -464,6 +485,11 @@ export class AgentMailService {
     if (patch.status !== undefined) next.status = patch.status;
     if (patch.inboundPolicy !== undefined) next.inboundPolicy = patch.inboundPolicy;
     if (patch.replyMode !== undefined) next.replyMode = patch.replyMode;
+    if (patch.autoReplyAllowlist !== undefined) {
+      next.autoReplyAllowlist = uniqueEmails(patch.autoReplyAllowlist).filter((item) =>
+        isEmail(item),
+      );
+    }
     if (patch.notify !== undefined) next.notify = patch.notify;
     if (patch.allowlist !== undefined) {
       next.allowlist = uniqueEmails(patch.allowlist).filter((item) => isEmail(item));
@@ -473,12 +499,16 @@ export class AgentMailService {
       next.blocklist = uniqueEmails(patch.blocklist).filter((item) => isEmail(item));
       next.allowlist = next.allowlist.filter((item) => !next.blocklist.includes(item));
     }
+    next.autoReplyAllowlist = next.autoReplyAllowlist.filter(
+      (item) => !next.blocklist.includes(item),
+    );
     const saved = await this.db.put(owner, MAILBOX_KIND, next);
     await this.audit(owner, saved.id, "mailbox.updated", {
       fields: Object.keys(patch),
       status: saved.status,
       inboundPolicy: saved.inboundPolicy,
       replyMode: saved.replyMode,
+      autoReplyAllowlistCount: saved.autoReplyAllowlist.length,
     });
     return saved;
   }
@@ -533,7 +563,7 @@ export class AgentMailService {
     if (mailbox.status === "paused" || mailbox.status === "disabled")
       return { kind: "rejected", owner: entry.owner };
     if (mailbox.inboundPolicy === "disabled") return { kind: "rejected", owner: entry.owner };
-    return { kind: "mailbox", owner: entry.owner, mailbox };
+    return { kind: "mailbox", owner: entry.owner, mailbox: normalizeMailboxRecord(mailbox) };
   }
 
   private authFailed(auth: { spf?: string; dkim?: string; dmarc?: string } | undefined): boolean {
@@ -620,7 +650,8 @@ export class AgentMailService {
     const who = agent?.name ?? mailbox.displayName;
     const lines: string[] = [
       `你（${who}）的专属邮箱 ${mailbox.address} 收到了一封新邮件。请阅读后判断是否需要回复。`,
-      "如果需要回复，请直接输出给发件人的回复正文（纯文本，不要包含邮件头、主题行或解释）。如果不需要回复，只输出“无需回复”。",
+      `需要回复时：把给发件人的回复正文（纯文本，不要包含邮件头、主题行或解释）作为 finish_task 的 summary 提交，必须调用 finish_task，本轮才算完成。`,
+      `不需要回复时：调用 finish_task，summary 只填「${NO_REPLY_MARKER}」。`,
       "",
       `发件人：${message.from}`,
       `主题：${message.subject || "(无主题)"}`,
@@ -1077,13 +1108,17 @@ export class AgentMailService {
     const threadId = typeof task.input.threadId === "string" ? task.input.threadId : "";
     const messageId = typeof task.input.messageId === "string" ? task.input.messageId : "";
     if (!mailboxId || !threadId || !messageId) return;
-    const mailbox = await this.db.get<AgentMailbox>(owner, MAILBOX_KIND, mailboxId);
+    const storedMailbox = await this.db.get<AgentMailbox>(owner, MAILBOX_KIND, mailboxId);
     const thread = await this.db.get<AgentMailThread>(owner, THREAD_KIND, threadId);
     const inbound = await this.db.get<AgentMailMessage>(owner, MESSAGE_KIND, messageId);
-    if (!mailbox || !thread || !inbound) return;
+    if (!storedMailbox || !thread || !inbound) return;
+    const mailbox = normalizeMailboxRecord(storedMailbox);
     if (mailbox.status !== "active") return;
     const at = this.iso();
-    if (task.status !== "succeeded") {
+    // 只有终态里的失败 / 取消才把来信标成失败。queued / running / waiting_input /
+    // waiting_approval 等非终态还要等后续执行（worker 每次跑完都会回调这里），
+    // 若一律标失败，会把仍在等待用户或审批的来信误判成处理失败。
+    if (task.status === "failed" || task.status === "cancelled") {
       await this.db.put(owner, MESSAGE_KIND, {
         ...inbound,
         status: "failed",
@@ -1096,8 +1131,9 @@ export class AgentMailService {
       });
       return;
     }
+    if (task.status !== "succeeded") return;
     const replyText = task.result?.trim();
-    if (!replyText) {
+    if (!replyText || replyText === NO_REPLY_MARKER) {
       await this.audit(owner, inbound.id, "task.no_reply", { taskId: task.id });
       return;
     }
@@ -1149,8 +1185,12 @@ export class AgentMailService {
       taskId: task.id,
     });
 
-    const senderAllowlisted = mailbox.allowlist.includes(inbound.from.trim().toLowerCase());
-    if (mailbox.replyMode === "auto" && senderAllowlisted) {
+    const sender = inbound.from.trim().toLowerCase();
+    const autoReplyAllowed =
+      mailbox.replyMode === "auto" &&
+      !mailbox.blocklist.includes(sender) &&
+      mailbox.autoReplyAllowlist.includes(sender);
+    if (autoReplyAllowed) {
       try {
         await this.sendDraft(owner, draft, { auto: true });
         return;
@@ -1521,6 +1561,11 @@ export class AgentMailService {
           "RECIPIENT_NOT_ALLOWED",
         );
     }
+    if (options.auto) {
+      const autoTargets = normalizeMailboxRecord(mailbox).autoReplyAllowlist;
+      if (recipients.some((recipient) => !autoTargets.includes(recipient)))
+        throw new AppError("收件人不在自动回复名单中，无法自动发送", 403, "AUTO_REPLY_NOT_ALLOWED");
+    }
     const counts = await this.outboundCounts(owner, mailbox.id);
     const perHour = this.config.agentMailRatePerHour ?? 20;
     const perDay = this.config.agentMailRatePerDay ?? 100;
@@ -1682,6 +1727,7 @@ export class AgentMailService {
           ...mailbox,
           blocklist: uniqueEmails([...mailbox.blocklist, sender]),
           allowlist: mailbox.allowlist.filter((item) => item !== sender),
+          autoReplyAllowlist: mailbox.autoReplyAllowlist.filter((item) => item !== sender),
           updatedAt: at,
         });
         const ignored: AgentMailMessage = { ...message, status: "ignored", updatedAt: at };
@@ -1757,7 +1803,12 @@ export class AgentMailService {
       }
       if (event.type !== "bounced" && event.type !== "complained" && event.type !== "failed")
         continue;
-      const mailbox = await this.db.get<AgentMailbox>(index.owner, MAILBOX_KIND, message.mailboxId);
+      const storedMailbox = await this.db.get<AgentMailbox>(
+        index.owner,
+        MAILBOX_KIND,
+        message.mailboxId,
+      );
+      const mailbox = storedMailbox ? normalizeMailboxRecord(storedMailbox) : null;
       const recipient = (event.recipient ?? message.to[0] ?? "").trim().toLowerCase();
       await this.db.put(index.owner, MESSAGE_KIND, {
         ...message,
@@ -1770,6 +1821,7 @@ export class AgentMailService {
           ...mailbox,
           blocklist: uniqueEmails([...mailbox.blocklist, recipient]),
           allowlist: mailbox.allowlist.filter((item) => item !== recipient),
+          autoReplyAllowlist: mailbox.autoReplyAllowlist.filter((item) => item !== recipient),
           updatedAt: at,
         });
         if (mailbox.notify)

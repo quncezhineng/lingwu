@@ -41,6 +41,8 @@ const chat = {
   "chat.recentResults": "最近结果",
   "chat.agentWorking": "智能体正在工作",
   "chat.taskAnalysisInProgress": "正在进行任务分析…",
+  "chat.taskAnalysisWaitingInput": "等待你的回复…",
+  "chat.taskAnalysisWaitingApproval": "等待你的审批…",
   "chat.taskAnalysisSteps": "{done}/{total} 步",
   "chat.retryResponse": "重试回复",
   "chat.streamingReply": "灵悟正在撰写回复",

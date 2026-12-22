@@ -9498,3 +9498,36 @@ Render 构建在 `tsc -p tsconfig.build.json` 阶段失败：`apps/server/src/ag
 
 - 本次隐藏的是普通邮箱入口（`app.titleMail`），**不影响**「智能体邮箱 / agent-mail」那一行（`agentMail.hubTitle`）。
 - 能力市场里的邮件条目（`capability-hub.tsx`）未做改动。
+
+### 2026-12-22 · 修复邮件任务停在「正在进行任务分析…」
+
+**背景**
+
+见 [email-task-stuck-report.md](./email-task-stuck-report.md)：入站邮件创建的后台任务会停在非终态，界面一直转圈显示「正在进行任务分析…」。按报告第 8 节的建议修复代码（第 1、7 条属线上核对，非代码改动）。
+
+**处理**
+
+- 邮件任务提示词与结束条件对齐（报告第 2 条）
+  - [service.ts](../apps/server/src/agent-mail/service.ts#L650-L656)：`buildTaskPrompt` 改为明确要求「需要回复时把回复正文作为 `finish_task` 的 summary 提交」；不需要回复时 `finish_task` 的 summary 只填新增常量 `NO_REPLY_MARKER`（「无需回复」）。不再要求「直接输出正文」却不调用结束工具。
+  - [model.ts](../apps/server/src/engine/model.ts#L719-L730)：`executeModelTask` 增加兜底。当 `input.origin === "email"`、本轮已有完整文本却未调用结束工具时，用 `service.finish()` 把该文本作为任务结果提交（`succeeded`），而不是打成 `waiting_input`。
+- `onEmailTaskSettled` 只处理终态（报告第 3 条）
+  - [service.ts](../apps/server/src/agent-mail/service.ts#L1115-L1135)：只有 `failed` / `cancelled` 才把来信标成失败；`queued` / `running` / `waiting_input` / `waiting_approval` 等非终态直接返回，等后续执行回调。成功分支同时忽略 `NO_REPLY_MARKER`（记为 `task.no_reply` 审计，不起草）。
+- 前端不再把「等待输入」画成分析中（报告第 4、5 条）
+  - [task-analysis-logic.ts](../apps/mobile/src/task-analysis-logic.ts)：新增 `TASK_ANALYSIS_WAITING`、`TaskAnalysisView`、`taskAnalysisView(task)`。区分 `queued` / `running` / `waiting_input` / `waiting_approval`；等待态返回对应文案并带上问题原文；进度只在步骤真正推进后返回，避免「0/4 步」被误读为卡在第一步。
+  - [task-analysis-card.tsx](../apps/mobile/src/task-analysis-card.tsx)：新增 `waiting` / `question` 展示，等待态改用灯泡图标与弱化配色，不再转圈。
+  - [chat.tsx](../apps/mobile/src/chat.tsx#L1593-L1596)、[channel-chat.tsx](../apps/mobile/src/channel-chat.tsx#L137-L142)：改用 `taskAnalysisView` 派生展示模型。
+  - i18n：`apps/mobile/src/i18n/locales/{en,zh-Hans}/chat.ts` 新增 `chat.taskAnalysisWaitingInput`（「等待你的回复…」）、`chat.taskAnalysisWaitingApproval`（「等待你的审批…」）。
+- 补测试（报告第 6 条）
+  - [agent-mail.test.ts](../tests/agent-mail.test.ts)：新增 4 条走真实执行链的用例（独立建库 + 模型后端）：①收信 → worker 执行 → 落 `awaiting_approval` 草稿；②模型只输出正文、不调用 `finish_task` → 兜底 `succeeded` 并起草；③无可用模型 → `waiting_input` 且来信保持 `dispatched`、不标失败、不起草；④无 worker → 停在 `queued`、来信 `dispatched`、无错误。替代原先手工改库的完成路径。
+  - [helpers/model.ts](../tests/helpers/model.ts)：`modelFixture` 增加 `assistantText`，模拟「只输出正文、无工具调用」。
+  - [task-analysis-card.test.ts](../apps/mobile/test/task-analysis-card.test.ts)：覆盖等待态、`undefined`、`done === 0` 不显示进度等。
+
+**验证**
+
+- `pnpm test`：**1620/1620** 通过（含 `apps/mobile/test/*.test.ts`）。
+- `pnpm --dir apps/mobile typecheck` 通过；`biome check` 对本次改动文件无告警。
+
+**注意事项**
+
+- 报告第 1、7 条仍需线上核对：确认该用户的邮件任务状态，以及线上 `TASK_WORKER_ENABLED` 与实际 worker 进程。`render.yaml` 该项为 `"true"`，但不能证明事发时进程在领取任务。
+- 非邮件任务行为不变：模型不调用结束工具时仍回到 `waiting_input`（`state.lastUpdate` 保留本轮文本）。

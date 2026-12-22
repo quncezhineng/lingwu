@@ -14,6 +14,8 @@ export interface AgentMailbox {
   status: "active" | "paused" | "disabled" | "deleted";
   inboundPolicy: "allowlist" | "open" | "disabled";
   replyMode: "draft" | "auto" | "off";
+  /** replyMode=auto 时，仅对这些发件人自动发送回复。 */
+  autoReplyAllowlist: string[];
   notify: boolean;
   allowlist: string[];
   blocklist: string[];
@@ -131,6 +133,7 @@ export const agentMailboxPatchSchema = z.object({
   status: z.enum(["active", "paused", "disabled"]).optional(),
   inboundPolicy: z.enum(["allowlist", "open", "disabled"]).optional(),
   replyMode: z.enum(["draft", "auto", "off"]).optional(),
+  autoReplyAllowlist: z.array(z.email()).max(100).optional(),
   notify: z.boolean().optional(),
   allowlist: z.array(z.email()).max(100).optional(),
   blocklist: z.array(z.email()).max(100).optional(),

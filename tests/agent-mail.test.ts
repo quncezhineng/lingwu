@@ -16,6 +16,7 @@ import type {
   AgentMailThread,
   AgentMailThreadView,
 } from "../packages/domain/src/agent-mail.ts";
+import { modelFixture } from "./helpers/model.ts";
 
 type App = Awaited<ReturnType<typeof createApp>>;
 
@@ -59,6 +60,7 @@ function makeConfig(dataDir: string): Config {
     resendApiKey: "re_test_key",
     resendInboundWebhookSecret: webhookSecret,
     resendEventsWebhookSecret: webhookSecret,
+    rateLimitMaxRequests: 1000,
   };
 }
 
@@ -268,6 +270,7 @@ test("mailbox lifecycle: allocate, rename keeps address, change address, uniquen
   assert.notEqual(fixture.mailboxes[0].address, fixture.mailboxes[1].address);
   assert.equal(fixture.mailbox.inboundPolicy, "allowlist");
   assert.equal(fixture.mailbox.replyMode, "draft");
+  assert.deepEqual(fixture.mailbox.autoReplyAllowlist, []);
 
   // Rename agent: mailbox address stays stable.
   const agents = [
@@ -384,14 +387,21 @@ test("mailbox settings patch normalizes allowlist/blocklist and policy", async (
     inboundPolicy: "open",
     replyMode: "auto",
     notify: false,
-    allowlist: ["Boss@Example.com", "boss@example.com"],
+    allowlist: ["Boss@Example.com", "boss@example.com", "advisor@example.com"],
     blocklist: ["boss@example.com", "spam@example.com"],
+    autoReplyAllowlist: [
+      "Advisor@Example.com",
+      "advisor@example.com",
+      "spam@example.com",
+      "boss@example.com",
+    ],
   });
   assert.equal(updated.inboundPolicy, "open");
   assert.equal(updated.replyMode, "auto");
   assert.equal(updated.notify, false);
-  assert.deepEqual(updated.allowlist, []);
+  assert.deepEqual(updated.allowlist, ["advisor@example.com"]);
   assert.deepEqual(updated.blocklist, ["boss@example.com", "spam@example.com"]);
+  assert.deepEqual(updated.autoReplyAllowlist, ["advisor@example.com"]);
   const status = await read<{ enabled: boolean; providerReady: boolean; domain: string }>(
     fixture.token,
     "GET",
@@ -1000,10 +1010,11 @@ test("rate limit, kill switch, auto reply headers and bounce blocklist", async (
   assert.equal(eventsAgain.status, 200);
   assert.equal(((await eventsAgain.json()) as { processed: number }).processed, 0);
 
-  // Auto reply: allowlisted sender + replyMode=auto sends without manual approval.
+  // Auto reply only applies to senders on autoReplyAllowlist.
   const autoFixture = await setupOwner();
   await patchMailbox(autoFixture, {
-    allowlist: ["boss@example.com"],
+    allowlist: ["boss@example.com", "advisor@example.com"],
+    autoReplyAllowlist: ["boss@example.com"],
     replyMode: "auto",
   });
   const autoInbound = inboundPayload({
@@ -1027,6 +1038,59 @@ test("rate limit, kill switch, auto reply headers and bounce blocklist", async (
   const autoDetail = await threadMessages(autoFixture, autoResult.threadId);
   const autoSent = autoDetail.messages.find((item) => item.status === "sent");
   assert.equal(autoSent?.direction, "outbound");
+
+  // Sender allowed to write in but absent from autoReplyAllowlist still needs approval.
+  const advisorInbound = inboundPayload({
+    to: autoFixture.mailbox.address,
+    from: "advisor@example.com",
+    subject: "Manual",
+    text: "Please reply manually",
+    messageId: "<advisor@example.com>",
+  });
+  const advisorRes = await postSigned("/api/agent-mail/inbound", advisorInbound);
+  const advisorResult = (
+    (await advisorRes.json()) as {
+      results: { threadId: string; taskId: string }[];
+    }
+  ).results[0];
+  await completeEmailTask(autoFixture.owner, advisorResult.taskId, "Manual reply body");
+  assert.equal(sentMails.length, sentBeforeAuto + 1);
+  const advisorDetail = await threadMessages(autoFixture, advisorResult.threadId);
+  const pendingDraft = advisorDetail.messages.find((item) => item.direction === "draft");
+  assert.equal(pendingDraft?.status, "awaiting_approval");
+
+  // Legacy mailbox records without autoReplyAllowlist fall back to the allowlist.
+  const legacyFixture = await setupOwner();
+  await patchMailbox(legacyFixture, {
+    allowlist: ["boss@example.com"],
+    replyMode: "auto",
+  });
+  const stored = await db.get<AgentMailbox>(
+    legacyFixture.owner,
+    "agent_mailboxes",
+    legacyFixture.mailbox.id,
+  );
+  assert.ok(stored);
+  const { autoReplyAllowlist: _legacyField, ...legacyMailbox } = stored;
+  await db.put(legacyFixture.owner, "agent_mailboxes", legacyMailbox as AgentMailbox);
+  const legacyInboundRes = await postSigned(
+    "/api/agent-mail/inbound",
+    inboundPayload({
+      to: legacyFixture.mailbox.address,
+      from: "boss@example.com",
+      subject: "Legacy auto",
+      text: "Legacy reply",
+      messageId: "<legacy-auto@example.com>",
+    }),
+  );
+  const legacyResult = (
+    (await legacyInboundRes.json()) as {
+      results: { taskId: string }[];
+    }
+  ).results[0];
+  const sentBeforeLegacy = sentMails.length;
+  await completeEmailTask(legacyFixture.owner, legacyResult.taskId, "Legacy auto body");
+  assert.equal(sentMails.length, sentBeforeLegacy + 1);
 });
 
 test("thread unread count, read/archive routes and quarantined reply guard", async () => {
@@ -1173,4 +1237,237 @@ test("thread unread count, read/archive routes and quarantined reply guard", asy
     (await listed()).threads.find((item) => item.id === stranger.threadId)?.state,
     "quarantined",
   );
+});
+
+// ─── 真实执行链：收信 → 后台任务 → 草稿 ───
+//
+// 上面共享的 `server` 是 sample 后端，邮件任务没有可用模型，只会停在 waiting_input，
+// 所以完成路径只能用 `completeEmailTask` 手工改库。下面几个用例各自独立建库并挂模型后端，
+// 让整条执行链（收信 → 建任务 → worker 执行 → 落草稿）真的跑一遍。
+
+/** 独立建库 + 模型后端的邮箱应用；`model` 传 undefined 模拟「后端是 model 但没有可用模型」。 */
+async function modelMailApp(directory: string, overrides: Partial<Config> = {}) {
+  const db = await createStore({ dataDir: join(directory, "db") });
+  const app = await createApp(
+    db,
+    { ...makeConfig(directory), agentBackend: "model", model: "openai/fixture", ...overrides },
+    { agentMailProvider: provider() },
+  );
+  return { db, app };
+}
+
+async function mailCall(
+  app: App,
+  token: string,
+  method: string,
+  path: string,
+  body?: unknown,
+): Promise<Response> {
+  return app.app.request(`/api${path}`, {
+    method,
+    headers: headers(token),
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  });
+}
+
+async function mailRead<T>(
+  app: App,
+  token: string,
+  method: string,
+  path: string,
+  body?: unknown,
+  status = 200,
+): Promise<T> {
+  const response = await mailCall(app, token, method, path, body);
+  assert.equal(response.status, status, await response.clone().text());
+  return response.json() as Promise<T>;
+}
+
+/** 对指定应用签名投递 webhook（模块级 `postSigned` 固定发往共享实例）。 */
+async function postSignedTo(app: App, path: string, payload: unknown): Promise<Response> {
+  const body = JSON.stringify(payload);
+  const svixId = `msg_${randomUUID()}`;
+  const timestamp = Math.floor(Date.now() / 1000);
+  return app.app.request(path, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "svix-id": svixId,
+      "svix-timestamp": String(timestamp),
+      "svix-signature": svixSignature(webhookSecret, svixId, timestamp, body),
+    },
+    body,
+  });
+}
+
+/** 建所有者 + 智能体邮箱，并把回信模式固定为「先起草、待人批准」。 */
+async function mailOwner(app: App, name = "投研分析师") {
+  const owner = `user-${randomUUID().slice(0, 8)}`;
+  const token = (await app.auth.issue(owner)).token;
+  const agents = [agentFixture("system-agent", "灵悟", true), agentFixture(`agent-${owner}`, name)];
+  const saved = await app.app.request("/api/agent-space", {
+    method: "PUT",
+    headers: headers(token),
+    body: JSON.stringify(spacePayload(agents)),
+  });
+  assert.equal(saved.status, 200, await saved.clone().text());
+  const listed = await mailRead<AgentMailboxListResponse>(
+    app,
+    token,
+    "GET",
+    "/agent-mail/mailboxes",
+  );
+  const mailbox = listed.mailboxes.find((item) => item.agentId === agents[1].id);
+  assert.ok(mailbox, "agent mailbox should exist");
+  const patched = await mailRead<AgentMailbox>(
+    app,
+    token,
+    "PATCH",
+    `/agent-mail/mailboxes/${mailbox.id}`,
+    { allowlist: ["boss@example.com"], replyMode: "draft" },
+  );
+  return { owner, token, mailbox: patched };
+}
+
+interface DeliveredMail {
+  status: string;
+  taskId: string;
+  threadId: string;
+  messageId: string;
+}
+
+async function deliverMail(
+  app: App,
+  mailbox: AgentMailbox,
+  messageId: string,
+): Promise<DeliveredMail> {
+  const response = await postSignedTo(
+    app,
+    "/api/agent-mail/inbound",
+    inboundPayload({
+      to: mailbox.address,
+      from: "boss@example.com",
+      subject: "Q1 展望",
+      text: "请给出一页摘要。",
+      messageId,
+    }),
+  );
+  assert.equal(response.status, 200, await response.clone().text());
+  const result = ((await response.json()) as { results: DeliveredMail[] }).results[0];
+  assert.equal(result.status, "accepted");
+  assert.ok(result.taskId, "an allowlisted mail starts a task");
+  return result;
+}
+
+function emailThread(app: App, token: string, threadId: string) {
+  return mailRead<{ thread: AgentMailThread; messages: AgentMailMessage[] }>(
+    app,
+    token,
+    "GET",
+    `/agent-mail/threads/${threadId}/messages`,
+  );
+}
+
+test("an inbound mail runs through the model worker into a draft awaiting approval", async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), "lingwu-agent-mail-worker-"));
+  const calls: { name: string; arguments: object }[] = [
+    { name: "finish_task", arguments: { summary: "这是模型提交的回复正文。" } },
+  ];
+  await modelFixture(t, (index) => calls[index]);
+  const { db, app } = await modelMailApp(directory);
+  try {
+    const fixture = await mailOwner(app);
+    const result = await deliverMail(app, fixture.mailbox, "<worker-1@example.com>");
+    // 收信只负责入队，执行发生在 worker。
+    const queued = await app.agent.getTask(fixture.owner, result.taskId);
+    assert.equal(queued.status, "queued");
+    await app.agent.worker.tick();
+    const done = await app.agent.getTask(fixture.owner, result.taskId);
+    assert.equal(done.status, "succeeded", done.error ?? done.question);
+    assert.equal(done.result, "这是模型提交的回复正文。");
+    const detail = await emailThread(app, fixture.token, result.threadId);
+    const draft = detail.messages.find((item) => item.direction === "draft");
+    assert.ok(draft, "the worker result becomes a draft awaiting approval");
+    assert.equal(draft.status, "awaiting_approval");
+    assert.equal(draft.text, "这是模型提交的回复正文。");
+    assert.equal(detail.messages.find((item) => item.id === result.messageId)?.status, "drafted");
+  } finally {
+    await app.agent.stop();
+    await db.close();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("a mail task settles when the model replies with text instead of finish_task", async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), "lingwu-agent-mail-fallback-"));
+  const text = "模型只输出了正文，没有调用结束工具。";
+  // 只输出正文、没有任何 function_call：邮件提示词要求调用 finish_task，但模型没照做。
+  await modelFixture(t, () => undefined, {
+    assistantText: (index) => (index === 0 ? text : undefined),
+  });
+  const { db, app } = await modelMailApp(directory);
+  try {
+    const fixture = await mailOwner(app);
+    const result = await deliverMail(app, fixture.mailbox, "<fallback-1@example.com>");
+    await app.agent.worker.tick();
+    const done = await app.agent.getTask(fixture.owner, result.taskId);
+    assert.equal(done.status, "succeeded", done.error ?? done.question);
+    assert.equal(done.result, text);
+    const detail = await emailThread(app, fixture.token, result.threadId);
+    assert.equal(detail.messages.find((item) => item.direction === "draft")?.text, text);
+  } finally {
+    await app.agent.stop();
+    await db.close();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("a mail task without a usable model waits for input instead of failing the mail", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "lingwu-agent-mail-nomodel-"));
+  const { db, app } = await modelMailApp(directory, { model: undefined });
+  try {
+    const fixture = await mailOwner(app);
+    const result = await deliverMail(app, fixture.mailbox, "<no-model-1@example.com>");
+    await app.agent.worker.tick();
+    const task = await app.agent.getTask(fixture.owner, result.taskId);
+    assert.equal(task.status, "waiting_input", task.error ?? task.question);
+    // 等待用户继续不是失败：来信保持已派发，也不起草。
+    const detail = await emailThread(app, fixture.token, result.threadId);
+    assert.equal(
+      detail.messages.find((item) => item.id === result.messageId)?.status,
+      "dispatched",
+    );
+    assert.equal(
+      detail.messages.some((item) => item.direction === "draft"),
+      false,
+    );
+  } finally {
+    await app.agent.stop();
+    await db.close();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("an inbound mail stays queued when no worker picks it up", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "lingwu-agent-mail-noworker-"));
+  const { db, app } = await modelMailApp(directory);
+  try {
+    const fixture = await mailOwner(app);
+    const result = await deliverMail(app, fixture.mailbox, "<no-worker-1@example.com>");
+    // 没有 worker（TASK_WORKER_ENABLED=false）：任务留在队列里，来信既不是失败也没有草稿。
+    const task = await app.agent.getTask(fixture.owner, result.taskId);
+    assert.equal(task.status, "queued");
+    const detail = await emailThread(app, fixture.token, result.threadId);
+    const inboundMessage = detail.messages.find((item) => item.id === result.messageId);
+    assert.equal(inboundMessage?.status, "dispatched");
+    assert.equal(inboundMessage?.error, undefined);
+    assert.equal(
+      detail.messages.some((item) => item.direction === "draft"),
+      false,
+    );
+  } finally {
+    await app.agent.stop();
+    await db.close();
+    await rm(directory, { recursive: true, force: true });
+  }
 });

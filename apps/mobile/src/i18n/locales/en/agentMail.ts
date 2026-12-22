@@ -38,15 +38,29 @@ const agentMail = {
   "agentMail.policyOpen": "Open (verified senders)",
   "agentMail.policyDisabled": "Reject all mail",
   "agentMail.replyModeLabel": "Reply mode",
-  "agentMail.replyModeHint": "How the agent responds after receiving mail.",
+  "agentMail.replyModeHint":
+    "Choose whether replies are saved as drafts or sent automatically to selected senders.",
   "agentMail.replyDraft": "Draft for approval",
-  "agentMail.replyAuto": "Auto-reply allowlist",
+  "agentMail.replyAuto": "Auto-reply",
   "agentMail.replyOff": "Notify only",
   "agentMail.notifyLabel": "Notify me about new mail",
   "agentMail.notifyHint": "Notify you about new mail and pending drafts.",
   "agentMail.settingsSaved": "Mailbox settings saved",
   "agentMail.autoReplyNote":
-    "Auto-reply only applies to allowlisted senders; every message is still recorded.",
+    "Only senders on the auto-reply list get replies automatically; other messages still become drafts for approval.",
+  "agentMail.autoReplyEmptyNote":
+    "The auto-reply list is empty, so every reply is still saved as a draft for approval.",
+  "agentMail.autoReplyRecipientsLabel": "Auto-reply recipients",
+  "agentMail.autoReplyRecipientsHint": "Replies to these senders go out without manual approval.",
+  "agentMail.autoReplyRecipientsEmpty":
+    "No auto-reply addresses yet; all replies still need manual approval.",
+  "agentMail.autoReplyListUpdated": "Auto-reply list updated",
+  "agentMail.autoReplyEnableForSender": "Auto-reply to this sender next time",
+  "agentMail.autoReplyEnabledForSender":
+    "Added to the auto-reply list. Future replies send automatically; this draft still needs approval.",
+  "agentMail.autoReplySummary": "Auto-reply · {count} addresses",
+  "agentMail.autoReplyBlockedSender":
+    "This sender is blocked and cannot be added to the auto-reply list.",
   "agentMail.rulesTitle": "Sending & receiving",
   "agentMail.rulesHint":
     "Control mailbox status, who can write in, reply behavior and notifications.",
