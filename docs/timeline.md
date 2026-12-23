@@ -5,6 +5,66 @@
 
 ## 变更记录
 
+### 2026-12-23 · 账号级 IM 通知连接（阶段 C）：Telegram / 飞书应用 / 企业微信 出站通道（后端 + 前端 + 测试 + 文档）
+
+**背景**
+
+承接 [lingwu-im-channel-integration-plan.md](./lingwu-im-channel-integration-plan.md) 阶段 C：在已落地的钉钉 / 飞书自定义机器人之外，追加 **Telegram**、**飞书应用**、**企业微信** 三条出站通道。用户拍板：①「微信」落到**企业微信群机器人 webhook**（个人微信无官方出站 API）；② **QQ 暂不做**（需 QQ 开放平台开发者资质）；③「飞书应用」与现有「飞书通知」（自定义机器人）并列存在。
+
+**处理（后端）**
+
+- 字段模型泛化 [notify/types.ts](../apps/server/src/notify/types.ts)：从写死的「webhook + secret」改为**每平台一张字段表** `NotifyFieldMeta[]`（key / label / secret / optional），凭据存为整包加密的 `NotifyCredentials`；新增 `requiredFieldKeys` 与 `isConnectionConfigured`。平台目录扩为五条：dingtalk、feishu、**feishu-app**、**wecom**、**telegram**。
+- `urlField` 机制：只有含用户填写 URL 的字段（钉钉 / 飞书 / 企业微信 webhook）才做 host 允许名单 + 公网校验（拦 SSRF）；Telegram / 飞书应用的地址由代码按常量拼出，无 urlField。
+- 适配器 [notify/adapters.ts](../apps/server/src/notify/adapters.ts)：新增 **企业微信**（请求体与钉钉同构、不加签，重试码 45009 / 45047）、**Telegram**（拼 `api.telegram.org/bot{token}/sendMessage`，按 `ok` 判成败，429 / 5xx 可重试）、**飞书应用**（两步：先取 `tenant_access_token`，再按 `receive_id_type` 发消息，重试码 9499）。
+- [notify/service.ts](../apps/server/src/notify/service.ts) / [routes.ts](../apps/server/src/notify/routes.ts) / [outbox.ts](../apps/server/src/notify/outbox.ts)：`upsert` 改字段驱动（合并已有凭据 → 覆盖非空字段 → 校验必填 → 整包加密），`PUT` body 改为 `{ credentials }`；列表回 `filled`（只回布尔）供界面判断「留空 = 保留原值」。
+
+**处理（前端）**
+
+- [notify-connections.tsx](../apps/mobile/src/notify-connections.tsx)：`PlatformCard` 由两个写死输入框改为按 `meta.fields` **动态渲染**（`secret` 字段用密码框）；保存改为提交 `credentials`；`NotifyConnectionView` 新增 `filled`。
+- i18n：`notify.settingsDetail` 改为覆盖五个平台；`notify.save` / `notify.update` 去掉「Webhook」字样（中英 key 一致）。
+
+**验证**
+
+- [tests/notify-connections.test.ts](../tests/notify-connections.test.ts) **15/15** 通过：原 10 项（账号隔离、脱敏、SSRF、幂等、崩溃结算、关外发开关、关连接拦截、退避重试、钉钉 / 飞书加签）全部适配新签名，新增企业微信请求体与 SSRF、Telegram 地址与 `ok=false`、飞书应用两步取 token 与发消息共 5 项。
+- `pnpm typecheck`（`tsc --noEmit`；`apps/mobile` typecheck 通过）、`biome check` 通过；移动端测试 **468/468** 通过。
+
+**注意事项**
+
+- **QQ 暂不做**：需 QQ 开放平台开发者资质，不在本轮范围。
+- **个人微信不做**：无官方出站 API，「微信」需求由企业微信群机器人承接。
+- 飞书应用只需填 App ID / App Secret / 接收目标（默认 `chat_id`），地址全部由代码常量拼出，用户不填 URL，故不参与 host 白名单（无 urlField）。
+- Telegram 明确不能与该 bot 已设置的 webhook 并用。
+
+### 2026-12-23 · 账号级 IM 通知连接（阶段 A + 阶段 B）：钉钉 / 飞书 webhook 出站接通（后端 + 前端 + i18n）
+
+**背景**
+
+承接 [lingwu-im-channel-integration-plan.md](./lingwu-im-channel-integration-plan.md)：把已经写进站内收件箱的通知，再外发到用户自己绑定的 IM 目标。范围是**账号级出站通知**（不是给每个 Agent 配通道），第一阶段只做钉钉、飞书自定义机器人 webhook 文本出站。
+
+**处理（后端）**
+
+- 新模块 [apps/server/src/notify/](../apps/server/src/notify/)：`types.ts`（三个 `records` kind + 平台目录）、`service.ts`（加密保存 / 脱敏读取 / 启用 / 默认 / 断开 + SSRF 校验）、`adapters.ts`（钉钉、飞书加签与请求体）、`outbox.ts`（投递队列、幂等、崩溃结算）、`routes.ts`（`/api/notify-connections`）。
+- 站内通知写入收口：[engine/service.ts](../apps/server/src/engine/service.ts) 的 `notify` 在 `insertIfAbsent` 真正插入后触发投递；[agent-mail/service.ts](../apps/server/src/agent-mail/service.ts) 的 `notify` 改为调用它，避免「收件箱有、IM 没有」。
+- 接线：[app.ts](../apps/server/src/app.ts) 挂路由并回传 `notifyDispatcher`；[index.ts](../apps/server/src/index.ts) / [worker-entry.ts](../apps/server/src/worker-entry.ts) 启停 outbox 循环（CAS 抢占保证多进程只投一次）。
+
+**处理（前端）**
+
+- 新面板 [notify-connections.tsx](../apps/mobile/src/notify-connections.tsx)：一页列出钉钉 / 飞书平台卡片，每张卡片可保存 webhook、发送测试消息、开关「接收消息通知」、设为默认、断开。
+- 入口：[details.tsx](../apps/mobile/src/details.tsx) 设置页新增「通知」分组；通知抽屉（[agent-ui.tsx](../apps/mobile/src/agent-ui.tsx)）新增「管理通知连接」直达入口。
+- 文案：自动化详情送达说明改为「站内通知；若已启用通知连接，也会发到默认连接」。
+- i18n：新增 `notify` 命名空间（中英 key 一致由 `i18n.test.ts` 强制）。
+
+**验证**
+
+- 新增 [tests/notify-connections.test.ts](../tests/notify-connections.test.ts) **10/10** 通过：账号隔离、脱敏、SSRF（非官方域名 / 非 https / 解析到内网）、幂等去重、关外发开关、关连接拦截、退避重试、崩溃结算 `outcome_unknown`、钉钉 / 飞书加签格式。
+- `pnpm --dir apps/mobile typecheck` 通过；`biome check` 通过；移动端测试 **468/468** 通过。
+
+**注意事项**
+
+- 对外统一用「连接」，不把这件事叫「频道」；钉钉通知连接命名「钉钉通知」，与只读的「钉钉办公」MCP 连接分开。
+- 密钥整包加密复用 `TOKEN_ENCRYPTION_KEY` + `vault.ts`；列表接口连 webhook 脱敏全文都不回，只回「是否已配置」。
+- 外发范围暂不收紧（2026-12-23 拍板）：第一阶段所有插入成功的站内通知都发到账号默认连接，含任务成功、简报完成类，先观察实际噪音再决定是否按方案第 3.11 节逐类收口。方案第 7 节其余待拍板项（单条自动化自选平台、模型代发、微信 / 入站对话 / 邮件）仍按建议默认值推进。
+
 ### 2026-12-18 · 标的底座与四段流转落地（WK-00）：今日视图按标的分组并接入线上「今天」页（前端 + i18n + 浏览器验收）
 
 **背景**

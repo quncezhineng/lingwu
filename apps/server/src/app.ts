@@ -88,6 +88,9 @@ import { backgroundFailure } from "./log.ts";
 import { getMarketDataHealth } from "./market-data-health.ts";
 import { applyModel, isOfferedModel } from "./models.ts";
 import { resolveTaskNotifications } from "./notifications.ts";
+import { NotifyDispatcher } from "./notify/outbox.ts";
+import { notifyConnectionRoutes } from "./notify/routes.ts";
+import { NotifyService } from "./notify/service.ts";
 import { getPdfHealth } from "./pdf-health.ts";
 import { clientIp, clientKey, createRateLimitStore, rateLimit } from "./rate-limit.ts";
 import type { SearchService } from "./search.ts";
@@ -564,6 +567,11 @@ export async function createApp(
   });
   agent.emailTaskSettled = (owner, task) => agentMail.onEmailTaskSettled(owner, task);
   agent.agentMail = agentMail;
+  // 账号级 IM 通知连接：站内通知写成之后，再外发到用户自己绑定的钉钉/飞书机器人。
+  // 与「连接」页的只读 MCP 连接分开，也不暴露给模型工具调用。
+  const notify = new NotifyService({ db, config });
+  const notifyDispatcher = new NotifyDispatcher({ db, config, service: notify });
+  agent.notifyDispatcher = (owner, notification) => notifyDispatcher.dispatch(owner, notification);
   const intelligence = new CopilotKitIntelligence({ apiKey: config.intelligenceApiKey });
   const conversationStream = new ConversationStream(db);
   // 单聊消息的永久归档：CopilotKit 只管运行与回放窗口，正文副本落在自有库（自动进 Supabase）。
@@ -877,6 +885,8 @@ export async function createApp(
     await next();
   });
   appConnectorRoutes(app, { db, config, files });
+  // 账号级 IM 通知连接：与「连接」页的只读 MCP 连接、多 Agent 群聊的「频道」都不同。
+  notifyConnectionRoutes(app, { service: notify, dispatcher: notifyDispatcher });
   usageRoutes(app, { db });
   /**
    * 当前登录用户；账号模式下 owner 就是 Supabase 用户 uuid。
@@ -1848,5 +1858,16 @@ export async function createApp(
       c.json({ name: "LingWu", app: "http://localhost:8081", health: "/api/health" }),
     );
   }
-  return { app, auth, files, actions, workspace, agent, computer, conversationStream, agentMail };
+  return {
+    app,
+    auth,
+    files,
+    actions,
+    workspace,
+    agent,
+    computer,
+    conversationStream,
+    agentMail,
+    notifyDispatcher,
+  };
 }

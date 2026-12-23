@@ -4050,6 +4050,13 @@ export function NotificationsSheet() {
             detail={t("agent.notificationsEmptyDetail")}
           />
         )}
+        {/* 通知连接是账号级出站设置，主入口在「设置」；这里给一个直达入口。 */}
+        <LinkRow
+          icon={Send}
+          title={t("notify.manage")}
+          detail={t("notify.settingsDetail")}
+          onPress={() => open({ type: "notify-connections" })}
+        />
       </View>
     </Sheet>
   );

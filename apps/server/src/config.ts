@@ -94,6 +94,10 @@ export interface Config {
    * 非公网地址。仅供本地开发连 localhost 模型；默认 false，线上不要打开。
    */
   allowPrivateOutboundUrls?: boolean;
+  /** IM 通知外发总开关（默认开）。关闭后站内通知照常写入，只是不再外发。 */
+  notifyOutboundEnabled?: boolean;
+  /** 外发失败最多重试次数（默认 3）。 */
+  notifyOutboxMaxAttempts?: number;
   /** 覆盖 /api/* 全局限流的每分钟请求数（默认 120）。 */
   rateLimitMaxRequests?: number;
   /** Hindsight 记忆引擎基地址（未配置时记忆引擎降级为本地关键词召回）。 */
@@ -320,6 +324,9 @@ export function readConfig(): Config {
     // proxy that sets them; otherwise a direct caller can spoof them.
     trustProxy: parseTrustProxy(process.env.TRUST_PROXY),
     allowPrivateOutboundUrls: process.env.ALLOW_PRIVATE_OUTBOUND_URLS === "true",
+    notifyOutboundEnabled: process.env.NOTIFY_OUTBOUND_ENABLED !== "false",
+    notifyOutboxMaxAttempts:
+      positiveInt(process.env.NOTIFY_OUTBOX_MAX_ATTEMPTS, "NOTIFY_OUTBOX_MAX_ATTEMPTS") ?? 3,
     rateLimitMaxRequests: positiveInt(
       process.env.RATE_LIMIT_MAX_REQUESTS,
       "RATE_LIMIT_MAX_REQUESTS",

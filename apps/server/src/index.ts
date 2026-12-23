@@ -37,8 +37,12 @@ async function openStore(settings: Config): Promise<Store> {
 
 const db = await openStore(config);
 await db.recoverInterruptedActions();
-const { app, agent, conversationStream } = await createApp(db, config);
-if (config.taskWorkerEnabled) agent.start();
+const { app, agent, conversationStream, notifyDispatcher } = await createApp(db, config);
+if (config.taskWorkerEnabled) {
+  agent.start();
+  // 出站通知队列循环跟任务 worker 跑在同一个进程里：CAS 抢占保证多进程也只投一次。
+  notifyDispatcher.start();
+}
 // Startup self-check: log whether python3 + akshare is usable so a deployment that
 // silently falls back to Yahoo for A-shares is visible in logs, not only /api/health.
 void getMarketDataHealth()
@@ -63,6 +67,7 @@ const shutdown = () => {
   server.close(() => {
     void agent
       .stop()
+      .then(() => notifyDispatcher.stop())
       .then(() => conversationStream.close())
       .then(() => db.close())
       .then(() => process.exit(0));

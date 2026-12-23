@@ -1,5 +1,5 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import type { AgentNotification, AgentTask } from "../../../../packages/domain/src/agent.ts";
+import type { AgentTask } from "../../../../packages/domain/src/agent.ts";
 import type {
   AgentMailAttachment,
   AgentMailbox,
@@ -26,7 +26,6 @@ const ADDRESS_KIND = "agent_mail_addresses";
 const INBOUND_KEY_KIND = "agent_mail_inbound_keys";
 const EVENT_KEY_KIND = "agent_mail_event_keys";
 const PROVIDER_INDEX_KIND = "agent_mail_provider_ids";
-const NOTIFICATION_KIND = "notifications";
 const AUDIT_STREAM = "agent-mail";
 
 const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
@@ -340,6 +339,10 @@ export class AgentMailService {
     await this.db.appendEvent(owner, AUDIT_STREAM, streamId, type, payload).catch(() => undefined);
   }
 
+  /**
+   * 站内通知收口：邮箱不再自己写 `notifications`，改为调用 `AgentService.notify`，
+   * 这样邮箱写出的通知也会走同一条「写成之后再外发到通知连接」的路径。
+   */
   private async notify(
     owner: string,
     title: string,
@@ -347,15 +350,7 @@ export class AgentMailService {
     key: string,
     taskId?: string,
   ): Promise<void> {
-    const value: AgentNotification = {
-      id: hash(key),
-      ...(taskId ? { taskId } : {}),
-      title,
-      body,
-      createdAt: this.iso(),
-      read: false,
-    };
-    await this.db.insertIfAbsent(owner, NOTIFICATION_KIND, value);
+    await this.agent.notify(owner, title, body, taskId, key);
   }
 
   // ─── 邮箱生命周期与地址 ───

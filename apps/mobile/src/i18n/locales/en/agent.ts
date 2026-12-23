@@ -815,7 +815,7 @@ const agent = {
   "agent.reminderWeekday": "Weekday",
   "agent.reminderTime": "Reminder time (HH:mm)",
   "agent.reminderChannelInApp":
-    "Delivered through in-app notifications. A trigger updates this automation and does not create another task.",
+    "Delivered through in-app notifications; if a notification connection is on, it is also sent to your default connection. A trigger updates this automation and does not create another task.",
   "agent.reminderChannelInAppShort": "In-app notification",
   "agent.weekdayMonday": "Monday",
   "agent.weekdayTuesday": "Tuesday",

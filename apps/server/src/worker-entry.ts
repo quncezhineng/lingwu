@@ -11,8 +11,9 @@ if (!config.databaseUrl)
     "A separate task worker requires DATABASE_URL. Embedded PGlite runs inside the API process.",
   );
 const db = await createStore({ databaseUrl: config.databaseUrl });
-const { agent } = await createApp(db, config);
+const { agent, notifyDispatcher } = await createApp(db, config);
 agent.start();
+notifyDispatcher.start();
 // The worker generates briefings and quotes; log A-share helper availability here too.
 void getMarketDataHealth()
   .refresh(true)
@@ -28,6 +29,7 @@ const stop = async () => {
   if (stopping) return;
   stopping = true;
   await agent.stop();
+  await notifyDispatcher.stop();
   await db.close();
   process.exit(0);
 };

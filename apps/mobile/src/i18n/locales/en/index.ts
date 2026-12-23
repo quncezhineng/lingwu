@@ -11,6 +11,7 @@ import dossier from "./dossier";
 import financials from "./financials";
 import markets from "./markets";
 import notes from "./notes";
+import notify from "./notify";
 import portfolio from "./portfolio";
 import quotes from "./quotes";
 import research from "./research";
@@ -39,6 +40,7 @@ export const en = {
   ...search,
   ...portfolio,
   ...notes,
+  ...notify,
   ...quotes,
   ...financials,
   ...dossier,

@@ -697,7 +697,8 @@ const agent = {
   "agent.scheduleWeeklyAt": "每{weekday} {time}",
   "agent.reminderWeekday": "选择星期",
   "agent.reminderTime": "提醒时间（HH:mm）",
-  "agent.reminderChannelInApp": "通过站内通知送达。命中后更新这一条自动化，不会另建任务。",
+  "agent.reminderChannelInApp":
+    "通过站内通知送达；若已启用通知连接，也会发到默认连接。命中后更新这一条自动化，不会另建任务。",
   "agent.reminderChannelInAppShort": "站内通知",
   "agent.weekdayMonday": "周一",
   "agent.weekdayTuesday": "周二",

@@ -251,6 +251,11 @@ export class AgentService {
   emailTaskSettled?: (owner: string, task: AgentTask) => Promise<void>;
   /** 智能体邮箱服务（app.ts 注入）：供任务与对话工具读写当前智能体邮箱。 */
   agentMail?: AgentMailService;
+  /**
+   * 通知外发（app.ts 注入）：站内通知写成之后再投递到账号已启用的通知连接。
+   * 只对新插入的通知触发；去重命中的通知不再重复外发。
+   */
+  notifyDispatcher?: (owner: string, notification: AgentNotification) => Promise<void>;
   private readonly briefings: ReturnType<typeof createBriefingScheduler>;
   private maintenance?: ReturnType<typeof setInterval>;
   private refreshing = false;
@@ -1733,8 +1738,15 @@ export class AgentService {
       createdAt: date(),
       read: false,
     };
-    await this.db.insertIfAbsent(owner, "notifications", value);
-    return (await this.db.get<AgentNotification>(owner, "notifications", value.id)) ?? value;
+    const inserted = await this.db.insertIfAbsent(owner, "notifications", value);
+    const saved =
+      inserted ?? (await this.db.get<AgentNotification>(owner, "notifications", value.id)) ?? value;
+    // 只有真正新插入的站内通知才外发；去重命中的通知不再重复投递。
+    if (inserted && this.notifyDispatcher)
+      void this.notifyDispatcher(owner, saved).catch((error) =>
+        backgroundFailure("notify dispatch", error),
+      );
+    return saved;
   }
   mailEvidence(mail: Mail): Evidence {
     return { id: mail.id, kind: "mail", title: mail.subject, excerpt: mail.body.slice(0, 400) };

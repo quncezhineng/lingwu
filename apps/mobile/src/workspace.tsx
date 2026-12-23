@@ -42,6 +42,7 @@ export type Detail =
   | { type: "computer" }
   | { type: "archived" }
   | { type: "model-settings" }
+  | { type: "notify-connections" }
   | { type: "menu" };
 
 export interface PriceReminderIntent {

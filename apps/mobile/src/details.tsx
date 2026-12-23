@@ -42,6 +42,7 @@ import { LanguagePicker } from "./i18n/LanguageSwitcher";
 import { artifactTitle, statusLabel } from "./i18n/translate";
 import { LOCALE_LABELS } from "./i18n/types";
 import {
+  Bell,
   CalendarDays,
   Check,
   ChevronDown,
@@ -84,6 +85,7 @@ import {
 } from "./market";
 import { ModelSettingsSheet } from "./model-settings";
 import { NoteEditorSheet } from "./note-ui";
+import { NotifyConnectionsSheet } from "./notify-connections";
 import { markdownPreviewDocument } from "./open-html-document";
 import PdfReader from "./PdfReader";
 import { toggleSavedInsight, useSavedInsightIds } from "./saved-insights";
@@ -135,6 +137,7 @@ export function Details({ detail }: { detail: Detail }) {
   if (detail.type === "notifications") return <NotificationsSheet />;
   if (detail.type === "archived") return <ArchivedThreadsDetail />;
   if (detail.type === "model-settings") return <ModelSettingsSheet />;
+  if (detail.type === "notify-connections") return <NotifyConnectionsSheet />;
   if (detail.type === "mail") return <MailDetail mail={detail.mail} />;
   if (detail.type === "email") return <EmailEditor draft={detail.draft} />;
   if (detail.type === "event")
@@ -314,6 +317,19 @@ export function SettingsScreen() {
               }}
             />
           )}
+        </Card>
+      </View>
+      <View style={{ gap: 8 }}>
+        <Text style={s.label}>{t("notify.settingsHeading")}</Text>
+        <Card style={{ paddingVertical: 6 }}>
+          <LinkRow
+            icon={Bell}
+            title={t("notify.sheetTitle")}
+            detail={t("notify.settingsDetail")}
+            onPress={() => {
+              open({ type: "notify-connections" });
+            }}
+          />
         </Card>
       </View>
       <LanguagePicker visible={languageOpen} onClose={() => setLanguageOpen(false)} centered />
