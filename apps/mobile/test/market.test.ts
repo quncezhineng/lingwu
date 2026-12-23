@@ -9,10 +9,12 @@ import test from "node:test";
 import type { LingWuApi } from "../src/api.ts";
 import {
   activeWatchlist,
+  catalogSymbols,
   deleteWatchlist,
   loadWatchlists,
   mergeSummary,
   normalizeCode,
+  paginate,
   parseBriefing,
   parseSummary,
   parseWatchlists,
@@ -248,6 +250,54 @@ test("简报解析：仅凭 unavailable 推导 partial，无标识时保持 unde
 test("简报解析：缺少 summary 时视为无效，触发 mock 兜底", () => {
   assert.equal(parseBriefing({ id: "b-3", date: "2026-10-27", summary: [] }), undefined);
   assert.equal(parseBriefing("nope"), undefined);
+});
+
+test("内置标的目录：覆盖美股/A股/港股/ETF/基金，默认返回全部且为副本", () => {
+  const all = catalogSymbols();
+  assert.ok(all.length >= 60, `标的数量应不少于 60，实际 ${all.length}`);
+  const markets = new Set(all.map((item) => item.market));
+  for (const market of ["US", "CN", "HK", "ETF", "FUND"] as const) {
+    assert.ok(markets.has(market), `缺少 ${market} 市场的代表性标的`);
+  }
+  assert.deepEqual(
+    catalogSymbols(3).map((item) => item.code),
+    all.slice(0, 3).map((item) => item.code),
+  );
+  all[0].name = "改动副本";
+  assert.notEqual(catalogSymbols()[0].name, "改动副本", "返回的条目应为副本，改动不影响目录");
+});
+
+test("客户端分页：切片、末页余数与总页数", () => {
+  const items = Array.from({ length: 20 }, (_, index) => index);
+  const first = paginate(items, 1, 8);
+  assert.equal(first.totalPages, 3);
+  assert.equal(first.page, 1);
+  assert.deepEqual(first.pageItems, [0, 1, 2, 3, 4, 5, 6, 7]);
+  const last = paginate(items, 3, 8);
+  assert.equal(last.page, 3);
+  assert.deepEqual(last.pageItems, [16, 17, 18, 19], "末页只返回余数条目");
+});
+
+test("客户端分页：页码越界收敛，空列表至少一页", () => {
+  const items = Array.from({ length: 20 }, (_, index) => index);
+  const overflow = paginate(items, 99, 8);
+  assert.equal(overflow.page, 3, "超出范围的页码应收敛到末页");
+  assert.deepEqual(overflow.pageItems, [16, 17, 18, 19]);
+  const underflow = paginate(items, 0, 8);
+  assert.equal(underflow.page, 1);
+  assert.deepEqual(underflow.pageItems, [0, 1, 2, 3, 4, 5, 6, 7]);
+
+  const empty = paginate([], 2, 8);
+  assert.equal(empty.totalPages, 1);
+  assert.equal(empty.page, 1);
+  assert.deepEqual(empty.pageItems, []);
+});
+
+test("客户端分页：每页条数非法时按 1 条兜底，不产生除零", () => {
+  const items = [1, 2, 3];
+  const zero = paginate(items, 1, 0);
+  assert.equal(zero.totalPages, 3);
+  assert.deepEqual(zero.pageItems, [1]);
 });
 
 test("标的搜索：优先真实接口，type=ETF 归入 ETF 分组", async () => {

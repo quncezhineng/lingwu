@@ -138,7 +138,6 @@ import { ModalBackdrop } from "./modal-overlay";
 import { useOrchestrations } from "./orchestration";
 import { OrchestrationNodeList, OrchestrationProgressCard } from "./orchestration-progress";
 import { PromptComposer } from "./prompt-composer";
-import { taskHasQuestion } from "./question-card";
 import { briefsForTasks, publishQueuedBriefs, queuedBrief } from "./queued-brief";
 import { QueuedBriefCard } from "./queued-brief-card";
 import { QuoteToolCard } from "./quote-tool-card";
@@ -347,7 +346,7 @@ export function WorkspaceTools() {
     description: "Follow the agent as it reads a webpage",
     parameters: displayParameters,
     render: ({ args, result, status }) => (
-      <ToolStep tool="browse_web" args={args} result={result} status={status} defaultOpen>
+      <ToolStep tool="browse_web" args={args} result={result} status={status}>
         <BrowserToolCard url={args.url} result={result} loading={status !== "complete"} />
       </ToolStep>
     ),
@@ -367,7 +366,7 @@ export function WorkspaceTools() {
     description: "Show prepared choices for the conversation",
     parameters: displayParameters,
     render: ({ args, result, status }) => (
-      <ToolStep tool="present_choices" args={args} result={result} status={status} defaultOpen>
+      <ToolStep tool="present_choices" args={args} result={result} status={status}>
         <JevToolCard result={result} loading={status !== "complete"} />
       </ToolStep>
     ),
@@ -377,7 +376,7 @@ export function WorkspaceTools() {
     description: "Show delayed market quotes returned by the agent",
     parameters: displayParameters,
     render: ({ args, result, status }) => (
-      <ToolStep tool="get_quote" args={args} result={result} status={status} defaultOpen>
+      <ToolStep tool="get_quote" args={args} result={result} status={status}>
         <QuoteToolCard result={result} loading={status !== "complete"} />
       </ToolStep>
     ),
@@ -479,16 +478,8 @@ function DelegateTaskStep({
   result: unknown;
   status: ToolStepStatus;
 }) {
-  const { data } = useAgentWorkspace();
-  const task = parseTaskResult(result, data?.tasks);
   return (
-    <ToolStep
-      tool="delegate_task"
-      args={args}
-      result={result}
-      status={status}
-      defaultOpen={!!task && taskHasQuestion(task)}
-    >
+    <ToolStep tool="delegate_task" args={args} result={result} status={status}>
       <ServerToolCard name="Task" result={result} loading={status !== "complete"} />
     </ToolStep>
   );
@@ -513,7 +504,7 @@ function OrchestrationStep({
   const planId = readPlanId(result);
   const livePlan = planId ? plans.find((plan) => plan.id === planId) : undefined;
   return (
-    <ToolStep tool="submit_orchestration" args={args} result={result} status={status} defaultOpen>
+    <ToolStep tool="submit_orchestration" args={args} result={result} status={status}>
       {livePlan ? (
         <OrchestrationProgressCard plan={livePlan} />
       ) : nodes.length > 0 ? (
@@ -552,24 +543,6 @@ function readPlanId(result: unknown): string | undefined {
   if (!value || typeof value !== "object") return undefined;
   const id = (value as { planId?: unknown }).planId;
   return typeof id === "string" ? id : undefined;
-}
-
-/** Reads the task id from a delegate_task result without treating malformed output as a task. */
-function parseTaskResult(result: unknown, tasks?: AgentTask[]): AgentTask | undefined {
-  let value = result;
-  if (typeof value === "string") {
-    try {
-      value = JSON.parse(value);
-    } catch {
-      return undefined;
-    }
-  }
-  if (!value || typeof value !== "object") return undefined;
-  const parsed = z
-    .object({ id: z.string().optional(), taskId: z.string().optional() })
-    .safeParse(value);
-  if (!parsed.success) return undefined;
-  return tasks?.find((task) => task.id === parsed.data.id || task.id === parsed.data.taskId);
 }
 
 const HANDOFF_TOOLS = new Set(["delegate_task", "research_stock"]);

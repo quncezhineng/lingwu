@@ -6,6 +6,7 @@ import {
   financeDbConfig,
 } from "../../../../packages/integrations/src/finance-db.ts";
 import {
+  type Market,
   MarketDataError,
   type MarketDataService,
   normalizeYahooSymbol,
@@ -219,11 +220,92 @@ function companyOverview(input: {
   ].join("");
 }
 
-function buildRisks(quote: Quote, newsNote?: string, peerNote?: string): string[] {
+/**
+ * 上游板块名（Yahoo 英文）→ 本地化行业画像。
+ *
+ * 命中后用于把「行业特性」写进风险提示：`driver` 是该行业景气的主要驱动变量。
+ * 未命中时回退到原始板块名或通用「所处行业」，保证任何标的都有可读的行业表述。
+ */
+const SECTOR_PROFILES: ReadonlyArray<{ match: RegExp; label: string; driver: string }> = [
+  {
+    match: /technolog|communication services|semiconductor|software/i,
+    label: "科技与通信",
+    driver: "终端需求、产品迭代速度与研发投入的回报",
+  },
+  { match: /financial/i, label: "金融", driver: "利率水平、信用成本与资产质量" },
+  { match: /healthcare/i, label: "医药生物", driver: "研发管线进展、集采与医保支付政策" },
+  { match: /consumer/i, label: "消费", driver: "居民消费意愿、渠道库存与价格竞争" },
+  { match: /energy/i, label: "能源", driver: "油气价格、产能投放与炼化价差" },
+  { match: /industrial/i, label: "工业制造", driver: "资本开支周期、订单能见度与原材料成本" },
+  {
+    match: /basic materials|materials/i,
+    label: "基础材料",
+    driver: "大宗商品价格、开工率与库存周期",
+  },
+  { match: /real estate/i, label: "房地产", driver: "销售去化、融资环境与土地储备质量" },
+  { match: /utilities/i, label: "公用事业", driver: "价格机制、燃料成本与产能利用率" },
+];
+
+const MARKET_LABELS: Record<Market, string> = { US: "美股", CN: "A 股", HK: "港股" };
+
+/** 需求侧市场环境：同一行业在不同市场的景气驱动与敏感度不同。 */
+const MARKET_DEMAND_ENV: Record<Market, string> = {
+  CN: "国内需求处在宏观与产业政策交替影响的阶段，行业景气对内需与政策节奏较为敏感",
+  HK: "行业景气同时受海外需求与离岸资金面影响，估值对流动性变化较敏感",
+  US: "行业景气受海外需求与利率路径影响，终端消费与补库存节奏是主要变量",
+};
+
+/** 交易侧市场环境：交易制度差异直接决定风险如何兑现到价格与成交上（不含市场名，避免与前缀重复）。 */
+const MARKET_TRADING_ENV: Record<Market, string> = {
+  CN: "实行 T+1 与 10%/20% 涨跌停制度，个股流动性分化明显，利空可能被涨跌停放大或延迟释放",
+  HK: "无涨跌停限制、允许卖空，以港元计价并受汇率与南向资金影响，单日波动可能偏大",
+  US: "盘前盘后与隔夜跳空并存，非美元投资者还承担汇率折算风险，报价与前一交易日可能明显脱节",
+};
+
+/**
+ * 研报「风险提示」生成器。
+ *
+ * 每条风险按证券研究报告惯例拆成四要素：**风险来源 / 影响机制 / 当前市场环境 / 量化影响范围**，
+ * 并结合标的所属行业（`sector`）与上市市场（`quote.market`）给出针对性表述。
+ *
+ * 量化锚点只使用报告已经取到的真实数据（52 周高低区间、当前价、缺失财务字段数），
+ * 与估值模块同为「启发式」口径——不引入无依据的精确数字，缺口径处显式标注为启发式估计。
+ */
+function buildRisks(input: {
+  quote: Quote;
+  sector?: string;
+  unavailable: string[];
+  newsNote?: string;
+  peerNote?: string;
+}): string[] {
+  const { quote, sector, unavailable, newsNote, peerNote } = input;
+  const marketLabel = MARKET_LABELS[quote.market];
+  const profile = sector ? SECTOR_PROFILES.find((item) => item.match.test(sector)) : undefined;
+  const industry = profile?.label ?? sector ?? "所处行业";
+  const driver = profile?.driver ?? "供需与价格周期";
+
+  const low = quote.fiftyTwoWeekLow;
+  const high = quote.fiftyTwoWeekHigh;
+  const hasRange = typeof low === "number" && typeof high === "number" && low > 0 && high >= low;
+  // 缺少 52 周区间时退化为估值模块同款占位口径（当前价 ±10%）。
+  const amplitude = hasRange ? ((high - low) / low) * 100 : 20;
+  const upSpace = hasRange ? ((high - quote.price) / quote.price) * 100 : 10;
+  const downSpace = hasRange ? ((quote.price - low) / quote.price) * 100 : 10;
+  const bandText = hasRange
+    ? `近 52 周价格区间为 ${low}–${high}（振幅约 ${amplitude.toFixed(0)}%）`
+    : "缺少 52 周区间，暂以当前价 ±10% 作为占位口径";
+  const coverageText =
+    unavailable.length > 0
+      ? `当前报告仍有 ${unavailable.length} 项财务字段未取到，估值区间为启发式结果`
+      : "关键财务字段已取齐，但估值区间仍为启发式结果、未经模型校验";
+
   const risks = [
-    "行情为延迟数据（约 15 分钟），盘中波动可能与本报告不一致。",
-    "财务指标与估值区间为启发式结果。",
-    "本报告由自动流程生成，不构成投资建议。",
+    // ① 行业景气与需求周期风险：从行业特性出发，量化到收入/利润增速的敏感度。
+    `行业景气与需求周期风险：风险来源为${industry}景气周期波动，核心驱动变量包括${driver}；影响机制是终端需求或产品价格变动直接传导至营业收入与毛利率，并经经营杠杆放大至净利润与估值中枢；当前 ${marketLabel}市场环境下，${MARKET_DEMAND_ENV[quote.market]}；量化影响方面，${bandText}，若行业景气回落一档，预计营业收入与净利润同比增速下修约 ${(amplitude / 4).toFixed(0)}–${(amplitude / 2).toFixed(0)} 个百分点（启发式估计，需以定期报告验证）。`,
+    // ② 盈利质量与估值方法风险：缺口径下估值锚不牢，抑制盈利与估值弹性。
+    `盈利质量与估值方法风险：风险来源为财务信息披露节奏与本报告采用的启发式估值口径；影响机制是缺口的财务字段使可比口径与盈利预测无法闭环，估值锚仅取自价格区间而未经 DCF 或可比公司倍数校验，一旦盈利下修，估值中枢会同步偏移；${coverageText}；量化影响方面，估值区间相对当前价 ${quote.price} 的上行空间约 ${upSpace.toFixed(1)}%、下行空间约 ${downSpace.toFixed(1)}%，若利润下修 10%，该口径估值中枢约同比例下移。本报告由自动流程生成，不构成投资建议。`,
+    // ③ 市场流动性与数据时效风险：交易制度 + 行情延迟共同决定风险如何兑现到成交价。
+    `市场流动性与数据时效风险：风险来源为${marketLabel}市场的交易制度与行情数据时效；影响机制是涨跌停安排、汇率折算与流动性差异会放大或延迟价格调整，而本报告行情为延迟数据（约 15 分钟），盘中波动可能使实际成交价偏离报告口径；当前 ${marketLabel}市场${MARKET_TRADING_ENV[quote.market]}；量化影响方面，极端波动日盘中报价相对报告价偏离可达约 ±${(amplitude / 8).toFixed(0)}%，且延迟行情不反映报告生成后的新增消息。`,
   ];
   if (newsNote) risks.push(newsNote);
   if (peerNote) risks.push(peerNote);
@@ -314,7 +396,13 @@ export async function generateResearchReport(
   await progress("estimate_valuation", "Estimating a valuation range");
   const valuation = estimateValuation(quote);
 
-  const risks = buildRisks(quote, newsNote, peerNote);
+  const risks = buildRisks({
+    quote,
+    sector: profile.sector,
+    unavailable,
+    newsNote,
+    peerNote,
+  });
   if (!profile.name) risks.push("公司资料未完整解析，标题为代码兜底。");
 
   const report: ResearchReport = {

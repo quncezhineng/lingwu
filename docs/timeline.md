@@ -5,6 +5,139 @@
 
 ## 变更记录
 
+### 2026-12-23 · 自选生成的深度研究报告进入「资料」并默认归系统智能体（前端）
+
+**背景**
+
+用户在「自选与组合」选中一张「Apple Inc. 深度研究」研究报告卡（`aria-label="Apple Inc. 深度研究"`），反馈这类点开某个股票公司生成的**深度研究报告也应出现在右侧栏「资料」里，并默认归属于系统智能体**。
+
+**定位**
+
+研报本身早已写成 `kind: "research_report"` 的产物（[service.ts](../apps/server/src/engine/service.ts) research 分支 `this.artifact(...)` 写入 `agent-artifacts`），「资料」页 [screens.tsx](../apps/mobile/src/screens.tsx) 的 `FilesScreen` 也会展示；真正的问题在**归属**：从「自选与组合」触发的入口 [research-routes.ts](../apps/server/src/engine/research-routes.ts) 用 `POST /api/research` 创建 `kind: "research"` 任务时**不带 `threadId`**，而归属兜底判断 [file-library.ts](../apps/mobile/src/file-library.ts) 的 `isSystemProducedTask()` 只覆盖 `orchestrationId` / `market_briefing` / `plan`，`research` 不在其中，于是这类研报落进「未归属」分组而非「小悟」。
+
+**处理（前端）**
+
+- [file-library.ts](../apps/mobile/src/file-library.ts)：`isSystemProducedTask()` 增加 `task.kind === "research"` 兜底。因该判断在 `groupArtifactsByAgent()` / [bot-resources.ts](../apps/mobile/src/bot-resources.ts) `botArtifact()` 中仅在 **`threadId` 为空**时生效，故只影响独立入口（无 `threadId`）创建的研报；对话里通过 `research_stock` 触发、带 `threadId` 的研报仍归发起它的具体 Agent，「任务」列表（[agent-ui.tsx](../apps/mobile/src/agent-ui.tsx) `taskOwnerId`）归属口径同步一致。
+- [file-library.test.ts](../apps/mobile/test/file-library.test.ts)：新增用例「standalone research tasks group under 小悟, chat research stays with its agent」，覆盖独立入口研报归小悟、对话内研报归对应 Agent 两种情形。
+
+**验证**
+
+- `npx biome check --write` 通过；`npx tsc --noEmit -p apps/mobile/tsconfig.json` 无报错；全量单测 **1640/1640** 通过（含新增用例）。
+- 浏览器验收（`localhost:8081`，硬刷新后重开「资料」）：筛选 chip 显示「小悟 76 / 未归属 31」，`Apple Inc. 深度研究`（研究报告 · 查看详情，12月23日 19:48）位列**「小悟」分组首位**，不再出现在「未归属」。
+
+### 2026-12-23 · 工具过程明细默认收起（智能体对话 / 频道对话）
+
+**背景**
+
+用户在智能体对话里选中「读取 mp.weixin.qq.com」「读取 r.jina.ai」「查询行情：GC=F、SI=F、GLD」三条工具步骤，反馈回复流程中涉及查询行情、读取网页、工具使用、技能连接等的**过程明细默认不应展开**，应保持收起。
+
+**定位**
+
+工具步骤行由 [tool-step.tsx](../apps/mobile/src/tool-step.tsx) 的 `ToolStep` 渲染，其 `defaultOpen` 本就默认 `false`（注释即「默认折叠：成功与失败都保持收起，交由用户手动展开查看明细。」），展开态为 `toggledOpen ?? defaultOpen`。真正的根因在智能体对话的注册处 [chat.tsx](../apps/mobile/src/chat.tsx)：`browse_web`、`get_quote`、`present_choices`、`submit_orchestration` 显式传了 `defaultOpen`，`delegate_task` 传了 `defaultOpen={!!task && taskHasQuestion(task)}`，导致这些步骤一出现就自动展开。频道对话侧 [channel-chat.tsx](../apps/mobile/src/channel-chat.tsx) 的 `ChannelWorkFold` 早已是 `defaultOpen={false}`，无需改动。
+
+**处理（前端）**
+
+- [chat.tsx](../apps/mobile/src/chat.tsx)：去掉 `browse_web`（读取网页）、`get_quote`（查询行情）、`present_choices`（准备选项）、`submit_orchestration`（编排 DAG）的 `defaultOpen`，并把 `delegate_task` 的条件展开改为不传（恒收起）。所有工具步骤统一为默认单行收起，点击行内箭头才展开明细。
+- 顺带清理 `delegate_task` 因去掉 `defaultOpen` 而不再使用的 `useAgentWorkspace()` 取数、`parseTaskResult()` 函数与 `taskHasQuestion` 导入（`ServerToolCard` 内部自会取工作区数据，`taskHasQuestion` 仍由 [thread-artifacts.tsx](../apps/mobile/src/thread-artifacts.tsx) 使用）。
+- `use_skill`（技能连接）、`search_web`、`use_desktop` 等原本就未传 `defaultOpen`，已是默认收起。至此 chat.tsx 内已无任何 `defaultOpen` 传参。
+
+**验证**
+
+- `npx biome check --write apps/mobile/src/chat.tsx` 通过；`npx tsc --noEmit -p apps/mobile/tsconfig.json` 无报错；移动端单测 **472/472** 通过（无测试依赖 `defaultOpen`）。
+- 浏览器验收（`localhost:8081`，智能体对话「小悟」）：用户选中的三条步骤「读取 mp.weixin.qq.com」「读取 r.jina.ai」「查询行情：GC=F、SI=F、GLD」均以 **36px 单行收起**呈现（按钮高 == 行高，无展开明细区）；该会话内全部 **91** 条工具步骤行高一致（均为 36px，无一条展开）。点击其中一行可正常展开明细（出现浏览器跳转说明与「接管」按钮），再次点击收回。
+
+### 2026-12-23 · 标的底座改为紧凑双列网格（前端 + 浏览器验收）
+
+**背景**
+
+用户在标的详情页选中「标的底座」卡片，反馈九类字段每项占满一整行、纵向占用过大，希望**改紧凑、不再一项占一行**。
+
+**处理（前端）**
+
+- [dossier-view.tsx](../apps/mobile/src/dossier-view.tsx)：把原先占满整行的 `FieldRow` 改为紧凑 `FieldCell`（图标缩到 24×24、标题与摘要在同一行、去掉了行间分隔线，改为每格一枚 hairline 描边圆角瓦片）。
+- 新增响应式双列网格：沿用仓库既有的「`onLayout` 取内容区真实宽度决定列数」模式（与 [notify-connections.tsx](../apps/mobile/src/notify-connections.tsx) 一致）。`GRID_MIN_WIDTH = 520`、`GRID_GAP = space.sm`；内容宽 ≥ 520 时容器切 `row + flexWrap + alignItems: stretch`（同排瓦片等高），瓦片按 `(contentWidth - GRID_GAP) / 2` 固定列宽；窄屏（手机）保持单列满宽。九项在宽屏下由 9 行收敛为 5 行（末格单数不铺满）。
+- 数据取数、来源 chip、「待补 / 待确认」判定、「补齐」刷新逻辑均未改。
+
+**验证**
+
+- `npx biome check apps/mobile/src/dossier-view.tsx` 通过；`npx tsc --noEmit -p apps/mobile/tsconfig.json` 无报错；移动端单测 **472/472** 通过（无测试依赖原行式结构）。
+- 浏览器验收（`localhost:8081`）：1280 宽下九格呈**两列**（左列 x=275 / 右列 x=680，同排等高等宽、间距 12）；430 宽下回落**单列**满宽。视觉上一屏内即可看完九类字段，纵向占高较改前明显下降。
+
+### 2026-12-23 · 研报「风险提示」重写为四要素研报级条目（后端 + 测试 + 文档）
+
+**背景**
+
+用户在标的详情页（公司股票简报）选中「风险提示」板块，要求把其下三条风险提示按**最新分析框架、行业通用风险披露标准、公司所属行业特性**重新撰写。每条须包含 ①**风险来源** ②**具体影响机制** ③**当前市场环境背景** ④**对公司业绩的量化影响范围**，表述专业严谨、符合证券研究报告规范，并与简报整体风格一致、具时效性 / 针对性 / 可参考性。
+
+**定位**
+
+三条风险提示的真正来源是服务端研报引擎的硬编码文案，而非移动端展示。链路：`generateResearchReport()` → `buildRisks()` 生成 `sections.risks: string[]` → 存库 `REPORT_KIND = "research_reports"` → API `GET /api/research/:symbol` → 移动端 [symbol-detail.tsx](../apps/mobile/src/symbol-detail.tsx) 渲染。原文案仅为三条通用静态句（「行情为延迟数据…」「财务指标与估值区间为启发式结果。」「本报告由自动流程生成，不构成投资建议。」），无来源 / 机制 / 环境 / 量化四要素。
+
+**处理（后端）**
+
+- [research.ts](../apps/server/src/engine/research.ts)：重写 `buildRisks()`。签名由 `(quote, newsNote, peerNote)` 改为具名对象入参 `{ quote, sector, unavailable, newsNote, peerNote }`，新增 `sector`（来自 `resolveProfile()` 的 Yahoo 板块名）与 `unavailable`（缺失财务字段清单）。
+- 新增两张常量表：`SECTOR_PROFILES`（板块名 → 本地化行业画像 `label` + 景气核心驱动变量 `driver`，覆盖科技与通信 / 金融 / 医药生物 / 消费 / 能源 / 工业制造 / 基础材料 / 房地产 / 公用事业，未命中回退原始板块名或「所处行业」）、`MARKET_LABELS` 与 `MARKET_DEMAND_ENV` / `MARKET_TRADING_ENV`（按 `US`/`CN`/`HK` 分别描述需求侧景气环境与交易侧制度环境）。
+- 三条风险按研报惯例重排为：**①行业景气与需求周期风险**（行业特性 → 收入 / 毛利率 → 经营杠杆 → 净利润与估值中枢）、**②盈利质量与估值方法风险**（缺口财务字段使估值锚不牢，含合规声明「本报告由自动流程生成，不构成投资建议」）、**③市场流动性与数据时效风险**（交易制度 + 行情约 15 分钟延迟如何兑现到成交价）。
+- **量化锚点沿用估值模块同款启发式口径**：以 52 周高低区间振幅为核心（无区间时用当前价 ±10% 占位），派生景气回落对收入 / 利润增速的下修幅度、估值上下行空间、极端波动日偏离幅度，并在文案中显式标注「启发式估计」「需以定期报告验证」，不引入无依据的精确数字。
+- 保留在原位追加的 note 型风险：`newsNote`（新闻检索失败）、`peerNote`（同业对比缺失）、`quote.stale`（过期缓存）与 `if (!profile.name)`（公司资料未完整解析），既有测试断言不受影响。
+
+**验证**
+
+- `npx biome check apps/server/src/engine/research.ts` 通过（含 import 排序与长行折行）。
+- `npx tsx --import ./tests/setup.ts --test tests/research.test.ts` → **9/9 pass**（含 `不构成投资建议`、`新闻检索失败`、`公司资料未完整解析` 三条既有关键字断言）。
+- `npm test` 全量 **1639/1639** 通过；`npx tsc --noEmit` 本次文件 **0 错误**（余 12 条为既有无关错误）。
+
+**注意事项**
+
+- `buildRisks` 保持私有 `function`（仅 `generateResearchReport` 内部调用），未对外导出。
+- 量化数字均为启发式估计（与 `estimateValuation()` 的 `range_heuristic` / `price_band_heuristic` 同源），非模型精算，文案已显式标注。
+
+### 2026-12-23 · 修复自选页 `<button>` 嵌套告警（可访问性角色调整）
+
+**背景**
+
+用户在自选 / 组合页发现控制台报出 React DOM 告警：`In HTML, <button> cannot be a descendant of <button>`。根因是 react-native-web 会把 `accessibilityRole="button"` 渲染成**真实 `<button>` 元素**（`roleComponents.button = 'button'`），而「可点击整卡 / 整行」这类容器内部又放了真实按钮（行情卡的「⋯」更多操作、不可用态「重试」、表格行的「分析 / 从列表移除」），于是形成非法的 `<button>` 嵌 `<button>`。
+
+**处理（前端）**
+
+- [quote-card.tsx](../apps/mobile/src/quote-card.tsx)：可点击卡片的容器由 `accessibilityRole="button"` 改为 `accessibilityRole="link"`。`link` 不在 RNW 的「角色 → 元素」映射表内，会渲染成 `div[role="link"][tabindex="0"]`：既消除非法嵌套，又保留键盘可达（Enter 触发）与读屏可识别；卡片本身是「打开详情」的导航动作，link 语义更贴合。卡片内的 `metaAction`（「⋯」）与「重试」仍是真实 `<button>`。
+- [watchlist.tsx](../apps/mobile/src/watchlist.tsx)：桌面表格行（`WatchTable` 行容器）同理改为 `accessibilityRole="link"`，行内「分析 / 从列表移除」保持按钮语义。
+
+**验证**
+
+- `npx tsc --noEmit -p apps/mobile/tsconfig.json`、`biome check` 通过；`npm test` 全量 **1639/1639** 通过（无测试断言依赖这两个角色）。
+- 浏览器验收（`localhost:8081`，1280 桌面表格 / 820 卡片网格两档）：页面 `button button` 节点数均为 **0**，控制台不再出现该嵌套告警（仅剩 3 条既有的 shadow*/pointerEvents/useNativeDriver 弃用提示）；卡片与表格行均渲染为 `div[role=link][tabindex=0]`；点卡片仍打开标的详情、点「⋯」仍弹出「分析 / 从列表移除」菜单。
+
+**注意事项**
+
+- 副作用：可点击整卡 / 整行在 web 下的空格键激活改为仅 `Enter` 触发（RNW 中空格键只对真实 `<button>` 或 `role=button` 生效）；鼠标 / 触屏点击行为不变。
+- 后续若新增「可点击容器内放按钮」的结构，容器请沿用 `accessibilityRole="link"`（或把内层按钮移出容器 DOM 子树），避免同类告警回归。
+
+### 2026-12-23 · 通知连接卡片双列布局 + 添加自选分页与标的扩表（前端 + i18n + 测试 + 浏览器验收）
+
+**背景**
+
+用户在浏览器中点选两处界面提出优化：①「通知连接」的平台卡片一列排布太松散，希望**改成双列并更紧凑**；②「添加自选」弹窗的候选标的只有 15 条且没有分页，希望**扩充代表性标的（A股 / 港股 / 美股 / 基金）、超过单页上限自动分页并提供翻页控件**，同时不改动既有搜索 / 分类标签 / 添加-已添加按钮的交互。
+
+**处理（前端）**
+
+- [notify-connections.tsx](../apps/mobile/src/notify-connections.tsx)：沿用仓库既有的「`onLayout` 取真实容器宽度决定列数」模式（与 [connector-library-panel.tsx](../apps/mobile/src/connector-library-panel.tsx) 一致）。新增 `GRID_MIN_WIDTH = 560`、`GRID_GAP = 12`；内容区宽度 `contentWidth >= 560` 时容器切为 `flexDirection: "row" + flexWrap: "wrap"`，卡片按 `(contentWidth - GRID_GAP) / 2` 固定列宽（末张单数不铺满）；窄屏仍保持单列。`PlatformCard` 新增可选 `width`，仅在双列时收紧内边距（`space.md`）与间距，单列样式不受影响。
+- [market.ts](../apps/mobile/src/market.ts)：内置标的目录 `CATALOG` 由 15 条扩到 **63 条**——美股 14、A 股 16、港股 12、ETF 13（美股 8 / A 股 5）、公募基金 8；`catalogSymbols()` 不传 `limit` 时返回**全部**条目。新增纯函数 `paginate(items, page, pageSize)`（客户端分页：切片 + 页码越界收敛 + 总页数至少 1 页），供界面复用并可单测。
+- [watchlist.tsx](../apps/mobile/src/watchlist.tsx)：`AddSymbolSheet` 新增每页条数 `ADD_PAGE_SIZE = 8`、`page` 状态与「搜索词 / 市场筛选变化回到第 1 页」的 effect；列表渲染改用 `paginate()` 的 `pageItems`；新增 `Pager` 组件（上一页 / 「第 X / Y 页」/ 下一页），**只有一页时返回 `null`**，单页场景界面与改动前完全一致。搜索防抖、分类 counts、`已添加` 判定等既有逻辑未改。
+- i18n：`markets.watchlistPagePrev` / `markets.watchlistPageNext` / `markets.watchlistPageInfo`（中英占位符一致，`{page}` / `{total}`）。
+
+**验证**
+
+- 单测：`apps/mobile/test/market.test.ts` 新增 4 项（目录覆盖五个市场且 ≥60 条、默认返回全部并返回副本、分页切片与末页余数、页码越界收敛 + 空列表至少一页 + `pageSize` 非法兜底），移动端用例 **19/19** 通过；`npx tsx --import ./tests/setup.ts --test apps/mobile/test/*.test.ts` **468/468** 通过。
+- `npx tsc --noEmit -p apps/mobile/tsconfig.json` 与 `biome check` 通过。
+- 浏览器验收（本地 `localhost:8081`，1280 / 768 / 390 三档视口）：分类计数 `全部 63 / A股 16 / 港股 12 / 美股 14 / 基金 21`（基金 = ETF + FUND）；每页 8 条，翻到第 2 页内容正确、首页「上一页」禁用、末页「下一页」禁用；切到「基金」标签页码复位为「第 1 / 3 页」；点「添加」后该行即时变「已添加」且**不跳页**；搜索「茅台」时计数收敛为 1 且分页控件隐藏；平板 / 手机宽度下弹窗与分页行均无溢出。
+- 验收中临时添加的 `AMD` 已用「从列表移除」还原，用户观察列表回到原有 5 条。
+
+**注意事项**
+
+- 分页是**纯客户端切片**：候选集是内置目录（离线兜底）叠加接口搜索结果，暂不做服务端分页；搜索结果上限仍是 `searchSymbols(api, q, 20)`。
+- 浏览器控制台存在一条既有的 hydration 告警（`QuoteCard` 的 `Pressable` 渲染出 `<button>` 嵌套在卡片 `<button>` 内），**与本次改动无关**，属既有问题；已在同日「修复自选页 `<button>` 嵌套告警」条目中处理完成。
+
 ### 2026-12-23 · 账号级 IM 通知连接（阶段 C）：Telegram / 飞书应用 / 企业微信 出站通道（后端 + 前端 + 测试 + 文档）
 
 **背景**

@@ -459,7 +459,14 @@ export function QuoteCard({
 
   return (
     <Pressable
-      accessibilityRole="button"
+      // 整卡是「打开详情」这类导航动作，用 link 语义而不是 button：
+      // react-native-web 会把 accessibilityRole="button" 渲染成真实 <button>，
+      // 而卡片内部还有「⋯」更多操作（metaAction）与不可用态的「重试」按钮，
+      // 同样会渲染成 <button>，嵌套 <button> 会触发 React DOM 的
+      // 「<button> cannot be a descendant of <button>」告警。
+      // link 不在 RNW 的角色→元素映射表里，会渲染成 div[role=link]，
+      // 既保留键盘可达（Enter 触发）与读屏可识别，又避免非法嵌套。
+      accessibilityRole="link"
       accessibilityLabel={accessibilityLabelOf(availability, symbol, t)}
       onPress={onPress}
       style={({ pressed }) =>

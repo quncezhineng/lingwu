@@ -47,6 +47,7 @@ import {
   deleteWatchlist,
   loadWatchlists,
   type MarketKind,
+  paginate,
   refreshWatchlists,
   removeSymbol,
   type SymbolAlert,
@@ -100,6 +101,9 @@ const MARKET_LABEL = {
   ETF: "markets.marketETF",
   FUND: "markets.marketFund",
 } as const satisfies Record<MarketKind, TranslationKey>;
+
+/** 添加自选结果每页条数：超出后分页展示，避免长列表一次铺满。 */
+const ADD_PAGE_SIZE = 8;
 
 function matchesWatchFilter(market: MarketKind, filter: WatchlistFilter) {
   if (filter === "all") return true;
@@ -465,7 +469,10 @@ function WatchTable({
         return (
           <Pressable
             key={item.symbol.code}
-            accessibilityRole="button"
+            // 整行点击是「打开详情」的导航动作；行内还嵌了「分析 / 移除」两个真实按钮，
+            // 若整行也用 button 语义，react-native-web 会渲染成 <button> 嵌套 <button>。
+            // 这里用 link 语义（渲染为 div[role=link]，仍可键盘 Enter 触发）。
+            accessibilityRole="link"
             accessibilityLabel={`${displayName} ${item.symbol.code}`}
             onPress={() => onOpen(item)}
             style={({ pressed }) => [
@@ -880,6 +887,7 @@ function AddSymbolSheet({
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<WatchlistFilter>("all");
   const [results, setResults] = useState<SymbolMeta[]>(() => catalogSymbols());
+  const [page, setPage] = useState(1);
 
   useEffect(() => {
     const trimmed = query.trim();
@@ -916,6 +924,13 @@ function AddSymbolSheet({
     { all: 0, CN: 0, HK: 0, US: 0, FUND: 0 },
   );
 
+  // 搜索词或市场筛选变化后回到第一页，避免停留在越界页。
+  useEffect(() => {
+    setPage(1);
+  }, [query, filter]);
+
+  const { pageItems, page: currentPage, totalPages } = paginate(visible, page, ADD_PAGE_SIZE);
+
   return (
     <Sheet
       title={t("markets.watchlistAddTitle")}
@@ -926,8 +941,8 @@ function AddSymbolSheet({
         <FilterSearch value={query} onChange={setQuery} />
         <SegmentedTabs counts={counts} active={filter} onChange={setFilter} />
         <View style={{ gap: 0, borderWidth: 1, borderColor: colors.line, borderRadius: 10 }}>
-          {visible.length ? (
-            visible.map((symbol, index) => {
+          {pageItems.length ? (
+            pageItems.map((symbol, index) => {
               const added = list.symbols.some((item) => item.symbol.code === symbol.code);
               const labels = marketAndAssetLabel(symbol, t);
               return (
@@ -984,11 +999,49 @@ function AddSymbolSheet({
             </View>
           )}
         </View>
+        <Pager page={currentPage} totalPages={totalPages} onChange={setPage} />
         <Button primary onPress={onClose}>
           {t("markets.watchlistAddDone")}
         </Button>
       </View>
     </Sheet>
+  );
+}
+
+/** 分页导航：上一页 / 页码 / 下一页；只有一页时不渲染。 */
+function Pager({
+  page,
+  totalPages,
+  onChange,
+}: {
+  page: number;
+  totalPages: number;
+  onChange: (next: number) => void;
+}) {
+  const { t } = useTranslation();
+  if (totalPages <= 1) return null;
+  return (
+    <View style={[s.row, { justifyContent: "space-between", gap: 10 }]}>
+      <Button
+        small
+        variant="outline"
+        disabled={page <= 1}
+        onPress={() => onChange(page - 1)}
+        style={{ minWidth: 72 }}
+      >
+        {t("markets.watchlistPagePrev")}
+      </Button>
+      <Text style={s.small}>{t("markets.watchlistPageInfo", { page, total: totalPages })}</Text>
+      <Button
+        small
+        variant="outline"
+        disabled={page >= totalPages}
+        onPress={() => onChange(page + 1)}
+        style={{ minWidth: 72 }}
+      >
+        {t("markets.watchlistPageNext")}
+      </Button>
+    </View>
   );
 }
 

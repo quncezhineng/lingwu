@@ -207,6 +207,41 @@ test("system-produced tasks without a thread group under 小悟 instead of unass
   );
 });
 
+test("standalone research tasks group under 小悟, chat research stays with its agent", () => {
+  const agents = [
+    { id: "system-agent", name: "小悟", threadId: "thread-main" },
+    { id: "analyst", name: "分析师", threadId: "thread-analyst" },
+  ];
+  const tasks = [
+    // 「自选与组合」独立入口创建的 research 任务不带 threadId，产物兜底归小悟。
+    { id: "task-standalone", kind: "research" as const },
+    // 对话里通过 research_stock 触发的 research 任务带 threadId，仍归发起它的 Agent。
+    { id: "task-chat", kind: "research" as const, threadId: "thread-analyst" },
+  ];
+  const artifacts: AgentArtifact[] = [
+    { ...artifact("standalone", "2026-12-23T08:00:00.000Z"), taskId: "task-standalone" },
+    { ...artifact("chat", "2026-12-22T08:00:00.000Z"), taskId: "task-chat" },
+  ];
+
+  const groups = groupArtifactsByAgent(artifacts, tasks, agents, "未归属智能体");
+
+  assert.deepEqual(
+    groups.map((group) => [group.agentId, group.agentName]),
+    [
+      ["system-agent", "小悟"],
+      ["analyst", "分析师"],
+    ],
+  );
+  assert.deepEqual(
+    groups[0].artifacts.map((item) => item.id),
+    ["standalone"],
+  );
+  assert.deepEqual(
+    groups[1].artifacts.map((item) => item.id),
+    ["chat"],
+  );
+});
+
 test("channel-produced artifacts group by channel instead of 小悟 or unassigned", () => {
   const agents = [
     { id: "system-agent", name: "小悟", threadId: "thread-main" },

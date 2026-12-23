@@ -129,21 +129,74 @@ export type DataSource = "mock" | "api";
  * ------------------------------------------------------------------ */
 
 const CATALOG: SymbolMeta[] = [
+  // 美股 · 代表性个股
   { code: "AAPL", name: "Apple Inc.", market: "US" },
   { code: "MSFT", name: "Microsoft Corp.", market: "US" },
   { code: "NVDA", name: "NVIDIA Corp.", market: "US" },
   { code: "TSLA", name: "Tesla Inc.", market: "US" },
   { code: "GOOGL", name: "Alphabet Inc.", market: "US" },
+  { code: "AMZN", name: "Amazon.com Inc.", market: "US" },
+  { code: "META", name: "Meta Platforms Inc.", market: "US" },
+  { code: "AVGO", name: "Broadcom Inc.", market: "US" },
+  { code: "AMD", name: "Advanced Micro Devices", market: "US" },
+  { code: "NFLX", name: "Netflix Inc.", market: "US" },
+  { code: "JPM", name: "JPMorgan Chase & Co.", market: "US" },
+  { code: "V", name: "Visa Inc.", market: "US" },
+  { code: "LLY", name: "Eli Lilly and Co.", market: "US" },
+  { code: "ORCL", name: "Oracle Corp.", market: "US" },
+  // A 股 · 代表性个股
   { code: "600519.SS", name: "贵州茅台", market: "CN" },
   { code: "300750.SZ", name: "宁德时代", market: "CN" },
   { code: "601318.SS", name: "中国平安", market: "CN" },
   { code: "000858.SZ", name: "五粮液", market: "CN" },
+  { code: "600036.SS", name: "招商银行", market: "CN" },
+  { code: "000001.SZ", name: "平安银行", market: "CN" },
+  { code: "601899.SS", name: "紫金矿业", market: "CN" },
+  { code: "002594.SZ", name: "比亚迪", market: "CN" },
+  { code: "600900.SS", name: "长江电力", market: "CN" },
+  { code: "601012.SS", name: "隆基绿能", market: "CN" },
+  { code: "000333.SZ", name: "美的集团", market: "CN" },
+  { code: "601988.SS", name: "中国银行", market: "CN" },
+  { code: "600030.SS", name: "中信证券", market: "CN" },
+  { code: "300059.SZ", name: "东方财富", market: "CN" },
+  { code: "601857.SS", name: "中国石油", market: "CN" },
+  { code: "600276.SS", name: "恒瑞医药", market: "CN" },
+  // 港股 · 代表性个股
   { code: "0700.HK", name: "腾讯控股", market: "HK" },
   { code: "9988.HK", name: "阿里巴巴-W", market: "HK" },
+  { code: "3690.HK", name: "美团-W", market: "HK" },
+  { code: "0941.HK", name: "中国移动", market: "HK" },
+  { code: "1810.HK", name: "小米集团-W", market: "HK" },
+  { code: "9888.HK", name: "百度集团-SW", market: "HK" },
+  { code: "9618.HK", name: "京东集团-SW", market: "HK" },
+  { code: "2318.HK", name: "中国平安", market: "HK" },
+  { code: "1299.HK", name: "友邦保险", market: "HK" },
+  { code: "0005.HK", name: "汇丰控股", market: "HK" },
+  { code: "0981.HK", name: "中芯国际", market: "HK" },
+  { code: "2015.HK", name: "理想汽车-W", market: "HK" },
+  // ETF（美股 / A 股）
   { code: "SPY", name: "SPDR S&P 500 ETF", market: "ETF" },
   { code: "QQQ", name: "Invesco QQQ Trust", market: "ETF" },
+  { code: "VOO", name: "Vanguard S&P 500 ETF", market: "ETF" },
+  { code: "IWM", name: "iShares Russell 2000 ETF", market: "ETF" },
+  { code: "DIA", name: "SPDR Dow Jones Industrial Average ETF", market: "ETF" },
+  { code: "TLT", name: "iShares 20+ Year Treasury Bond ETF", market: "ETF" },
+  { code: "GLD", name: "SPDR Gold Shares", market: "ETF" },
+  { code: "ARKK", name: "ARK Innovation ETF", market: "ETF" },
   { code: "510300.SS", name: "沪深300ETF", market: "ETF" },
+  { code: "510050.SS", name: "上证50ETF", market: "ETF" },
+  { code: "159915.SZ", name: "创业板ETF", market: "ETF" },
+  { code: "588000.SS", name: "科创50ETF", market: "ETF" },
+  { code: "512880.SS", name: "证券ETF", market: "ETF" },
+  // 公募基金
   { code: "005827", name: "易方达蓝筹精选混合", market: "FUND" },
+  { code: "161725", name: "招商中证白酒指数(LOF)A", market: "FUND" },
+  { code: "003096", name: "中欧医疗健康混合A", market: "FUND" },
+  { code: "000961", name: "天弘沪深300指数A", market: "FUND" },
+  { code: "110022", name: "易方达消费行业股票", market: "FUND" },
+  { code: "260108", name: "景顺长城新兴成长混合A", market: "FUND" },
+  { code: "519674", name: "银河创新成长混合A", market: "FUND" },
+  { code: "163402", name: "兴全趋势投资混合(LOF)", market: "FUND" },
 ];
 
 const SEED_QUOTES: Record<string, Quote> = {
@@ -336,9 +389,29 @@ function guessMarket(code: string): MarketKind {
   return "US";
 }
 
-/** 内置标的目录：用于添加自选的初始列表和离线搜索。 */
-export function catalogSymbols(limit = 40): SymbolMeta[] {
-  return CATALOG.slice(0, limit).map((item) => ({ ...item }));
+/** 内置标的目录：用于添加自选的初始列表和离线搜索。不传 limit 时返回全部条目。 */
+export function catalogSymbols(limit?: number): SymbolMeta[] {
+  const items = limit === undefined ? CATALOG : CATALOG.slice(0, limit);
+  return items.map((item) => ({ ...item }));
+}
+
+/**
+ * 客户端分页：按每页条数切片，页码越界时收敛到有效范围。
+ * 总页数至少为 1（空列表也返回 1 页），供「添加自选」等长列表分页展示使用。
+ */
+export function paginate<T>(
+  items: readonly T[],
+  page: number,
+  pageSize: number,
+): { pageItems: T[]; page: number; totalPages: number } {
+  const size = Math.max(1, Math.floor(pageSize));
+  const totalPages = Math.max(1, Math.ceil(items.length / size));
+  const current = Math.min(Math.max(1, Math.floor(page)), totalPages);
+  return {
+    pageItems: items.slice((current - 1) * size, current * size),
+    page: current,
+    totalPages,
+  };
 }
 
 export function todayISO(): string {

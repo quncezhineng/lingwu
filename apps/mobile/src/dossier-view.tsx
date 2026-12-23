@@ -53,6 +53,11 @@ const FIELD_META: ReadonlyArray<{
   { key: "events", label: "dossier.events", icon: CalendarDays },
 ];
 
+/** 内容区宽度达到该值以上时改用双列网格，窄屏（手机）保持单列。 */
+const GRID_MIN_WIDTH = 520;
+/** 双列网格的格子间距。 */
+const GRID_GAP = space.sm;
+
 /** 值是否为「非空」字段组（数组看长度，对象看键数）。 */
 function isFilled(value: unknown): boolean {
   if (value === undefined || value === null) return false;
@@ -174,42 +179,56 @@ function SourceChip({ source }: { source: DossierSource }) {
   );
 }
 
-/** 单个字段组分区：图标 + 名称 + 摘要 / 「待补」 + 来源 / 「待确认」。 */
-function FieldRow({
+/** 字段格：图标 + 名称 + 摘要 / 「待补」 + 来源 / 「待确认」。 */
+function FieldCell({
   icon: Icon,
   label,
   filled,
   summary,
   sources,
-  divider,
+  width,
 }: {
   icon: IconComponent;
   label: string;
   filled: boolean;
   summary: string;
   sources: DossierSource[];
-  divider: boolean;
+  /** 双列网格下的固定列宽；单列时为 undefined（由父容器撑满）。 */
+  width?: number;
 }) {
   const { t } = useTranslation();
   return (
     <View
       style={[
-        s.row,
         {
+          flexDirection: "row",
           alignItems: "flex-start",
-          gap: space.sm,
-          paddingVertical: space.sm,
-          borderTopWidth: divider ? 1 : 0,
-          borderTopColor: colors.lineSoft,
+          gap: space.xs,
+          paddingHorizontal: space.xs,
+          paddingVertical: space.xxs,
+          borderWidth: 1,
+          borderColor: colors.lineSoft,
+          borderRadius: radius.default,
+          minWidth: 0,
         },
+        width === undefined ? { alignSelf: "stretch" } : { width },
       ]}
     >
       <View
-        style={[s.iconBox, { width: 30, height: 30, backgroundColor: colors.sky, flexShrink: 0 }]}
+        style={[
+          s.iconBox,
+          {
+            width: 24,
+            height: 24,
+            borderRadius: radius.default,
+            backgroundColor: colors.sky,
+            flexShrink: 0,
+          },
+        ]}
       >
-        <Icon size={15} color={colors.primary} />
+        <Icon size={13} color={colors.primary} />
       </View>
-      <View style={{ flex: 1, gap: 6, minWidth: 0 }}>
+      <View style={{ flex: 1, gap: space.xxs, minWidth: 0 }}>
         <View style={[s.between, { gap: space.xs }]}>
           <Text style={[s.text, { fontWeight: "500" }]} numberOfLines={1}>
             {label}
@@ -244,6 +263,8 @@ export function DossierSection({ api, symbolCode }: { api: LingWuApi; symbolCode
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  // 用内容区真实宽度决定单双列：宽屏走紧凑双列网格，窄屏（手机）保持单列。
+  const [contentWidth, setContentWidth] = useState(0);
 
   const load = useCallback(async () => {
     setError("");
@@ -279,6 +300,9 @@ export function DossierSection({ api, symbolCode }: { api: LingWuApi; symbolCode
     }
   }
 
+  const grid = contentWidth >= GRID_MIN_WIDTH;
+  const cellWidth = grid ? (contentWidth - GRID_GAP) / 2 : undefined;
+
   return (
     <Card style={{ gap: space.sm }}>
       <SectionHeading
@@ -294,36 +318,47 @@ export function DossierSection({ api, symbolCode }: { api: LingWuApi; symbolCode
       ) : !dossier ? (
         <ErrorNotice error={error || t("dossier.loadError")} />
       ) : (
-        <View>
+        <View
+          style={{ gap: space.sm }}
+          onLayout={(event) => setContentWidth(event.nativeEvent.layout.width)}
+        >
           {!!error && <ErrorNotice error={error} />}
-          {FIELD_META.map((meta, index) => {
-            const value = dossier.fields[meta.key];
-            const filled = isFilled(value);
-            const sources =
-              filled && meta.key === "views"
-                ? [{ label: t("dossier.sourceNotes") }]
-                : collectSources(value);
-            return (
-              <FieldRow
-                key={meta.key}
-                icon={meta.icon}
-                label={t(meta.label)}
-                filled={filled}
-                summary={filled ? summaryOf(meta.key, value, t) : ""}
-                sources={sources}
-                divider={index > 0}
-              />
-            );
-          })}
-          {/* 口径表：引用（`houseRulesId`）而非复制，见 WK-05。 */}
-          <FieldRow
-            icon={ShieldCheck}
-            label={t("dossier.houseRules")}
-            filled={!!dossier.houseRulesId}
-            summary=""
-            sources={[]}
-            divider
-          />
+          <View
+            style={
+              grid
+                ? { flexDirection: "row", flexWrap: "wrap", gap: GRID_GAP, alignItems: "stretch" }
+                : { gap: space.xs }
+            }
+          >
+            {FIELD_META.map((meta) => {
+              const value = dossier.fields[meta.key];
+              const filled = isFilled(value);
+              const sources =
+                filled && meta.key === "views"
+                  ? [{ label: t("dossier.sourceNotes") }]
+                  : collectSources(value);
+              return (
+                <FieldCell
+                  key={meta.key}
+                  icon={meta.icon}
+                  label={t(meta.label)}
+                  filled={filled}
+                  summary={filled ? summaryOf(meta.key, value, t) : ""}
+                  sources={sources}
+                  width={cellWidth}
+                />
+              );
+            })}
+            {/* 口径表：引用（`houseRulesId`）而非复制，见 WK-05。 */}
+            <FieldCell
+              icon={ShieldCheck}
+              label={t("dossier.houseRules")}
+              filled={!!dossier.houseRulesId}
+              summary=""
+              sources={[]}
+              width={cellWidth}
+            />
+          </View>
         </View>
       )}
     </Card>

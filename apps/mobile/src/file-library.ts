@@ -93,9 +93,13 @@ export const UNASSIGNED_AGENT_ID = "unassigned";
 
 /**
  * 任务没有发起对话线程（threadId 为空）但属于系统智能体统筹完成的产出：
- * 后台定时生成的每日市场简报、计划类任务、以及多 Agent 编排的根任务。
- * 这些任务创建时不带 threadId（只有对话内 delegate 才有），
+ * 后台定时生成的每日市场简报、计划类任务、多 Agent 编排的根任务，
+ * 以及「自选与组合」里点开的独立深度研究（research）任务。
+ * 这些任务创建时不带 threadId（只有对话内 delegate / research_stock 才有 threadId），
  * 但产物实际由系统智能体「小悟」统筹完成，分组时兜底归入小悟名下。
+ *
+ * 注意：对话内触发的 research 任务带 threadId，仍会归到发起它的那个 Agent，
+ * 这里的兜底只在 threadId 为空时生效。
  *
  * 导出给「任务」列表复用，保证产物与任务的归属口径一致。
  */
@@ -103,7 +107,12 @@ export function isSystemProducedTask(
   task: { kind?: AgentTask["kind"]; orchestrationId?: string } | undefined,
 ): boolean {
   if (!task) return false;
-  return task.orchestrationId != null || task.kind === "market_briefing" || task.kind === "plan";
+  return (
+    task.orchestrationId != null ||
+    task.kind === "market_briefing" ||
+    task.kind === "plan" ||
+    task.kind === "research"
+  );
 }
 
 /**
