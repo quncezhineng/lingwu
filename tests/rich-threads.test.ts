@@ -316,6 +316,48 @@ test("native and web thread rename reaches the SDK without accepting a forged ow
   ]);
 });
 
+test("conversation rename is available over POST for clients without PATCH support", async (t) => {
+  const calls: Parameters<CopilotKitIntelligence["updateThread"]>[0][] = [];
+  t.mock.method(
+    CopilotKitIntelligence.prototype,
+    "updateThread",
+    async (input: Parameters<CopilotKitIntelligence["updateThread"]>[0]) => {
+      calls.push(input);
+      return { id: input.threadId, name: input.updates.name ?? null };
+    },
+  );
+  assert.equal(
+    (
+      await app.request("/api/conversation/threads/thread-9/name", {
+        method: "POST",
+        body: JSON.stringify({ name: "No auth" }),
+      })
+    ).status,
+    401,
+  );
+  const response = await app.request("/api/conversation/threads/thread-9/name", {
+    method: "POST",
+    headers: headers(),
+    body: JSON.stringify({ name: "  茅台   走势  ", userId: "forged" }),
+  });
+  assert.equal(response.status, 200, await response.clone().text());
+  assert.deepEqual(calls, [
+    {
+      threadId: "thread-9",
+      userId: "local-user",
+      agentId: "default",
+      updates: { name: "茅台 走势" },
+    },
+  ]);
+  const blank = await app.request("/api/conversation/threads/thread-9/name", {
+    method: "POST",
+    headers: headers(),
+    body: JSON.stringify({ name: "   " }),
+  });
+  assert.equal(blank.status, 400);
+  assert.equal(calls.length, 1);
+});
+
 test("archive is authenticated and routed to CopilotKit", async (t) => {
   const calls: Parameters<CopilotKitIntelligence["archiveThread"]>[0][] = [];
   t.mock.method(

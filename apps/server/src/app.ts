@@ -99,6 +99,7 @@ import { createShareStore } from "./share-store.ts";
 import { createSupabaseAuth, type SupabaseAuth } from "./supabase-auth.ts";
 import { createSupabaseData } from "./supabase-data.ts";
 import { usageRoutes } from "./usage-routes.ts";
+import { createWechatAuth } from "./wechat-auth.ts";
 import { WorkspaceService } from "./workspace.ts";
 
 /**
@@ -521,6 +522,8 @@ export async function createApp(
     workspace = new WorkspaceService(db, config, files, google),
     // 配置了 Supabase 项目就有账号体系；否则回退到单一共享访问密钥。
     accounts = createSupabaseAuth(config),
+    // 配置了微信小程序 AppID/AppSecret 就启用微信登录；否则不暴露该入口。
+    wechat = createWechatAuth(config, db),
     // 操作行为日志与业务资源索引写入 Supabase（旁路，失败不影响主流程）。
     supabaseData = createSupabaseData(config);
   // 分享是「对外承诺长期有效」的链接，单独一套持久化：本地库 + Supabase 双写，
@@ -787,7 +790,11 @@ export async function createApp(
   };
   /** 前端据此决定展示邮箱登录还是访问密钥输入框。 */
   app.get("/api/auth/config", (c) =>
-    c.json({ mode: config.mode, authMode: accounts ? "supabase" : "access-key" }),
+    c.json({
+      mode: config.mode,
+      authMode: accounts ? "supabase" : "access-key",
+      wechatLogin: Boolean(wechat),
+    }),
   );
   const accountSchema = z.object({
     email: z.email(),
@@ -852,6 +859,17 @@ export async function createApp(
     const session = await auth.issue(user.id, user.email ?? email, device(c));
     audit(user.id, "signin_otp", c);
     return c.json({ ...session, user: { id: user.id, email: user.email ?? email } });
+  });
+  /** 微信小程序登录：用 wx.login 的一次性 code 换取所属工作区的会话。 */
+  app.post("/api/auth/wechat/login", async (c) => {
+    if (!wechat) throw new AppError("WeChat sign-in is not enabled", 400);
+    const body = z.object({ code: z.string().trim().min(1).max(128) }).parse(await c.req.json());
+    guardSignIn(c);
+    const identity = await wechat.login(body.code);
+    await openWorkspace(identity.id);
+    const session = await auth.issue(identity.id, undefined, device(c));
+    audit(identity.id, "signin_wechat", c);
+    return c.json({ ...session, user: { id: identity.id, email: null } });
   });
   app.get("/api/google/callback", async (c) => {
     if (c.req.query("error"))
@@ -1675,6 +1693,33 @@ export async function createApp(
       messages: await threadMessages(c.get("owner"), c.req.param("threadId")),
     }),
   );
+  // 小程序 wx.request 不支持 PATCH，重命名走 POST 代理到 Rich Threads。
+  app.post("/api/conversation/threads/:threadId/name", async (c) => {
+    const body = await c.req.json().catch(() => null);
+    const rawName =
+      body && typeof body === "object" && typeof (body as { name?: unknown }).name === "string"
+        ? (body as { name: string }).name
+        : "";
+    const name = rawName.replace(/\s+/g, " ").trim().slice(0, 120);
+    if (!name) throw new AppError("Conversation name is required", 400);
+    try {
+      return c.json(
+        await withDeadline(
+          intelligence.updateThread({
+            threadId: c.req.param("threadId"),
+            userId: c.get("owner"),
+            agentId: "default",
+            updates: { name },
+          }),
+          "Renaming conversation",
+        ),
+      );
+    } catch (error) {
+      if (error instanceof AppError) throw error;
+      if (isMissingCloudThread(error)) throw new AppError("Conversation not found", 404);
+      throw new AppError("Renaming the conversation failed", 502);
+    }
+  });
   app.get("/api/conversation", async (c) => {
     const saved = (await db.get<{ messages: Message[] }>(
       c.get("owner"),

@@ -18,6 +18,8 @@ before(() => {
     "SUPABASE_SECRET_KEY",
     "WORKSPACE_MODE",
     "AGENT_BACKEND",
+    "WECHAT_APP_ID",
+    "WECHAT_APP_SECRET",
   ]) {
     saved[k] = process.env[k];
   }
@@ -65,4 +67,19 @@ test("readConfig 拒绝非法的 SESSION_TTL_MS", () => {
   process.env.CPK_INTELLIGENCE_API_KEY = "test-key";
   process.env.SESSION_TTL_MS = "abc";
   assert.throws(() => readConfig(), /SESSION_TTL_MS must be a positive integer/);
+});
+
+test("readConfig 解析微信 AppID / AppSecret 并要求成对配置", () => {
+  process.env.CPK_INTELLIGENCE_API_KEY = "test-key";
+  delete process.env.SESSION_TTL_MS;
+  process.env.WECHAT_APP_ID = "wx-app-id";
+  process.env.WECHAT_APP_SECRET = "wx-app-secret";
+  const config = readConfig();
+  assert.equal(config.wechatAppId, "wx-app-id");
+  assert.equal(config.wechatAppSecret, "wx-app-secret");
+  delete process.env.WECHAT_APP_SECRET;
+  assert.throws(
+    () => readConfig(),
+    /WECHAT_APP_ID and WECHAT_APP_SECRET must be configured together/,
+  );
 });

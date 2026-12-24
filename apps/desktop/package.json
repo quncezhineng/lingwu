@@ -1,6 +1,6 @@
 {
   "name": "@lingwu/desktop",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "description": "LingWu desktop shell (Electron): bundles the local server and the exported web app",
   "type": "module",

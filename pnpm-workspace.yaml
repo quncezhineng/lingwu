@@ -1,5 +1,6 @@
 packages:
   - apps/desktop
+  - apps/miniprogram
   - apps/mobile
   - apps/worker
 allowBuilds:
@@ -11,6 +12,12 @@ allowBuilds:
   "@scarf/scarf": false
   "@google/genai": false
   protobufjs: false
+  "@parcel/watcher": true
+  "@swc/core": true
+  "@tarojs/binding": true
+  "@tarojs/cli": true
+  core-js: false
+  core-js-pure: false
 minimumReleaseAgeExclude:
   - "@tanstack/ai-anthropic@0.18.13"
   - "@tanstack/ai-gemini@0.32.1"

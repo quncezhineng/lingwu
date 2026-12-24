@@ -45,6 +45,9 @@ export interface Config {
   supabaseUrl?: string;
   supabaseAnonKey?: string;
   supabaseServiceRoleKey?: string;
+  /** 微信小程序 AppID 与 AppSecret；两者都配置后启用小程序微信登录。 */
+  wechatAppId?: string;
+  wechatAppSecret?: string;
   model?: string;
   /** Shared provider endpoint. Users only supply their own credential and model choice. */
   deepseekBaseUrl?: string;
@@ -269,6 +272,11 @@ export function readConfig(): Config {
     throw new Error(
       "SUPABASE_URL requires both SUPABASE_PUBLISHABLE_KEY and SUPABASE_SECRET_KEY so each user can sign in",
     );
+  // 微信小程序登录需要成对的 AppID / AppSecret；只配一半时启动即报错，避免入口悄悄消失。
+  const wechatAppId = process.env.WECHAT_APP_ID?.trim();
+  const wechatAppSecret = process.env.WECHAT_APP_SECRET?.trim();
+  if (Boolean(wechatAppId) !== Boolean(wechatAppSecret))
+    throw new Error("WECHAT_APP_ID and WECHAT_APP_SECRET must be configured together");
   // 会话签名密钥：部署环境注入时优先使用，密钥不再依赖容器磁盘。长度下限是为了挡住
   // 误填的弱密钥（例如占位符）——密钥过短会让会话签名可被伪造。
   const sessionSigningKey = process.env.SESSION_SIGNING_KEY?.trim();
@@ -290,6 +298,8 @@ export function readConfig(): Config {
     supabaseUrl,
     supabaseAnonKey,
     supabaseServiceRoleKey,
+    wechatAppId: wechatAppId || undefined,
+    wechatAppSecret: wechatAppSecret || undefined,
     model: process.env.MODEL,
     deepseekBaseUrl: process.env.DEEPSEEK_BASE_URL?.trim(),
     jevMode,
