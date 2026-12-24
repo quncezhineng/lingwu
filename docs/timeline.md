@@ -5,6 +5,88 @@
 
 ## 变更记录
 
+### 2026-12-24 · 多登录方式与身份统一 P1 落地（手机号验证码登录）
+
+**背景**
+
+承接同日 P0，按 [技术方案-多登录方式与身份统一.md](./技术方案-多登录方式与身份统一.md) §11 的 P1 阶段，落地「手机号验证码登录」。用户拍板：**短信通道直接接阿里云短信**（不引入多服务商适配层）；范围：**服务端 + 手机 App 登录页入口一起做**。
+
+**处理（服务端）**
+
+- 新增 [sms-auth.ts](../apps/server/src/sms-auth.ts)：`normalizePhone()` 归一为 E.164（`+` 号原样、`1xxxxxxxxxx` 补 `+86`、`86xxxxxxxxxxx` 补 `+`，非法号码 400）；`SmsAuth.request(phone)` 生成 6 位验证码、经阿里云短信 `SendSms` 下发并落库；`SmsAuth.verify(phone, code)` 校验后消费并 `claimIdentity("phone", normalized)` 认领/建档。
+- 阿里云签名：手写 RPC 签名（SignatureVersion 1.0 / HMAC-SHA1），请求参数按 key 字典序排序构造规范化查询串，`StringToSign = POST&%2F&<规范化查询串>`，以 `AccessKeySecret&` 为密钥做 HMAC-SHA1 再 Base64，无 SDK 依赖。
+- 验证码策略：5 分钟过期、同号 60 秒重发间隔、同号每小时上限 5 次、同一码最多 5 次校验失败即作废；成功后立即消费（防重放）。业务错误码映射为带 HTTP 语义的 `AppError`（限流 429 / 号码不可用 400 / 签名模板未过审 502 / 服务或鉴权异常 503）。
+- [app.ts](../apps/server/src/app.ts) 接线：`/api/auth/config` 新增 `smsLogin` 开关；`POST /api/auth/phone/request`（zod 校验 + `guardSignIn` 限流）、`POST /api/auth/phone/verify`（校验 → `openWorkspace` → 签发会话 → 审计 `signin_phone`）。
+- [config.ts](../apps/server/src/config.ts)：新增 `SMS_PROVIDER`（仅 `aliyun`）/`SMS_ACCESS_KEY`/`SMS_ACCESS_SECRET`/`SMS_SIGN_NAME`/`SMS_TEMPLATE_CODE`/`SMS_REGION`（默认 `cn-hangzhou`）；`SMS_PROVIDER` 与密钥必须成套，半套配置启动即报错。
+- 身份与存储复用 P0 底座：仍只落 `records`（`system/accounts` + `system/identities` + 新增 `system/sms-codes`）两张物理表；手机号以 `identityKey("phone", …)` 哈希存储，`newAccountId("phone")` 前缀 `ph_`。
+
+**处理（手机端）**
+
+- [api.ts](../apps/mobile/src/api.ts)：`AuthProviderConfig` 新增 `smsLogin`；新增 `phoneRequest(phone)` 与 `phoneVerify({ phone, code })`。
+- [App.tsx](../apps/mobile/App.tsx)：`providers.smsLogin` 为真时登录页出现「邮箱登录 / 手机号登录」切换；按 `loginMethod` 分派发送验证码与提交登录；发送成功提示按方式区分。
+- 中英 [i18n](../apps/mobile/src/i18n/locales/zh-Hans/app.ts) 补 `app.signInWithEmail` / `app.signInWithPhone` / `app.phoneLabel` / `app.phonePlaceholder` / `app.phoneCodeSent`。
+
+**处理（测试与部署配置）**
+
+- 新增 [sms-auth.test.ts](../tests/sms-auth.test.ts)：覆盖号码归一、工厂开关、阿里云 RPC 签名与发信、60 秒/每小时限流、验证码校验/消费/过期/超次数、业务错误码映射、登录接口端到端与 `smsLogin` 开关，共 **11 tests**。
+- 同步部署配置：`.env.example`、[render.yaml](../render.yaml)（`sync: false`）、[WIKI.md](./WIKI.md) §9.3 配置表补登 SMS 相关 env。
+- 同步 [技术方案-多登录方式与身份统一.md](./技术方案-多登录方式与身份统一.md) §11 P1 勾选、§12 第 5 项标记「已定：阿里云短信」。
+
+**验证**
+
+- `biome check .` 对改动文件清零；`tests/sms-auth.test.ts` **11 tests pass / 0 fail**。
+- 与 P0 一致：短信通道需真机/真号验收（发信到达、签名模板过审后），属运营侧待办；第 9 条「短信签名/模板报备 + 隐私政策」为非代码事项。
+
+### 2026-12-24 · 多登录方式与身份统一 P0 落地（微信多端 + Apple 登录）
+
+**背景**
+
+按 [技术方案-多登录方式与身份统一.md](./技术方案-多登录方式与身份统一.md) §11 的 P0 阶段，落地「微信多端打通 + Apple 登录」（上架前置）。范围：**服务端身份底座与登录接口 + 手机 App 登录页入口一起做**。
+
+**处理（服务端）**
+
+- 新增 [identity.ts](../apps/server/src/identity.ts)：通用「认领或建档」逻辑。Account（账号主体，`id` 即 `owner`）与 Identity（身份凭证）两层，全部复用 `records` 存储（`system/accounts` + `system/identities`），不新增物理表。`identityKey` 存 sha256（slice 48）而非明文；`newAccountId` 按 provider 前缀（`ap_`/`we_`）生成。
+- 重写 [wechat-auth.ts](../apps/server/src/wechat-auth.ts)：构造函数改为 `{ appId?, appSecret?, webAppId?, webAppSecret?, publicUrl }` 对象签名；`login(code)` 返回 `ClaimResult`；新增 `authorizeUrl(mode, redirect?)`（PC 扫码 / H5）、`callback(stateId, code)`。`owner` 归属键优先 `unionid`、缺失回落 `openid`；`legacyOwnerOf` 双读旧 `system/wechat-identities` 表认领老用户 owner，老用户数据不劈叉。
+- 新增 [apple-auth.ts](../apps/server/src/apple-auth.ts)：标准 OIDC 手写验签——校验 3 段结构 / RS256 / `iss` / `exp` / `aud` / `sub`，再用 Apple 公钥 JWKS（`node:crypto` 的 `verify`）验签；JWKS 缓存 TTL 1 小时、未知 kid 强刷、远端异常 503。以 `sub` 作 providerUserId（不用邮箱归并）。
+- [app.ts](../apps/server/src/app.ts) 接线：`/api/auth/config` 新增 `wechatWebLogin` / `appleLogin` 开关；`POST /api/auth/wechat/login`、`GET /api/auth/wechat/authorize`（`redirect` 仅放行 `allowedOrigins`/`webUrl` 白名单，防开放重定向）、`GET /api/auth/wechat/callback`（`db.take` 消费一次性 state → 签发会话 → 以 URL **hash 片段**回传 token，避免链路日志泄漏）、`POST /api/auth/apple/verify`（zod 校验 → Apple 验签 → 签发会话）。
+- [config.ts](../apps/server/src/config.ts)：新增 `WECHAT_APP_ID/SECRET`、`WECHAT_WEB_APP_ID/SECRET`（各自成对校验）、`APPLE_CLIENT_ID`。
+
+**处理（手机端）**
+
+- [api.ts](../apps/mobile/src/api.ts)：新增 `authConfig()`、`wechatMiniLogin(code)`、`wechatAuthorizeUrl(mode, redirect)`、`appleVerify(identityToken)`；会话 `user.email` 改为可空。
+- [App.tsx](../apps/mobile/App.tsx)：登录页按端渲染第三方入口——Web 端显示微信登录（`window.location.assign` 整页跳转），iOS 端显示 Apple 原生按钮（`expo-apple-authentication`）；新增消费 URL hash token 的 useEffect 并清理地址片段；配置读取失败回落访问密钥。
+- [app.json](../apps/mobile/app.json) 注册 `expo-apple-authentication` 插件；[package.json](../apps/mobile/package.json) 新增依赖；中英 [i18n](../apps/mobile/src/i18n/locales/zh-Hans/app.ts) 补 `app.signInWithWeChat` / `app.orContinueWith`。
+
+**处理（测试与部署配置）**
+
+- 更新 [wechat-auth.test.ts](../tests/wechat-auth.test.ts)：适配对象签名与新返回结构，新增「首次建档二次复用」「unionid 优先回落 openid」「旧表双读兜底认领老 owner」「开放重定向拦截」等用例。
+- 新增 [apple-auth.test.ts](../tests/apple-auth.test.ts)：用 `generateKeyPairSync` 模造 Apple 密钥，覆盖受众/签发方/有效期/算法/签名/未知 kid/远端异常/工厂开关共 7 项。
+- 同步部署配置：`.env.example`、[render.yaml](../render.yaml)（`sync: false`）、[WIKI.md](./WIKI.md) §9.3 配置表补登微信/Apple 相关 env。
+
+**验证**
+
+- `biome check .` 通过（799 文件）；`apps/mobile` typecheck 通过。
+- `tests/wechat-auth.test.ts` + `tests/apple-auth.test.ts` + `apps/mobile/test/i18n.test.ts` 共 **33 tests pass / 0 fail**。
+- 待用户配合：P0 第 5 条浏览器验收（PC 扫码、移动 H5）与 iOS 真机 Apple 登录。
+
+### 2026-12-24 · 多登录方式与身份统一技术方案（设计稿）
+
+**背景**
+
+用户希望邮箱注册/登录之外，为灵悟接入更符合国内习惯的登录方式（微信登录、手机号登录等），并要求产出技术文档。
+
+**处理（设计文档，未改代码）**
+
+- 新增 [技术方案-多登录方式与身份统一.md](./技术方案-多登录方式与身份统一.md)，并在 [文档中心](README.md) 架构与实现表登记。
+- 盘点现状：灵悟已有 4 种「进入工作区」方式（邮箱密码 / 邮箱验证码 / 访问密钥 / 微信小程序），全部由 [Auth.issue()](../apps/server/src/auth.ts#L56-L81) 统一签发会话，`owner` 为工作区标识。
+- 关键结论：现状是「隐式单 provider」——各 provider 直接派生 owner（Supabase uuid / `wx_<hash>`），一旦多登录方式并存会导致同一人数据被劈成互不相通的两份。方案补「账号主体（Account）+ 身份凭证（Identity）」两层，owner 保持不变，任何方式验证后归一。
+- 评估候选并给出优先级：**P0** 微信多端打通（unionid 归并）+ Apple 登录（App 若上微信登录则 Apple 为 App Store 4.8 硬约束）；**P1** 手机号短信验证码（自建 SMS provider，不用 Supabase Phone 以避开海外网关）；**P2** 账号绑定/解绑。不做：QQ、Google、GitHub；暂缓：企业微信/钉钉扫码。
+- 数据模型复用 `records` 存储（`system/accounts` + `system/identities`），现有 `system/wechat-identities` 平滑升级为通用 identities；接口收敛到 `/api/auth/*`；新增密钥按 `render.yaml` `sync:false` 约定登记；列出测试策略、落地任务与 5 项待拍板决策。
+
+**验证**
+
+- 本文档为设计稿，未改动运行时代码；引用的代码位置（auth.ts / wechat-auth.ts / supabase-auth.ts / app.ts / config.ts / render.yaml 等）均已逐一核对。
+
 ### 2026-12-23 · 自选生成的深度研究报告进入「资料」并默认归系统智能体（前端）
 
 **背景**

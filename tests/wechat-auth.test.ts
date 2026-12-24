@@ -7,6 +7,7 @@ import { createApp } from "../apps/server/src/app.ts";
 import type { Config } from "../apps/server/src/config.ts";
 import { createStore, type Store } from "../apps/server/src/db.ts";
 import { AppError } from "../apps/server/src/errors.ts";
+import { findIdentity } from "../apps/server/src/identity.ts";
 import {
   createWechatAuth,
   WechatAuth,
@@ -82,25 +83,62 @@ test("createWechatAuth 仅在 AppID 与 AppSecret 都配置时启用", () => {
   assert.equal(createWechatAuth({} as Config, unitDb), undefined);
 });
 
-test("login 首次建档，二次登录复用同一身份并刷新最近登录时间", async () => {
-  const wechat = new WechatAuth("wx-app", "secret", unitDb);
+test("login 首次建档，二次登录复用同一账号并刷新最近登录时间", async () => {
+  const wechat = new WechatAuth(
+    { appId: "wx-app", appSecret: "secret", publicUrl: baseConfig.publicUrl },
+    unitDb,
+  );
   mockJscode2Session([
-    () => Response.json({ openid: "openid-unit" }),
+    () => Response.json({ openid: "openid-unit", unionid: "union-1" }),
     () => Response.json({ openid: "openid-unit", unionid: "union-1" }),
   ]);
   const first = await wechat.login("code-1");
   const second = await wechat.login("code-2");
-  assert.equal(first.id, wechatOwner("openid-unit"));
-  assert.equal(second.id, first.id);
-  assert.equal(second.createdAt, first.createdAt);
-  assert.ok(second.lastLoginAt >= first.lastLoginAt);
+  assert.equal(first.created, true);
+  assert.equal(first.identity.provider, "wechat");
+  assert.equal(second.owner, first.owner);
+  assert.equal(second.created, false);
+  assert.ok(second.identity.lastLoginAt >= first.identity.lastLoginAt);
 
-  const stored = await unitDb.get<WechatIdentity>("system", "wechat-identities", first.id);
-  assert.equal(stored?.openid, "openid-unit");
+  const stored = await findIdentity(unitDb, "wechat", "union-1");
+  assert.equal(stored?.accountId, first.owner);
+});
+
+test("owner 优先用 unionid：缺失时退回 openid", async () => {
+  const wechat = new WechatAuth(
+    { appId: "wx-app", appSecret: "secret", publicUrl: baseConfig.publicUrl },
+    unitDb,
+  );
+  mockJscode2Session([() => Response.json({ openid: "openid-no-union" })]);
+  const claimed = await wechat.login("code");
+  assert.equal(claimed.identity.accountId, claimed.owner);
+  assert.ok(await findIdentity(unitDb, "wechat", "openid-no-union"));
+});
+
+test("旧小程序身份表双读兜底：老 owner 被认领而非另建账号", async () => {
+  const wechat = new WechatAuth(
+    { appId: "wx-app", appSecret: "secret", publicUrl: baseConfig.publicUrl },
+    unitDb,
+  );
+  const legacyOwner = wechatOwner("openid-legacy");
+  await unitDb.put<WechatIdentity>("system", "wechat-identities", {
+    id: legacyOwner,
+    openid: "openid-legacy",
+    unionid: "union-legacy",
+    createdAt: 1,
+    lastLoginAt: 1,
+  });
+  mockJscode2Session([() => Response.json({ openid: "openid-legacy", unionid: "union-legacy" })]);
+  const claimed = await wechat.login("code");
+  assert.equal(claimed.owner, legacyOwner);
+  assert.equal((await findIdentity(unitDb, "wechat", "union-legacy"))?.accountId, legacyOwner);
 });
 
 test("code2session 错误码映射为带 HTTP 语义的 AppError", async () => {
-  const wechat = new WechatAuth("wx-app", "secret", unitDb);
+  const wechat = new WechatAuth(
+    { appId: "wx-app", appSecret: "secret", publicUrl: baseConfig.publicUrl },
+    unitDb,
+  );
   mockJscode2Session([() => Response.json({ errcode: 40029, errmsg: "invalid code" })]);
   await assert.rejects(
     wechat.login("bad-code"),
@@ -142,7 +180,7 @@ test("登录接口签发会话，同一微信用户两次登录落在同一工�
   const first = await login("code-1");
   assert.equal(first.status, 200);
   const session = await first.json();
-  assert.equal(session.user.id, wechatOwner("openid-route"));
+  assert.match(session.user.id, /^we_/);
   assert.equal(session.user.email, null);
   assert.ok(session.token);
 
@@ -151,7 +189,7 @@ test("登录接口签发会话，同一微信用户两次登录落在同一工�
   });
   assert.equal(me.status, 200);
   const profile = await me.json();
-  assert.equal(profile.id, wechatOwner("openid-route"));
+  assert.equal(profile.id, session.user.id);
   assert.equal(profile.email, null);
 
   const second = await login("code-2");
@@ -179,7 +217,11 @@ test("登录接口拒绝微信侧判无效的 code", async () => {
 
 test("/api/auth/config 暴露微信登录开关", async () => {
   const enabled = await server.app.request("/api/auth/config");
-  assert.equal((await enabled.json()).wechatLogin, true);
+  const config = await enabled.json();
+  assert.equal(config.wechatLogin, true);
+  // 未配置网站应用 / Apple 受众时，对应入口和开关都不出现。
+  assert.equal(config.wechatWebLogin, false);
+  assert.equal(config.appleLogin, false);
 
   const localDir = await mkdtemp(join(tmpdir(), "lingwu-wechat-off-"));
   const localDb = await createStore();
@@ -193,6 +235,43 @@ test("/api/auth/config 暴露微信登录开关", async () => {
       body: JSON.stringify({ code: "code" }),
     });
     assert.equal(response.status, 400);
+  } finally {
+    await local.conversationStream.close();
+    await local.agent.stop();
+    await localDb.close();
+    await rm(localDir, { recursive: true, force: true });
+  }
+});
+
+test("网站应用授权：只放行白名单回跳地址，挡住开放重定向", async () => {
+  const localDir = await mkdtemp(join(tmpdir(), "lingwu-wechat-web-"));
+  const localDb = await createStore();
+  const local = await createApp(localDb, {
+    ...baseConfig,
+    dataDir: localDir,
+    wechatWebAppId: "wxweb-app",
+    wechatWebAppSecret: "web-secret",
+  });
+  try {
+    assert.equal((await (await local.app.request("/api/auth/config")).json()).wechatWebLogin, true);
+
+    const allowed = await local.app.request(
+      `/api/auth/wechat/authorize?mode=web&redirect=${encodeURIComponent("http://localhost:8081/")}`,
+    );
+    assert.equal(allowed.status, 200);
+    const url = new URL((await allowed.json()).url);
+    assert.equal(url.origin + url.pathname, "https://open.weixin.qq.com/connect/qrconnect");
+    assert.equal(url.searchParams.get("appid"), "wxweb-app");
+    assert.ok(url.searchParams.get("state"));
+
+    const blocked = await local.app.request(
+      `/api/auth/wechat/authorize?mode=web&redirect=${encodeURIComponent("https://evil.example/steal")}`,
+    );
+    assert.equal(blocked.status, 400);
+
+    // 回调必须消费一个真实存在、未过期的 state；伪造的 state 直接拒。
+    const badState = await local.app.request("/api/auth/wechat/callback?state=unknown&code=code");
+    assert.equal(badState.status, 401);
   } finally {
     await local.conversationStream.close();
     await local.agent.stop();

@@ -41,6 +41,7 @@ import {
   mergeMissingAgentFields,
   type PersistedAgentSpace,
 } from "./agent-space.ts";
+import { createAppleAuth } from "./apple-auth.ts";
 import { createAuth } from "./auth.ts";
 import { BrowserService } from "./browser.ts";
 import { ChannelMirror } from "./channel-mirror.ts";
@@ -96,6 +97,7 @@ import { clientIp, clientKey, createRateLimitStore, rateLimit } from "./rate-lim
 import type { SearchService } from "./search.ts";
 import { shareApiRoutes, sharePageRoutes } from "./share-routes.ts";
 import { createShareStore } from "./share-store.ts";
+import { createSmsAuth } from "./sms-auth.ts";
 import { createSupabaseAuth, type SupabaseAuth } from "./supabase-auth.ts";
 import { createSupabaseData } from "./supabase-data.ts";
 import { usageRoutes } from "./usage-routes.ts";
@@ -524,6 +526,10 @@ export async function createApp(
     accounts = createSupabaseAuth(config),
     // 配置了微信小程序 AppID/AppSecret 就启用微信登录；否则不暴露该入口。
     wechat = createWechatAuth(config, db),
+    // 配置了 Apple 受众（Client ID）就启用 Sign in with Apple；否则不暴露该入口。
+    apple = createAppleAuth(config, db),
+    // 配置了阿里云短信（SMS_PROVIDER=aliyun）就启用手机号验证码登录；否则不暴露该入口。
+    sms = createSmsAuth(config, db),
     // 操作行为日志与业务资源索引写入 Supabase（旁路，失败不影响主流程）。
     supabaseData = createSupabaseData(config);
   // 分享是「对外承诺长期有效」的链接，单独一套持久化：本地库 + Supabase 双写，
@@ -788,12 +794,19 @@ export async function createApp(
     await agent.ensure(owner);
     if (config.mode === "sample") await agent.refreshIdeas(owner);
   };
-  /** 前端据此决定展示邮箱登录还是访问密钥输入框。 */
+  /** 前端据此决定展示邮箱登录还是访问密钥输入框，以及开放哪些第三方登录入口。 */
   app.get("/api/auth/config", (c) =>
     c.json({
       mode: config.mode,
       authMode: accounts ? "supabase" : "access-key",
-      wechatLogin: Boolean(wechat),
+      /** 小程序一键登录（App 内 wx.login）。 */
+      wechatLogin: Boolean(wechat?.miniProgramEnabled()),
+      /** 网站应用扫码 / 公众号 H5 授权登录。 */
+      wechatWebLogin: Boolean(wechat?.webEnabled()),
+      /** 手机号 + 短信验证码登录。 */
+      smsLogin: Boolean(sms),
+      /** Sign in with Apple。 */
+      appleLogin: Boolean(apple),
     }),
   );
   const accountSchema = z.object({
@@ -862,14 +875,94 @@ export async function createApp(
   });
   /** 微信小程序登录：用 wx.login 的一次性 code 换取所属工作区的会话。 */
   app.post("/api/auth/wechat/login", async (c) => {
-    if (!wechat) throw new AppError("WeChat sign-in is not enabled", 400);
+    if (!wechat?.miniProgramEnabled())
+      throw new AppError("WeChat mini program sign-in is not enabled", 400);
     const body = z.object({ code: z.string().trim().min(1).max(128) }).parse(await c.req.json());
     guardSignIn(c);
-    const identity = await wechat.login(body.code);
-    await openWorkspace(identity.id);
-    const session = await auth.issue(identity.id, undefined, device(c));
-    audit(identity.id, "signin_wechat", c);
-    return c.json({ ...session, user: { id: identity.id, email: null } });
+    const claimed = await wechat.login(body.code);
+    await openWorkspace(claimed.owner);
+    const session = await auth.issue(claimed.owner, undefined, device(c));
+    audit(claimed.owner, "signin_wechat", c);
+    return c.json({ ...session, user: { id: claimed.owner, email: null } });
+  });
+  /**
+   * 微信网站应用扫码 / 公众号 H5 授权：返回一个跳转地址供前端打开。
+   * `redirect` 为授权完成后的前端回跳地址，必须是本站允许的来源，挡掉开放重定向。
+   */
+  app.get("/api/auth/wechat/authorize", async (c) => {
+    if (!wechat?.webEnabled()) throw new AppError("WeChat web sign-in is not enabled", 400);
+    const mode = c.req.query("mode") === "h5" ? "h5" : "web";
+    const rawRedirect = c.req.query("redirect");
+    let redirect: string | undefined;
+    if (rawRedirect) {
+      try {
+        const parsed = new URL(rawRedirect);
+        const allowed = new Set([...config.allowedOrigins, config.webUrl]);
+        const webScheme = parsed.protocol === "https:" || parsed.protocol === "http:";
+        if (webScheme && allowed.has(parsed.origin)) redirect = parsed.toString();
+      } catch {
+        redirect = undefined;
+      }
+      if (!redirect) throw new AppError("Redirect target is not allowed.", 400);
+    }
+    return c.json({ url: await wechat.authorizeUrl(mode, redirect) });
+  });
+  /**
+   * 微信授权回调：WeChat 会带着 state 与 code 跳回这里。
+   * 消费 state → 换身份 → 签发会话，再把会话令牌放进 URL 片段回跳前端
+   * （片段不会随请求发往服务器，降低令牌在链路日志中泄漏的风险）。
+   */
+  app.get("/api/auth/wechat/callback", async (c) => {
+    if (!wechat?.webEnabled()) throw new AppError("WeChat web sign-in is not enabled", 400);
+    const state = c.req.query("state"),
+      code = c.req.query("code");
+    if (!state || !code) throw new AppError("WeChat callback is incomplete");
+    guardSignIn(c);
+    const result = await wechat.callback(state, code);
+    await openWorkspace(result.owner);
+    const session = await auth.issue(result.owner, undefined, device(c));
+    audit(result.owner, "signin_wechat_web", c);
+    if (!result.redirect) return c.html("<h1>Signed in</h1><p>Return to LingWu.</p>");
+    const target = new URL(result.redirect);
+    target.hash = new URLSearchParams({
+      token: session.token,
+      expiresAt: String(session.expiresAt),
+    }).toString();
+    return c.redirect(target.toString());
+  });
+  /** Sign in with Apple：校验客户端取得的 identityToken，通过后签发会话。 */
+  app.post("/api/auth/apple/verify", async (c) => {
+    if (!apple) throw new AppError("Apple sign-in is not enabled", 400);
+    const body = z
+      .object({ identityToken: z.string().trim().min(1).max(4096) })
+      .parse(await c.req.json());
+    guardSignIn(c);
+    const result = await apple.verify(body.identityToken);
+    await openWorkspace(result.owner);
+    const session = await auth.issue(result.owner, result.email, device(c));
+    audit(result.owner, "signin_apple", c);
+    return c.json({ ...session, user: { id: result.owner, email: result.email ?? null } });
+  });
+  /** 请求手机验证码（阿里云短信）；同号 60 秒一次、每小时上限在 SmsAuth 内控制。 */
+  app.post("/api/auth/phone/request", async (c) => {
+    if (!sms) throw new AppError("Phone sign-in is not enabled", 400);
+    const body = z.object({ phone: z.string().trim().min(5).max(20) }).parse(await c.req.json());
+    guardSignIn(c, body.phone);
+    await sms.request(body.phone);
+    return c.json({ ok: true });
+  });
+  /** 手机验证码登录：校验通过后返回会话（未注册手机号自动建档）。 */
+  app.post("/api/auth/phone/verify", async (c) => {
+    if (!sms) throw new AppError("Phone sign-in is not enabled", 400);
+    const body = z
+      .object({ phone: z.string().trim().min(5).max(20), code: z.string().regex(/^\d{6}$/) })
+      .parse(await c.req.json());
+    guardSignIn(c, body.phone);
+    const claimed = await sms.verify(body.phone, body.code);
+    await openWorkspace(claimed.owner);
+    const session = await auth.issue(claimed.owner, undefined, device(c));
+    audit(claimed.owner, "signin_phone", c);
+    return c.json({ ...session, user: { id: claimed.owner, email: null } });
   });
   app.get("/api/google/callback", async (c) => {
     if (c.req.query("error"))

@@ -44,6 +44,7 @@
       "favicon": "./public/favicon.png"
     },
     "plugins": [
+      "expo-apple-authentication",
       "expo-document-picker",
       "@config-plugins/react-native-blob-util",
       "@config-plugins/react-native-pdf",

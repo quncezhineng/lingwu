@@ -1,4 +1,5 @@
 import { CopilotKitProvider } from "@copilotkit/react-native/headless";
+import * as AppleAuthentication from "expo-apple-authentication";
 import { StatusBar } from "expo-status-bar";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
@@ -22,11 +23,15 @@ import {
   type AccountProfile,
   API_URL,
   type AuthMode,
+  appleVerify,
   authConfig,
   createSession,
   LingWuApi,
+  phoneRequest,
+  phoneVerify,
   requestOtp,
   verifyOtp,
+  wechatAuthorizeUrl,
 } from "./src/api";
 import { Text } from "./src/app-text";
 import { checkForAppUpdate } from "./src/app-update";
@@ -266,11 +271,20 @@ function Root() {
   const [authMode, setAuthMode] = useState<AuthMode | null>(null);
   const [accessKey, setAccessKey] = useState("");
   const [email, setEmail] = useState("");
+  const [phone, setPhone] = useState("");
+  /** 账号模式下的登录方式：邮箱验证码或手机验证码（后者需服务端启用短信）。 */
+  const [loginMethod, setLoginMethod] = useState<"email" | "phone">("email");
   const [code, setCode] = useState("");
   const [codeSent, setCodeSent] = useState(false);
   const [sendingCode, setSendingCode] = useState(false);
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState("");
+  /** 本部署开放的第三方登录入口，由 /api/auth/config 返回后决定渲染哪些按钮。 */
+  const [providers, setProviders] = useState({
+    wechatWebLogin: false,
+    appleLogin: false,
+    smsLogin: false,
+  });
   /** 登录成功后持久化会话令牌，刷新网页后也能自动恢复登录状态。 */
   const applySession = useCallback((nextToken: string) => {
     writeStorage(SESSION_KEY, nextToken);
@@ -295,32 +309,76 @@ function Root() {
     clearStorage(SESSION_KEY);
     setToken("");
   }, []);
-  /** 账号模式下请求发送验证码；成功后提示用户查收邮件。 */
+  /** 账号模式下请求发送验证码（邮箱走邮件、手机走短信）；成功后提示用户查收。 */
   const sendCode = useCallback(async () => {
     setSendingCode(true);
     setError("");
     try {
-      await requestOtp(email);
+      if (loginMethod === "phone") await phoneRequest(phone);
+      else await requestOtp(email);
       setCodeSent(true);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
       setSendingCode(false);
     }
-  }, [email]);
+  }, [loginMethod, phone, email]);
   /** 账号模式下校验验证码登录，成功后 token 只属于当前用户。 */
   const submitAccount = useCallback(async () => {
     setBusy(true);
     setError("");
     try {
-      const session = await verifyOtp({ email, code });
+      const session =
+        loginMethod === "phone"
+          ? await phoneVerify({ phone, code })
+          : await verifyOtp({ email, code });
       applySession(session.token);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
       setBusy(false);
     }
-  }, [email, code, applySession]);
+  }, [loginMethod, phone, email, code, applySession]);
+  /** Sign in with Apple：iOS 端唤起系统授权面板，拿到 identityToken 后交给服务端验签。 */
+  const signInWithApple = useCallback(async () => {
+    setBusy(true);
+    setError("");
+    try {
+      const credential = await AppleAuthentication.signInAsync({
+        requestedScopes: [
+          AppleAuthentication.AppleAuthenticationScope.FULL_NAME,
+          AppleAuthentication.AppleAuthenticationScope.EMAIL,
+        ],
+      });
+      if (!credential.identityToken)
+        throw new Error("Apple did not return an identity token. Try again.");
+      const session = await appleVerify(credential.identityToken);
+      applySession(session.token);
+    } catch (e) {
+      // 用户在系统面板点了取消：不是错误，静默返回即可。
+      if ((e as { code?: string }).code === "ERR_REQUEST_CANCELED") return;
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  }, [applySession]);
+  /**
+   * 微信扫码 / 公众号 H5 授权登录：向服务端换取授权地址后整页跳转，
+   * 授权完成由服务端回调把令牌写进地址片段再跳回本站（仅网页端支持）。
+   */
+  const signInWithWeChat = useCallback(async () => {
+    setBusy(true);
+    setError("");
+    try {
+      const redirect = `${window.location.origin}/`;
+      const { url } = await wechatAuthorizeUrl("web", redirect);
+      // 交给浏览器完成跳转，本页不再需要回到交互状态。
+      window.location.assign(url);
+    } catch (e) {
+      setBusy(false);
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  }, []);
   useEffect(() => {
     let cancelled = false;
     void (async () => {
@@ -328,6 +386,11 @@ function Root() {
         const config = await authConfig();
         if (cancelled) return;
         setAuthMode(config.authMode);
+        setProviders({
+          wechatWebLogin: config.wechatWebLogin,
+          appleLogin: config.appleLogin,
+          smsLogin: config.smsLogin,
+        });
         if (config.authMode === "access-key") await connect();
         else setBusy(false);
       } catch {
@@ -341,6 +404,15 @@ function Root() {
       cancelled = true;
     };
   }, [connect]);
+  // 网页端微信回调会带着 #token=... 跳回本站；在这里把令牌收下并清掉地址片段。
+  useEffect(() => {
+    if (Platform.OS !== "web" || typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.hash.replace(/^#/, ""));
+    const next = params.get("token");
+    if (!next) return;
+    applySession(next);
+    window.history.replaceState(null, "", window.location.pathname + window.location.search);
+  }, [applySession]);
   const accountMode = authMode === "supabase";
   const wideAuth = width >= 900;
   return (
@@ -467,16 +539,55 @@ function Root() {
                       <ErrorNotice error={error} />
                       {accountMode ? (
                         <>
-                          <Field
-                            label={t("app.emailLabel")}
-                            value={email}
-                            onChangeText={setEmail}
-                            autoCapitalize="none"
-                            autoCorrect={false}
-                            keyboardType="email-address"
-                            placeholder={t("app.emailPlaceholder")}
-                            nativeID="auth-email"
-                          />
+                          {providers.smsLogin && (
+                            <View style={[s.row, { gap: space.md }]}>
+                              <Button
+                                primary={loginMethod === "email"}
+                                style={{ flex: 1 }}
+                                onPress={() => {
+                                  setLoginMethod("email");
+                                  setCodeSent(false);
+                                  setCode("");
+                                }}
+                              >
+                                {t("app.signInWithEmail")}
+                              </Button>
+                              <Button
+                                primary={loginMethod === "phone"}
+                                style={{ flex: 1 }}
+                                onPress={() => {
+                                  setLoginMethod("phone");
+                                  setCodeSent(false);
+                                  setCode("");
+                                }}
+                              >
+                                {t("app.signInWithPhone")}
+                              </Button>
+                            </View>
+                          )}
+                          {loginMethod === "phone" ? (
+                            <Field
+                              label={t("app.phoneLabel")}
+                              value={phone}
+                              onChangeText={setPhone}
+                              autoCapitalize="none"
+                              autoCorrect={false}
+                              keyboardType="phone-pad"
+                              placeholder={t("app.phonePlaceholder")}
+                              nativeID="auth-phone"
+                            />
+                          ) : (
+                            <Field
+                              label={t("app.emailLabel")}
+                              value={email}
+                              onChangeText={setEmail}
+                              autoCapitalize="none"
+                              autoCorrect={false}
+                              keyboardType="email-address"
+                              placeholder={t("app.emailPlaceholder")}
+                              nativeID="auth-email"
+                            />
+                          )}
                           <Button busy={sendingCode} onPress={() => void sendCode()}>
                             {t("app.sendCode")}
                           </Button>
@@ -484,7 +595,9 @@ function Root() {
                             <Text
                               style={[s.small, { textAlign: "center", marginTop: space.tight }]}
                             >
-                              {t("app.sendCodeSent")}
+                              {t(
+                                loginMethod === "phone" ? "app.phoneCodeSent" : "app.sendCodeSent",
+                              )}
                             </Text>
                           )}
                           <View style={{ marginTop: space.md }}>
@@ -507,6 +620,38 @@ function Root() {
                           >
                             {t("app.signIn")}
                           </Button>
+                          {(Platform.OS === "web" && providers.wechatWebLogin) ||
+                          (Platform.OS === "ios" && providers.appleLogin) ? (
+                            <View style={{ marginTop: space.xl, gap: space.md }}>
+                              <View style={[s.row, { alignItems: "center", gap: space.md }]}>
+                                <View
+                                  style={{ flex: 1, height: 1, backgroundColor: colors.line }}
+                                />
+                                <Text style={s.small}>{t("app.orContinueWith")}</Text>
+                                <View
+                                  style={{ flex: 1, height: 1, backgroundColor: colors.line }}
+                                />
+                              </View>
+                              {Platform.OS === "web" && providers.wechatWebLogin && (
+                                <Button busy={busy} onPress={() => void signInWithWeChat()}>
+                                  {t("app.signInWithWeChat")}
+                                </Button>
+                              )}
+                              {Platform.OS === "ios" && providers.appleLogin && (
+                                <AppleAuthentication.AppleAuthenticationButton
+                                  buttonType={
+                                    AppleAuthentication.AppleAuthenticationButtonType.SIGN_IN
+                                  }
+                                  buttonStyle={
+                                    AppleAuthentication.AppleAuthenticationButtonStyle.BLACK
+                                  }
+                                  cornerRadius={radius.medium}
+                                  style={{ width: "100%", height: 44 }}
+                                  onPress={() => void signInWithApple()}
+                                />
+                              )}
+                            </View>
+                          ) : null}
                         </>
                       ) : (
                         <>

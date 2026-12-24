@@ -101,16 +101,63 @@ export type AuthMode = "supabase" | "access-key";
 export interface AccountSession {
   token: string;
   mode: "sample" | "live";
-  user: { id: string; email: string };
+  /** 微信 / Apple 登录时可能没有邮箱，因此允许为 null。 */
+  user: { id: string; email: string | null };
+}
+
+/** 本部署开放的登录入口；前端据此渲染对应按钮。 */
+export interface AuthProviderConfig {
+  mode: "sample" | "live";
+  authMode: AuthMode;
+  /** 微信小程序一键登录（wx.login）。 */
+  wechatLogin: boolean;
+  /** 微信网站应用扫码 / 公众号 H5 授权登录。 */
+  wechatWebLogin: boolean;
+  /** 手机号 + 短信验证码登录。 */
+  smsLogin: boolean;
+  /** Sign in with Apple。 */
+  appleLogin: boolean;
 }
 
 /** 询问服务端本部署使用哪种登录方式，用于决定展示哪个登录界面。 */
-export async function authConfig(): Promise<{ mode: "sample" | "live"; authMode: AuthMode }> {
+export async function authConfig(): Promise<AuthProviderConfig> {
   const response = await fetch(`${API_URL}/api/auth/config`);
-  return await readApiPayload<{ mode: "sample" | "live"; authMode: AuthMode }>(
-    response,
-    "Could not reach your workspace.",
-  );
+  return await readApiPayload<AuthProviderConfig>(response, "Could not reach your workspace.");
+}
+
+/** 微信小程序登录：用 wx.login 的一次性 code 换取会话。 */
+export async function wechatMiniLogin(code: string): Promise<AccountSession> {
+  const response = await fetch(`${API_URL}/api/auth/wechat/login`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ code }),
+  });
+  return await readApiPayload<AccountSession>(response, "Could not sign you in with WeChat.");
+}
+
+/**
+ * 取微信授权跳转地址：
+ * - `web`：网站应用扫码（PC 浏览器打开一个二维码页）；
+ * - `h5`：公众号网页授权（移动浏览器 / 微信内打开）。
+ * `redirect` 为授权完成后前端回跳地址，必须是服务端允许的来源。
+ */
+export async function wechatAuthorizeUrl(
+  mode: "web" | "h5",
+  redirect: string,
+): Promise<{ url: string }> {
+  const query = new URLSearchParams({ mode, redirect });
+  const response = await fetch(`${API_URL}/api/auth/wechat/authorize?${query}`);
+  return await readApiPayload<{ url: string }>(response, "Could not start WeChat sign-in.");
+}
+
+/** Sign in with Apple：把客户端拿到的 identityToken 交给服务端验签并换取会话。 */
+export async function appleVerify(identityToken: string): Promise<AccountSession> {
+  const response = await fetch(`${API_URL}/api/auth/apple/verify`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ identityToken }),
+  });
+  return await readApiPayload<AccountSession>(response, "Could not sign you in with Apple.");
 }
 
 /** 请求向邮箱发送验证码（Supabase 内置 Email OTP）。 */
@@ -126,6 +173,26 @@ export async function requestOtp(email: string): Promise<void> {
 /** 用邮箱与验证码登录；未注册邮箱会自动建档，成功后进入该用户工作区。 */
 export async function verifyOtp(input: { email: string; code: string }): Promise<AccountSession> {
   const response = await fetch(`${API_URL}/api/auth/otp/verify`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(input),
+  });
+  return await readApiPayload<AccountSession>(response, "Could not sign you in.");
+}
+
+/** 请求向手机号发送短信验证码（阿里云短信）。 */
+export async function phoneRequest(phone: string): Promise<void> {
+  const response = await fetch(`${API_URL}/api/auth/phone/request`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ phone }),
+  });
+  await readApiPayload<{ ok: boolean }>(response, "Could not send the verification code.");
+}
+
+/** 用手机号与验证码登录；未注册手机号会自动建档，成功后进入该用户工作区。 */
+export async function phoneVerify(input: { phone: string; code: string }): Promise<AccountSession> {
+  const response = await fetch(`${API_URL}/api/auth/phone/verify`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(input),

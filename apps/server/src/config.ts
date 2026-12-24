@@ -48,6 +48,24 @@ export interface Config {
   /** 微信小程序 AppID 与 AppSecret；两者都配置后启用小程序微信登录。 */
   wechatAppId?: string;
   wechatAppSecret?: string;
+  /** 微信网站应用 / 公众号 AppID 与 AppSecret；两者都配置后启用扫码 / H5 授权登录。 */
+  wechatWebAppId?: string;
+  wechatWebAppSecret?: string;
+  /**
+   * Apple 登录受众（Client ID）：iOS 端为 App 的 Bundle ID，Web 端为 Service ID；
+   * 可用英文逗号分隔配置多个。配置后启用 Sign in with Apple。
+   */
+  appleClientId?: string;
+  /** 短信服务商；目前仅支持 aliyun。配置齐全后启用手机号验证码登录。 */
+  smsProvider?: string;
+  /** 阿里云 AccessKeyId / AccessKeySecret。 */
+  smsAccessKey?: string;
+  smsAccessSecret?: string;
+  /** 已报备的短信签名与验证码模板。 */
+  smsSignName?: string;
+  smsTemplateCode?: string;
+  /** 短信服务地域 RegionId，默认 cn-hangzhou。 */
+  smsRegion?: string;
   model?: string;
   /** Shared provider endpoint. Users only supply their own credential and model choice. */
   deepseekBaseUrl?: string;
@@ -277,6 +295,30 @@ export function readConfig(): Config {
   const wechatAppSecret = process.env.WECHAT_APP_SECRET?.trim();
   if (Boolean(wechatAppId) !== Boolean(wechatAppSecret))
     throw new Error("WECHAT_APP_ID and WECHAT_APP_SECRET must be configured together");
+  // 网站应用 / 公众号扫码、H5 授权同理，同样要求成对配置。
+  const wechatWebAppId = process.env.WECHAT_WEB_APP_ID?.trim();
+  const wechatWebAppSecret = process.env.WECHAT_WEB_APP_SECRET?.trim();
+  if (Boolean(wechatWebAppId) !== Boolean(wechatWebAppSecret))
+    throw new Error("WECHAT_WEB_APP_ID and WECHAT_WEB_APP_SECRET must be configured together");
+  // Apple 登录只填受众（Client ID）即可，无需密钥：登录校验走 Apple 公钥验签。
+  const appleClientId = process.env.APPLE_CLIENT_ID?.trim();
+  // 手机号验证码登录：SMS_PROVIDER=aliyun 时，密钥 / 签名 / 模板必须全部配齐，
+  // 否则启动即报错——避免入口因半套配置而悄悄消失。
+  const smsProvider = process.env.SMS_PROVIDER?.trim().toLowerCase() || undefined;
+  if (smsProvider && smsProvider !== "aliyun") throw new Error("SMS_PROVIDER must be aliyun");
+  const smsAccessKey = process.env.SMS_ACCESS_KEY?.trim();
+  const smsAccessSecret = process.env.SMS_ACCESS_SECRET?.trim();
+  const smsSignName = process.env.SMS_SIGN_NAME?.trim();
+  const smsTemplateCode = process.env.SMS_TEMPLATE_CODE?.trim();
+  const smsRegion = process.env.SMS_REGION?.trim() || "cn-hangzhou";
+  const smsParts = [smsAccessKey, smsAccessSecret, smsSignName, smsTemplateCode];
+  if (smsProvider && !smsParts.every(Boolean))
+    throw new Error(
+      "SMS_PROVIDER=aliyun requires SMS_ACCESS_KEY, SMS_ACCESS_SECRET, " +
+        "SMS_SIGN_NAME and SMS_TEMPLATE_CODE",
+    );
+  if (!smsProvider && smsParts.some(Boolean))
+    throw new Error("SMS_* settings require SMS_PROVIDER=aliyun");
   // 会话签名密钥：部署环境注入时优先使用，密钥不再依赖容器磁盘。长度下限是为了挡住
   // 误填的弱密钥（例如占位符）——密钥过短会让会话签名可被伪造。
   const sessionSigningKey = process.env.SESSION_SIGNING_KEY?.trim();
@@ -300,6 +342,15 @@ export function readConfig(): Config {
     supabaseServiceRoleKey,
     wechatAppId: wechatAppId || undefined,
     wechatAppSecret: wechatAppSecret || undefined,
+    wechatWebAppId: wechatWebAppId || undefined,
+    wechatWebAppSecret: wechatWebAppSecret || undefined,
+    appleClientId: appleClientId || undefined,
+    smsProvider,
+    smsAccessKey: smsAccessKey || undefined,
+    smsAccessSecret: smsAccessSecret || undefined,
+    smsSignName: smsSignName || undefined,
+    smsTemplateCode: smsTemplateCode || undefined,
+    smsRegion,
     model: process.env.MODEL,
     deepseekBaseUrl: process.env.DEEPSEEK_BASE_URL?.trim(),
     jevMode,

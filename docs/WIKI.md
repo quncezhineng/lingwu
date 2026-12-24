@@ -129,7 +129,7 @@ flowchart LR
 | 浏览器 | 已实现（需配置） | 持久化 profile、页面读取、接管、PDF 下载 |
 | 智能体计算机 | 已实现（可选） | Docker Linux 或 E2B Desktop，受限命令和持久工作区；入口在悬浮顶栏，不作为连接器列出 |
 | 文件与分享 | 已实现 | 上传、预览、HTML/Markdown 导出、打印 PDF、公开链接 |
-| 多用户账户 | 已实现 | Supabase 邮箱登录、JWT 会话、远程登出、账户隔离 |
+| 多用户账户 | 已实现 | Supabase 邮箱登录、JWT 会话、远程登出、账户隔离；微信（小程序 / 网站扫码 / 公众号 H5，`unionid` 归并）与 Apple 登录经统一 Account+Identity 模型归一，多登录方式换钥匙不换工作区 |
 | 设备推送 | 规划中 | 当前仅应用内通知 |
 | 事件日历/公告流 | 规划中 | 简报事件字段明确标记为未实现 |
 | 交易执行 | 不做 | 不接券商下单 |
@@ -473,6 +473,10 @@ flowchart TB
 | `TOKEN_ENCRYPTION_KEY` | 32 字节 base64，加密模型/连接器凭据 |
 | `LINGWU_ACCESS_KEY` | 单租户共享访问密钥，至少 24 字符 |
 | `SUPABASE_URL` / `SUPABASE_PUBLISHABLE_KEY` / `SUPABASE_SECRET_KEY` | 启用多用户账户 |
+| `WECHAT_APP_ID` / `WECHAT_APP_SECRET` | 微信小程序登录（必须成对配置，App 内登录）；多端共享账户需绑定同一微信开放平台账号 |
+| `WECHAT_WEB_APP_ID` / `WECHAT_WEB_APP_SECRET` | 微信网站应用登录（必须成对配置，PC 扫码 + 公众号 H5 授权） |
+| `APPLE_CLIENT_ID` | Apple 登录受众（App bundle id，多个用逗号分隔）；iOS 上架需与第三方登录并存 |
+| `SMS_PROVIDER` / `SMS_ACCESS_KEY` / `SMS_ACCESS_SECRET` / `SMS_SIGN_NAME` / `SMS_TEMPLATE_CODE` / `SMS_REGION` | 手机号验证码登录（阿里云短信）；`SMS_PROVIDER=aliyun` 且密钥齐全才启用，未配置则登录页隐藏手机号入口。`SMS_REGION` 默认 `cn-hangzhou` |
 | `SESSION_TTL_MS` | JWT 会话有效期，默认 7 天 |
 | `SESSION_SIGNING_KEY` | 会话签名密钥（≥32 字符）；配置后登录态不再依赖持久盘，留空则用 `DATA_DIR/session-signing-key`。迁移/轮换见 [O2 部署手册 §2.8](./O2-定时任务与部署手册.md#28-会话签名密钥session_signing_key迁移与轮换) |
 | `BROWSER_WORKER_URL` / `WORKER_TOKEN` | 浏览器 Worker |
