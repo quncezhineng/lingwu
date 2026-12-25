@@ -81,8 +81,10 @@ import { DEFAULT_SKILL_POLICY, lintSkillPolicy, loadSkillPolicy } from "./engine
 import { skillRoutes } from "./engine/skill-routes.ts";
 import { ConversationStream } from "./engine/stream.ts";
 import { conversationStreamRoutes } from "./engine/stream-routes.ts";
+import { suggestionRoutes } from "./engine/suggestion-routes.ts";
 import { symbolRoutes, watchlistRoutes } from "./engine/watchlist-routes.ts";
 import { AppError } from "./errors.ts";
+import { FeedbackService, feedbackRoutes } from "./feedback.ts";
 import { Files } from "./files.ts";
 import { GoogleAuth } from "./google-auth.ts";
 import { backgroundFailure } from "./log.ts";
@@ -998,6 +1000,8 @@ export async function createApp(
   appConnectorRoutes(app, { db, config, files });
   // 账号级 IM 通知连接：与「连接」页的只读 MCP 连接、多 Agent 群聊的「频道」都不同。
   notifyConnectionRoutes(app, { service: notify, dispatcher: notifyDispatcher });
+  // 设置页「意见反馈」：用户提交的建议/问题落库保存，按 owner 隔离。
+  feedbackRoutes(app, { service: new FeedbackService(db) });
   usageRoutes(app, { db });
   /**
    * 当前登录用户；账号模式下 owner 就是 Supabase 用户 uuid。
@@ -1543,6 +1547,7 @@ export async function createApp(
   app.route("/api/announcements", announcementRoutes(agent));
   app.route("/api/dossiers", dossierRoutes(agent));
   app.route("/api/market", marketRoutes(agent));
+  app.route("/api/suggestions", suggestionRoutes(agent));
   // 常驻技能只读接口：生效清单、平台策略、常驻段预览（灰度关闭时整组 404）。
   app.route("/api", skillRoutes({ db, config }));
   /**

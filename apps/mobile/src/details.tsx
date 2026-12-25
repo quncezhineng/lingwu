@@ -89,6 +89,7 @@ import { NotifyConnectionsSheet } from "./notify-connections";
 import { markdownPreviewDocument } from "./open-html-document";
 import PdfReader from "./PdfReader";
 import { toggleSavedInsight, useSavedInsightIds } from "./saved-insights";
+import { AboutSheet, ContactSheet, FeedbackSheet, SUPPORT_ICONS } from "./settings-extras";
 import { SymbolDetailSheet } from "./symbol-detail";
 import {
   Button,
@@ -138,6 +139,9 @@ export function Details({ detail }: { detail: Detail }) {
   if (detail.type === "archived") return <ArchivedThreadsDetail />;
   if (detail.type === "model-settings") return <ModelSettingsSheet />;
   if (detail.type === "notify-connections") return <NotifyConnectionsSheet />;
+  if (detail.type === "feedback") return <FeedbackSheet />;
+  if (detail.type === "contact") return <ContactSheet />;
+  if (detail.type === "about") return <AboutSheet />;
   if (detail.type === "mail") return <MailDetail mail={detail.mail} />;
   if (detail.type === "email") return <EmailEditor draft={detail.draft} />;
   if (detail.type === "event")
@@ -332,11 +336,39 @@ export function SettingsScreen() {
           />
         </Card>
       </View>
+      <View style={{ gap: 8 }}>
+        <Text style={s.label}>{t("support.settingsHeading")}</Text>
+        <Card style={{ paddingVertical: 6 }}>
+          <LinkRow
+            icon={SUPPORT_ICONS.feedback}
+            title={t("support.feedbackRow")}
+            detail={t("support.feedbackRowDetail")}
+            onPress={() => {
+              open({ type: "feedback" });
+            }}
+          />
+          <LinkRow
+            icon={SUPPORT_ICONS.contact}
+            title={t("support.contactRow")}
+            detail={t("support.contactRowDetail")}
+            onPress={() => {
+              open({ type: "contact" });
+            }}
+          />
+          <LinkRow
+            icon={SUPPORT_ICONS.about}
+            title={t("support.aboutRow")}
+            detail={t("support.aboutRowDetail")}
+            onPress={() => {
+              open({ type: "about" });
+            }}
+          />
+        </Card>
+      </View>
       <LanguagePicker visible={languageOpen} onClose={() => setLanguageOpen(false)} centered />
     </View>
   );
 }
-
 /** 设置在「已归档对话」入口上打开的独立面板。 */
 function ArchivedThreadsDetail() {
   const { t } = useTranslation();

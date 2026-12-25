@@ -110,6 +110,7 @@ import {
 } from "./conversation-stream";
 import { ComposerAttachments, FilePickerSheet } from "./file-picker";
 import { pickAndUploadFile } from "./file-upload";
+import { FollowUpSuggestions, type FollowUpTurn } from "./follow-up-suggestions";
 import { type TranslationKey, useTranslation } from "./i18n";
 import { artifactTitle, runtimeLabel, statusLabel } from "./i18n/translate";
 import {
@@ -833,6 +834,7 @@ export function ChatScreen({
     navigate,
     open,
     notify,
+    prefillPrompt,
     requestCapabilityHub,
   } = useWorkspace();
   const openReferencedFile = useCallback(
@@ -1621,6 +1623,21 @@ export function ChatScreen({
       if (text) shareBlocks.push({ id: message.id, kind: "answer", text });
     }
   }
+  // 追问建议挂在最新一条助手回复下面；上下文取到这条回复为止，与分享面板同源
+  // （提问取还原后的文本，回复取与气泡一致的正文）。所有用户创建的智能体共用本页，
+  // 因此这里天然对每一个智能体的最新回复生效。
+  const latestAssistantId =
+    [...visible].reverse().find((message) => message.role === "assistant")?.id ?? null;
+  const followUpTurns: FollowUpTurn[] = [];
+  if (latestAssistantId) {
+    for (const block of shareBlocks) {
+      followUpTurns.push({
+        role: block.kind === "question" ? "user" : "assistant",
+        content: block.text,
+      });
+      if (block.id === latestAssistantId) break;
+    }
+  }
   // 点某条回复的「分享」：进入勾选模式，默认勾上这条回复与它对应的那条提问，
   // 让分享出去的内容自带上下文；找不到对应提问（例如没有提问的续写）时只勾当前这一条。
   const startShare = (blockId: string) => {
@@ -2301,6 +2318,13 @@ export function ChatScreen({
                         at={streaming ? 0 : replyAt}
                         onNotify={notify}
                         onStartShare={() => startShare(message.id)}
+                      />
+                    )}
+                    {!user && !!text && !streaming && message.id === latestAssistantId && (
+                      <FollowUpSuggestions
+                        api={api}
+                        turns={followUpTurns}
+                        onPick={(next) => prefillPrompt(next)}
                       />
                     )}
                     <JevInteractionContext.Provider

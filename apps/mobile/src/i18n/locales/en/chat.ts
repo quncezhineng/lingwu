@@ -176,6 +176,8 @@ const chat = {
   "chat.shareImageSaved": "Image saved to your downloads.",
   "chat.shareImageFailed": "Could not create the image. Please try again.",
   "chat.shareFailed": "Could not share. Please try again.",
+  "chat.followUpSuggestions": "Suggested follow-up questions",
+  "chat.followUpAsk": "Ask this follow-up: {text}",
 } satisfies Dictionary;
 
 export default chat;

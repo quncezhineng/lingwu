@@ -166,6 +166,8 @@ const chat = {
   "chat.shareImageSaved": "图片已保存到下载目录。",
   "chat.shareImageFailed": "生成分享图片失败，请重试。",
   "chat.shareFailed": "分享失败，请重试。",
+  "chat.followUpSuggestions": "可以继续追问的问题",
+  "chat.followUpAsk": "追问：{text}",
 } satisfies Dictionary;
 
 export default chat;

@@ -181,6 +181,7 @@ export const CircleUserRound = createIcon("CircleUserRound", ICON_KEYS.CircleUse
 export const CircleX = createIcon("CircleX", ICON_KEYS.CircleX);
 export const Clock3 = createIcon("Clock3", ICON_KEYS.Clock3);
 export const Copy = createIcon("Copy", ICON_KEYS.Copy);
+export const CornerDownRight = createIcon("CornerDownRight", ICON_KEYS.CornerDownRight);
 export const Cpu = createIcon("Cpu", ICON_KEYS.Cpu);
 export const Download = createIcon("Download", ICON_KEYS.Download);
 export const Edit3 = createIcon("Edit3", ICON_KEYS.Edit3);

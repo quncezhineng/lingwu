@@ -23,6 +23,7 @@ import { useAgentSpace } from "./agent-space";
 import type { AgentDefinition } from "./agent-space-model";
 import { ArtifactCard } from "./agent-ui";
 import { useAgentWorkspace } from "./agent-workspace";
+import type { LingWuApi } from "./api";
 import { AppConnectorSheet, type AppConnectorView, useAppConnectors } from "./app-connectors";
 import { Text } from "./app-text";
 import { AssistantResponse } from "./assistant-response";
@@ -58,6 +59,7 @@ import {
 } from "./conversation-scroll";
 import { ComposerAttachments, FilePickerSheet } from "./file-picker";
 import { pickAndUploadFile } from "./file-upload";
+import { FollowUpSuggestions, type FollowUpTurn } from "./follow-up-suggestions";
 import { runtimeLabel, useTranslation } from "./i18n";
 import {
   ArrowDown,
@@ -361,6 +363,21 @@ export function ChannelChatScreen({
     }
     return blocks;
   }, [messages]);
+
+  // 追问建议挂在频道里最新一条成员回复下面；上下文取到这条回复为止，与分享面板同源。
+  // 只挂最新一条，避免每条历史回复都触发一次模型调用。
+  const latestReplyId =
+    [...messages].reverse().find((message) => message.role === "member")?.id ?? null;
+  const followUpTurns: FollowUpTurn[] = [];
+  if (latestReplyId) {
+    for (const block of shareBlocks) {
+      followUpTurns.push({
+        role: block.kind === "question" ? "user" : "assistant",
+        content: block.text,
+      });
+      if (block.id === latestReplyId) break;
+    }
+  }
 
   // 点某条回复的「分享」：进入勾选模式，默认勾上这条回复与它对应的那条提问，
   // 让分享出去的内容自带上下文；找不到对应提问时只勾当前这一条。
@@ -1027,6 +1044,10 @@ export function ChannelChatScreen({
                   onNotify={notify}
                   onStartShare={() => startShare(msg.id)}
                   onHold={holdReadingPosition}
+                  api={api}
+                  showFollowUp={msg.id === latestReplyId}
+                  followUpTurns={followUpTurns}
+                  onPickFollowUp={(next) => setDraft(next)}
                 />
               );
             if (!shareMode) return bubble;
@@ -1495,6 +1516,10 @@ function MemberBubble({
   onNotify,
   onStartShare,
   onHold,
+  api,
+  showFollowUp,
+  followUpTurns,
+  onPickFollowUp,
 }: {
   agentId: string;
   title: string;
@@ -1513,6 +1538,14 @@ function MemberBubble({
   onStartShare: () => void;
   /** 展开工具过程前记下阅读位置，避免列表被拉到最底部。 */
   onHold?: () => void;
+  /** 追问建议请求用的 API 客户端。 */
+  api: LingWuApi;
+  /** 是否在这条回复下方挂追问建议（只有频道最新一条成员回复为真）。 */
+  showFollowUp?: boolean;
+  /** 截至这条回复的对话轮次，交给模型生成追问建议。 */
+  followUpTurns?: readonly FollowUpTurn[];
+  /** 点某条追问建议：把文字填入频道输入框，不直接发送。 */
+  onPickFollowUp?: (text: string) => void;
 }) {
   return (
     <View style={{ position: "relative", width: "100%" }}>
@@ -1584,6 +1617,16 @@ function MemberBubble({
             onStartShare={onStartShare}
           />
         </View>
+        {/* 追问建议只挂在频道最新一条成员回复下面，与操作栏左缘对齐；点一下把问题填进输入框。 */}
+        {showFollowUp && !streaming && (
+          <View>
+            <FollowUpSuggestions
+              api={api}
+              turns={followUpTurns ?? []}
+              onPick={(next) => onPickFollowUp?.(next)}
+            />
+          </View>
+        )}
       </View>
     </View>
   );

@@ -9806,3 +9806,71 @@ Render 构建在 `tsc -p tsconfig.build.json` 阶段失败：`apps/server/src/ag
 
 - 报告第 1、7 条仍需线上核对：确认该用户的邮件任务状态，以及线上 `TASK_WORKER_ENABLED` 与实际 worker 进程。`render.yaml` 该项为 `"true"`，但不能证明事发时进程在领取任务。
 - 非邮件任务行为不变：模型不调用结束工具时仍回到 `waiting_input`（`state.lastUpdate` 保留本轮文本）。
+
+### 2026-12-25 · 设置页新增「意见反馈 / 联系我们 / 关于我们」
+
+**背景**
+
+设置页缺少对用户的反馈与支持入口。按竞品（Rena 览财）的四处界面参考，为「灵悟」补上三个入口浮层；品牌、文案与配色均换成灵悟自身。
+
+**处理**
+
+- 入口与浮层分发
+  - [workspace.tsx](../apps/mobile/src/workspace.tsx)：`Detail` 联合类型新增 `feedback` / `contact` / `about`。
+  - [details.tsx](../apps/mobile/src/details.tsx)：`Details` 分发器新增三条分支；`SettingsScreen` 在「通知」之后追加「支持」分组，含三行 `LinkRow`。
+- 三个浮层（新增文件）
+  - [settings-extras.tsx](../apps/mobile/src/settings-extras.tsx)：`FeedbackSheet`（分类 Tab、10-500 字文本域与实时计数、最多 9 张附图、选填联系方式、取消/提交）、`ContactSheet`（群名 + 二维码占位图 + 扫码提示）、`AboutSheet`（Logo、应用名、标语、读自 `app.json` 的版本号、协议与隐私链接行）。
+- 后端落库
+  - [feedback.ts](../apps/server/src/feedback.ts)：新增 `FeedbackService` 与 `POST /api/feedback`（`zod` 校验分类/10-500 字/最多 9 张图片引用/选填联系方式），按 owner 隔离写入 `Store` 的 `feedback` kind。
+  - [app.ts](../apps/server/src/app.ts)：在 `/api/*` 鉴权中间件之后注册 `feedbackRoutes`。
+- 文案与资源
+  - i18n 新增命名空间 `support`（[en](../apps/mobile/src/i18n/locales/en/support.ts) / [zh-Hans](../apps/mobile/src/i18n/locales/zh-Hans/support.ts)），并在两侧 `index.ts` 展开；双语 key 完全一致。
+  - [file-upload.ts](../apps/mobile/src/file-upload.ts)：抽出 `uploadPicked`，新增只收图片的 `pickAndUploadImage`，供反馈附图复用（未新增依赖）。
+  - `apps/mobile/assets/wechat-group-qr.png`：群二维码占位图（暂由 `logo.png` 复制而来，待替换真图）。
+
+**验证**
+
+- `pnpm test`：**1705/1705** 通过（含 `apps/mobile/test/i18n.test.ts`）。
+- `pnpm exec tsc --noEmit` 与 `pnpm --dir apps/mobile typecheck` 对本次改动文件无新增报错（仓库既有报错集中在 `tests/*` 等与本次无关的文件）。
+- `biome check` 对本次改动文件无告警。
+
+**注意事项**
+
+- 两处占位待替换：群二维码图片（`assets/wechat-group-qr.png`）与「协议与隐私」链接目标（`settings-extras.tsx` 里的 `LEGAL_URL`，当前为 `https://lingwu.app/legal`）。
+- 附图只随反馈保存文件 id 引用，图片本体由统一文件导入接口托管；反馈目前无用户可见的历史列表。
+
+### 2026-12-25 · 助手回复下方的「追问建议」
+
+**背景**
+
+用户希望每条助手回复下面自动给出三条可一键接着问的问题（原型参考：`↳ 贵州茅台12-22放量上涨的原因是什么？`），且必须由模型结合「刚问的问题 + 刚答的回复 + 更早的对话」**现想**，而不是固定模板。
+
+**决策（经与用户确认）**
+
+- 在所有**用户创建的智能体**的最新一条助手回复、以及**频道**的最新一条成员回复下方展示；只挂最新一条，避免每轮回复都触发一次模型调用与等待。
+- 点击某条建议只把文字**填入输入框**（智能体对话复用 `prefillPrompt`，频道填入本地 `draft`），不直接发送，用户可改完再发。
+
+**处理**
+
+- 后端生成
+  - [suggestions.ts](../apps/server/src/engine/suggestions.ts)：`suggestFollowUps()` 用 `completeText` 生成，中文 SYSTEM 提示词要求「贴本轮具体对象、三条角度岔开、每条 ≤20 字、以问号结尾、只出 JSON 数组」；`suggestionPrompt()` 把最近 6 轮排成「更早的对话（仅背景）/ 用户刚才的提问 / 助手刚才的回复」；`parseSuggestionReply()` 容忍 ```json 包裹与前后废话，去重、丢空串、丢超过 60 字的项；`SUGGESTION_COUNT = 3`、`SUGGESTION_TIMEOUT_MS = 12_000` 未给 `signal` 时自兜超时。
+  - [suggestion-routes.ts](../apps/server/src/engine/suggestion-routes.ts)：`POST /api/suggestions`，`zod` 校验 `messages[]`（`role` + `content ≤ 8000`，最多 12 条）；无有效消息、模型未配置或调用抛错一律返回 `{ suggestions: [] }`。
+  - [app.ts](../apps/server/src/app.ts)：注册 `app.route("/api/suggestions", suggestionRoutes(agent))`。
+- 前端展示
+  - [follow-up-suggestions.tsx](../apps/mobile/src/follow-up-suggestions.tsx)：`FollowUpSuggestions({ api, turns, onPick })` 渲染三条带 ↳ 的建议；用 `turnsSignature`（分隔符拼接）作为 effect 依赖，内容没变不重复请求；换轮/换线程先清空；失败或解析不出返回 `null`。
+  - [chat.tsx](../apps/mobile/src/chat.tsx)：新增 `latestAssistantId` 与 `followUpTurns`（复用分享面板的 `shareBlocks`，取到最新一条助手回复为止，保证与气泡文字同源）；在 `MessageActions` 之下、`!streaming` 时渲染；`onPick` 调 `prefillPrompt`。该页被所有智能体共用（[App.tsx](../apps/mobile/App.tsx) 与 [agent-product.tsx](../apps/mobile/src/agent-product.tsx) 均渲染 `ChatScreen`），因此天然对每个用户创建的智能体的最新回复生效。
+  - [channel-chat.tsx](../apps/mobile/src/channel-chat.tsx)：同样复用 `shareBlocks` 算出截止最新一条成员回复（`role === "member"`）的 `followUpTurns`，通过 `MemberBubble` 新增的 `api` / `showFollowUp` / `followUpTurns` / `onPickFollowUp` 传入，在 `MessageActions` 之下、`!streaming` 时渲染；`onPick` 调本地 `setDraft`（频道输入框走本地 `draft`，不跳首页）。
+- 图标与文案
+  - [icons/project.ts](../apps/mobile/src/icons/project.ts) 新增 `corner-down-right`（`keys.ts` / `index.tsx` 同步 key 与 `CornerDownRight` 导出）。
+  - i18n 新增 `chat.followUpSuggestions` / `chat.followUpAsk`（en / zh-Hans 各两条，占位符一致）。
+
+**验证**
+
+- `pnpm test`：**1705/1705** 通过（含新增 [tests/suggestions.test.ts](../tests/suggestions.test.ts) 7 例：3 个解析 + 提示词 + 3 个路由）。
+- `pnpm --dir apps/mobile typecheck` 通过；`pnpm lint` 无告警（`Found 0 errors`）。
+
+**注意事项**
+
+- 频道对话 [channel-chat.tsx](../apps/mobile/src/channel-chat.tsx) 已同步：接入 `FollowUpSuggestions` 只挂在最新一条成员回复下，点击填入频道输入框（本地 `draft`）。
+- 模型未配置时接口静默返回空数组，界面不展示建议——属预期降级，不影响对话主链路。
+

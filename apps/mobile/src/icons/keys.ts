@@ -44,6 +44,7 @@ export const ICON_KEYS = {
   CircleUserRound: "circle-user-round",
   CircleX: "circle-x",
   Clock3: "clock",
+  CornerDownRight: "corner-down-right",
   Cpu: "cpu",
   Download: "download",
   Edit3: "pen-line",

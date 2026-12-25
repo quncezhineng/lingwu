@@ -43,6 +43,9 @@ export type Detail =
   | { type: "archived" }
   | { type: "model-settings" }
   | { type: "notify-connections" }
+  | { type: "feedback" }
+  | { type: "contact" }
+  | { type: "about" }
   | { type: "menu" };
 
 export interface PriceReminderIntent {

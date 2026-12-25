@@ -127,6 +127,13 @@ export const PROJECT_ICONS: Record<string, IconDefinition> = {
       { tag: "path", d: "M12 6v6l4 2" },
     ],
   },
+  "corner-down-right": {
+    source: "project",
+    elements: [
+      { tag: "path", d: "m15 10 5 5-5 5" },
+      { tag: "path", d: "M4 4v7a4 4 0 0 0 4 4h12" },
+    ],
+  },
   cpu: {
     source: "project",
     elements: [
