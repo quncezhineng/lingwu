@@ -689,7 +689,22 @@ export async function createApp(
   ]);
   app.use("*", async (c, next) => {
     const origin = c.req.header("origin");
-    if (origin && !origins.has(origin)) return c.json({ error: "Origin is not allowed" }, 403);
+    // 真实 HTTP 必带 Host；测试里 `app.request` 只给 URL，故回退到请求 URL 的 host。
+    const host = c.req.header("host") ?? new URL(c.req.url).host;
+    // 同源请求始终放行：浏览器提交同站表单或调用同站接口时也会带 `Origin` 头，
+    // 其值等于当前访问的站点地址。白名单只登记了配置里的规范域名（如 PUBLIC_API_URL），
+    // 用户若通过 `127.0.0.1`、内网 IP 或 IDE 预览代理等别名访问，就会因「origin 未登记」被误拦成 403。
+    // 判断标准：`Origin` 的 host 与请求自身 `Host` 一致即为同源，与跨域白名单互不影响。
+    let sameOrigin = false;
+    if (origin && host) {
+      try {
+        sameOrigin = new URL(origin).host === host;
+      } catch {
+        sameOrigin = false;
+      }
+    }
+    if (origin && !origins.has(origin) && !sameOrigin)
+      return c.json({ error: "Origin is not allowed" }, 403);
     c.header("X-Content-Type-Options", "nosniff");
     c.header("Referrer-Policy", "no-referrer");
     c.header("Cache-Control", "no-store");

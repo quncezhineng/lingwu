@@ -331,6 +331,19 @@ services:
       pnpm --dir apps/mobile exec expo export --platform web --output-dir dist/web --clear
     staticPublishPath: apps/mobile/dist/web
     routes:
+      # 把前端域名下的后台请求（/admin、/admin/*）反向代理到 API 服务，
+      # 这样就能用 https://app.lingwu.xyz/admin/feedback 打开「意见反馈管理后台」，
+      # 与本地 http://localhost:8081/admin/feedback 完全一致（本地由
+      # apps/mobile/metro.config.js 做同样的代理）。Render 的 rewrite 目标可以是
+      # 完整外部 URL，且会保留 method/body/path/query，因此登录表单（POST）与
+      # 后台各接口（登录、注销、导出、用户管理）都能透传。
+      # 必须放在 /* 通配之前：Render 按顺序匹配，先命中更精确的规则。
+      - type: rewrite
+        source: /admin
+        destination: https://api.lingwu.xyz/admin
+      - type: rewrite
+        source: /admin/*
+        destination: https://api.lingwu.xyz/admin/*
       - type: rewrite
         source: /*
         destination: /index.html

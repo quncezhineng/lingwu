@@ -5,6 +5,70 @@
 
 ## 变更记录
 
+### 2026-12-27 · 管理后台入口统一到前端域名（本地 Metro 代理 + 线上 Render rewrite）
+
+**背景**
+
+用户希望直接用网站前端域名打开「意见反馈管理后台」：本地 `http://localhost:8081/admin/feedback`、线上 `https://app.lingwu.xyz/admin/feedback`，与网站项目共用同一入口，而不再另外记 API 域名（`8787` / `api.lingwu.xyz`）。
+
+**根因/约束**
+
+后台功能全在 API 服务（Hono）里，路由挂 `/admin/*`，且页面内所有 URL（登录表单 `action="/admin/login"`、注销与导出用的 `fetch('/admin/...')`）都是**相对路径**。因此只要让前端域名下的 `/admin/*` 转发到 API，后台即可在前端域名下原样运行；关键是要把 `/admin/*` 的请求（含 POST 方法与请求体）透传到 API。
+
+**处理**
+
+- 本地：[metro.config.js](../apps/mobile/metro.config.js) 新增反向代理——在 Expo Web 开发服务器（`:8081`）的 `enhanceMiddleware` 中，把 `/admin`、`/admin/*` 的请求经 `node:http` 原样转发到本机 API（默认 `http://127.0.0.1:8787`，可用 `EXPO_PUBLIC_API_URL` 覆盖），覆盖 `Host` 为上游 host、透传其余头（含 Cookie/Origin），其余请求维持原有「禁缓存」逻辑。
+- 线上：[render.yaml](../render.yaml) 的 `lingwu-web`（静态站）`routes` 中，在 `/*→/index.html` 通配**之前**新增 `/admin`、`/admin/*` 的 rewrite 到 `https://api.lingwu.xyz/admin(/*)`。Render 的 rewrite 目标可为完整外部 URL，且保留 method/body/path/query，`Host` 设为上游 host；登录表单（POST）与后台各接口均可透传。
+- 同源/跨域：线上浏览器看到的 origin 是 `https://app.lingwu.xyz`（已在 `ALLOWED_ORIGINS` 与 `PUBLIC_WEB_URL` 内），后台页面 CSP 的 `form-action 'self'` / `connect-src 'self'` 也因「同域」而自然满足。
+
+**验证**
+
+- 本地：`curl http://localhost:8081/admin/feedback` 返回 API 的登录页（`<title>登录 · 意见反馈管理后台</title>`，带后台 `content-security-policy`），证明已由 Metro 转发而非 Expo 的 `index.html` 兜底。
+- 本地端到端：经 `:8081` 提交 `POST /admin/login`（错误凭据）→ `302 Location: /admin/feedback?error=1` → 跟随跳转得到 `200` 且页面显示「邮箱或密码不正确。」，证明 POST 方法与表单体已正确透传到 API。
+- 线上：`render.yaml` 改动需重新部署（蓝图同步）后生效，部署后可访问 `https://app.lingwu.xyz/admin/feedback` 验证。
+
+### 2026-12-27 · 修复本地后台入口在 IDE 预览下崩溃（非法 Origin 触发 Expo CORS `Invalid URL`）
+
+**背景**
+
+用户打开本地 `http://localhost:8081/admin/feedback` 时，浏览器显示报错，栈顶为 `@expo/cli/.../CorsMiddleware.ts:45:34` 的 `TypeError: Invalid URL`（`new URL(req.headers.origin)`）。
+
+**根因**
+
+Expo 开发服务器的 CORS 中间件对请求头 `Origin` 直接执行 `new URL(origin)`：当 `Origin` 为非法 URL（如 `null`，常见于 IDE 内置预览 / 沙箱 iframe）时抛出 `Invalid URL`，请求返回 500。该中间件被 `prependMiddleware` 放在**整个中间件栈最前面**（早于 [metro.config.js](../apps/mobile/metro.config.js) 的 `/admin` 代理），因此无法在代理里先行拦截。实测：`Origin: null` → 500、无 Origin/合法同源 → 200。
+
+**处理**
+
+[metro.config.js](../apps/mobile/metro.config.js)：在配置加载时包装 `http.createServer`，把传给 HTTP 服务的请求处理器最外层再包一层，请求进入任何中间件**之前**先剔除「非法 URL」的 `Origin`（`new URL` 抛错者，如 `null`/空串）；合法 `Origin` 原样保留。HTTP 服务在同进程内由 Expo 用 `http.createServer(connectApp)` 创建，而配置加载早于此，故补丁生效。
+
+**验证**
+
+- `curl -H "Origin: null" http://localhost:8081/admin/feedback` → 修复前 500，修复后 **200** 且返回后台登录页（`<title>登录 · 意见反馈管理后台</title>`）。
+- 端到端：经 `:8081` 以 `Origin: null` 提交 `POST /admin/login`（错误凭据）→ `302 Location: /admin/feedback?error=1`，证明代理、表单体与 API 同源守卫均正常。
+- 回归：无 Origin、`Origin: http://localhost:8081`（同源）仍为 200。`Origin: file://` 仍为 500，但那是 Expo **有意**的反 CSRF 拒绝（`CorsMiddleware.ts:51` 的 `Unauthorized request from file://`），非本 bug，不规避。
+
+### 2026-12-26 · 修复后台登录被跨域守卫误拦（同源请求放行）
+
+**背景**
+
+用户反馈：打开意见反馈管理后台的登录页，输入管理员邮箱与密码点「登录」后失败（页面变成一段错误文字）。本地实测真实浏览器提交表单返回 **HTTP 403 `{"error":"Origin is not allowed"}`**。
+
+**根因**
+
+[app.ts](../apps/server/src/app.ts) 的全局 Origin 守卫中间件只允许「跨域白名单」内的 `Origin`，而白名单仅登记了配置里的规范域名（`PUBLIC_API_URL` 等）。用户经 `127.0.0.1`、内网 IP 或 IDE 预览代理等**别名**访问时，浏览器提交同站表单也会带 `Origin`，其 host 与请求 `Host` 一致（同源），但因未登记进白名单而被拦成 403。实测对照：
+
+- `Origin: http://localhost:8787`（白名单内）→ `302`（登录成功）
+- `Origin: http://127.0.0.1:8787`（同源别名，未登记）→ `403`
+
+**处理**
+
+- [app.ts](../apps/server/src/app.ts)：Origin 守卫新增「同源放行」——当 `Origin` 的 host 与请求自身 `Host` 一致时始终放行，与跨域白名单互不影响（跨域请求仍须命中白名单）。`Host` 缺失时回退到请求 URL 的 host（兼容测试里 `app.request` 不设 Host 的情形）。
+
+**验证**
+
+- 新增回归断言于 [api.test.ts](../tests/api.test.ts)：同源 `http://127.0.0.1:8787` → `200`（修复前为 `403`）；跨域 `https://unrelated.example` 仍为 `403`。`tests/api.test.ts` **16 tests pass / 0 fail**。
+- 临时实例端到端复核：同源 `Origin: http://127.0.0.1:8899` → `302`（登录成功），跨域 `Origin: http://evil.example` → `403`（仍正确拦截）。
+
 ### 2026-12-26 · 意见反馈后台升级为「邮箱登录 + 账号自助管理」
 
 **背景**

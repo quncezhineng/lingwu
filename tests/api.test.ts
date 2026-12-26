@@ -70,6 +70,17 @@ test("API protects private data and rejects unrelated web origins", async () => 
     ).status,
     403,
   );
+  // 同源请求（Origin 的 host 与请求自身 Host 一致）必须放行，即便该别名未登记进跨域白名单。
+  // 复现后台登录 bug：用户经 127.0.0.1 访问（白名单只登记了 localhost），同源表单 POST 曾被误拦成 403。
+  assert.equal(
+    (
+      await app.request("http://127.0.0.1:8787/api/auth/config", {
+        headers: { Origin: "http://127.0.0.1:8787" },
+      })
+    ).status,
+    200,
+    "a same-origin request must not be blocked by the cross-origin guard",
+  );
 });
 test("the account endpoint describes the session behind the App's account page", async () => {
   const response = await app.request("/api/auth/me", { headers: headers() });
