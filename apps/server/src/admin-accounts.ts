@@ -71,15 +71,15 @@ export function normalizeEmail(email: string): string {
 
 /** 校验邮箱，非法时抛 400。 */
 function assertEmail(email: string): void {
-  if (!EMAIL_PATTERN.test(email)) throw new AppError("请输入有效的邮箱地址。", 400, "invalid_email");
+  if (!EMAIL_PATTERN.test(email))
+    throw new AppError("请输入有效的邮箱地址。", 400, "invalid_email");
 }
 
 /** 校验密码长度，非法时抛 400。 */
 function assertPassword(password: string): void {
   if (password.length < MIN_PASSWORD_LENGTH)
     throw new AppError(`密码至少 ${MIN_PASSWORD_LENGTH} 位。`, 400, "weak_password");
-  if (password.length > MAX_PASSWORD_LENGTH)
-    throw new AppError("密码过长。", 400, "weak_password");
+  if (password.length > MAX_PASSWORD_LENGTH) throw new AppError("密码过长。", 400, "weak_password");
 }
 
 /** 生成 `scrypt$<salt>$<hash>` 形式的密码摘要。 */
@@ -191,7 +191,8 @@ export class AdminAccountService {
 
   /** 调整角色；把最后一个管理员降级为普通用户会被拒绝。 */
   async setRole(email: string, role: AdminRole): Promise<void> {
-    if (role !== "admin" && role !== "user") throw new AppError("角色不合法。", 400, "invalid_role");
+    if (role !== "admin" && role !== "user")
+      throw new AppError("角色不合法。", 400, "invalid_role");
     const account = await this.findAccount(email);
     if (!account) throw new AppError("账号不存在。", 404, "not_found");
     if (account.role === role) return;

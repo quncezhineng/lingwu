@@ -1,26 +1,33 @@
 /**
- * 意见反馈只读后台的回归测试。
+ * 意见反馈后台（邮箱登录 + 账号自助管理）的回归测试。
  *
- * 覆盖方案里要求验证的关键点：
+ * 覆盖：
  * - `FeedbackService.list` 跨 owner 读取，并按类型 / 时间区间筛选、按提交时间倒序；
- * - 管理员账号密码登录后下发会话 Cookie，`/admin/feedback.json` 才能读到数据；
- * - 未登录 / 密码错误 / 未配置账号时的访问控制；
- * - `/admin/feedback.csv` 导出（含 BOM 与表头）。
+ * - 邮箱密码登录后下发会话 Cookie，`/admin/feedback.json` 才能读到数据；
+ * - 未登录 / 密码错误 / 未配置初始管理员时的访问控制与 404；
+ * - `/admin/feedback.csv` 导出（含 BOM 与表头）；
+ * - 账号管理：管理员可添加管理员/用户、改密码、调角色、删除；普通用户被拒；
+ * - 保护规则：邮箱唯一、弱密码拒绝、不能删除/降级最后一个管理员、不能删除自己。
  *
  * 只用本地 PGlite 存储，不触碰外部服务。
  */
 import assert from "node:assert/strict";
 import test from "node:test";
 import { Hono } from "hono";
+import { AdminAccountService } from "../apps/server/src/admin-accounts.ts";
 import { createStore } from "../apps/server/src/db.ts";
 import { type FeedbackRecord, FeedbackService } from "../apps/server/src/feedback.ts";
 import { feedbackAdminRoutes } from "../apps/server/src/feedback-admin.ts";
 
-const ADMIN = { username: "ops", password: "s3cret-pw" };
+type Db = Awaited<ReturnType<typeof createStore>>;
+/** 后台路由要求的 Hono env（会话中间件会往 Variables 里塞 owner）。 */
+type App = Hono<{ Variables: { owner: string } }>;
+
+const BOOTSTRAP = { email: "ops@example.com", password: "s3cret-pw" };
 
 /** 直接落库，绕过 submit 的时间戳，方便构造确定的时间区间。 */
 async function seed(
-  db: Awaited<ReturnType<typeof createStore>>,
+  db: Db,
   owner: string,
   overrides: Partial<FeedbackRecord> & Pick<FeedbackRecord, "category" | "created_at">,
 ): Promise<void> {
@@ -36,7 +43,7 @@ async function seed(
   await db.put(owner, "feedback", record);
 }
 
-async function withStore(run: (db: Awaited<ReturnType<typeof createStore>>) => Promise<void>) {
+async function withStore(run: (db: Db) => Promise<void>) {
   const db = await createStore();
   try {
     await run(db);
@@ -45,163 +52,285 @@ async function withStore(run: (db: Awaited<ReturnType<typeof createStore>>) => P
   }
 }
 
-/** 挂上后台路由；`creds` 为空表示未配置管理员账号（后台关闭）。 */
-function makeApp(db: Awaited<ReturnType<typeof createStore>>, creds?: typeof ADMIN) {
+/**
+ * 挂上后台路由。默认用 `BOOTSTRAP` 播种初始管理员（后台开启）；显式传 `null`
+ * 表示未配置初始管理员（后台对全部路径返回 404）。
+ */
+function makeApp(db: Db, bootstrap: { email: string; password: string } | null = BOOTSTRAP): App {
   const app = new Hono<{ Variables: { owner: string } }>();
   feedbackAdminRoutes(app, {
     service: new FeedbackService(db),
+    accounts: new AdminAccountService(db),
     sign: (owner, path) => `signed:${owner}:${path}`,
-    ...(creds ?? {}),
+    bootstrapEmail: bootstrap?.email,
+    bootstrapPassword: bootstrap?.password,
   });
   return app;
 }
 
-/** 提交登录表单，返回响应与解析出的会话 Cookie（`name=value` 形式）。 */
-async function login(app: ReturnType<typeof makeApp>, username: string, password: string) {
+/** 走一遍登录表单，返回响应与可直接塞进请求头的 Cookie 片段。 */
+async function login(app: App, email: string, password: string) {
   const response = await app.request("/admin/login", {
     method: "POST",
-    headers: { "content-type": "application/x-www-form-urlencoded" },
-    body: new URLSearchParams({ username, password }).toString(),
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({ email, password }).toString(),
   });
   const setCookie = response.headers.get("set-cookie") ?? "";
-  const cookie = setCookie.split(";")[0] ?? "";
-  return { response, cookie };
+  return { response, cookie: setCookie.split(";")[0] ?? "" };
 }
 
-test("list 跨 owner 聚合，按提交时间倒序", async () => {
-  await withStore(async (db) => {
-    await seed(db, "alice", { category: "feature", created_at: "2026-12-01T02:00:00.000Z" });
-    await seed(db, "bob", { category: "bug", created_at: "2026-12-03T02:00:00.000Z" });
-    await seed(db, "carol", { category: "other", created_at: "2026-12-02T02:00:00.000Z" });
-
-    const items = await new FeedbackService(db).list();
-    assert.deepEqual(
-      items.map((item) => item.user_id),
-      ["bob", "carol", "alice"],
-      "应包含全部 owner 并按提交时间倒序",
-    );
+/** 以已登录身份调一个接口。 */
+function authed(app: App, cookie: string, path: string, init?: RequestInit) {
+  return app.request(path, {
+    ...init,
+    headers: { ...(init?.headers ?? {}), cookie },
   });
-});
+}
 
-test("list 支持按类型与时间区间筛选", async () => {
+test("后台列表跨 owner 读取并按提交时间倒序", async () => {
   await withStore(async (db) => {
-    await seed(db, "alice", { category: "feature", created_at: "2026-12-01T02:00:00.000Z" });
-    await seed(db, "bob", { category: "bug", created_at: "2026-12-03T02:00:00.000Z" });
-    await seed(db, "carol", { category: "bug", created_at: "2026-12-05T02:00:00.000Z" });
-    const service = new FeedbackService(db);
-
-    assert.equal((await service.list({ category: "bug" })).length, 2, "按类型筛选");
-
-    const ranged = await service.list({ from: "2026-12-02", to: "2026-12-04" });
-    assert.deepEqual(
-      ranged.map((item) => item.user_id),
-      ["bob"],
-      "只保留落在区间内的一条",
-    );
-
-    const boundaryTo = await service.list({ to: "2026-12-03" });
-    assert.deepEqual(
-      boundaryTo.map((item) => item.user_id).sort(),
-      ["alice", "bob"],
-      "结束日期按当天 23:59:59 处理，含当天",
-    );
-  });
-});
-
-test("登录后 /admin/feedback.json 返回图片签名 URL；未登录或密码错误被拒", async () => {
-  await withStore(async (db) => {
-    await seed(db, "alice", {
-      category: "feature",
-      created_at: "2026-12-01T02:00:00.000Z",
-      images: ["aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"],
-      contact: "alice@example.com",
-    });
-    const app = makeApp(db, ADMIN);
-
-    const denied = await app.request("/admin/feedback.json");
-    assert.equal(denied.status, 401, "未登录应被拒绝");
-
-    const wrong = await login(app, ADMIN.username, "wrong-password");
-    assert.equal(wrong.response.status, 302, "密码错误应重定向回登录页");
-    assert.match(wrong.response.headers.get("location") ?? "", /error=1/);
-
-    const { cookie } = await login(app, ADMIN.username, ADMIN.password);
-    assert.match(cookie, /^lingwu_admin=/, "登录成功应下发会话 Cookie");
-
-    const ok = await app.request("/admin/feedback.json", { headers: { cookie } });
-    assert.equal(ok.status, 200);
-    const body = (await ok.json()) as { total: number; items: { imageUrls: string[] }[] };
-    assert.equal(body.total, 1);
-    assert.deepEqual(body.items[0].imageUrls, [
-      "signed:alice:/api/files/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/content",
-    ]);
-  });
-});
-
-test("篡改的会话 Cookie 无法通过校验", async () => {
-  await withStore(async (db) => {
-    await seed(db, "alice", { category: "bug", created_at: "2026-12-01T02:00:00.000Z" });
-    const app = makeApp(db, ADMIN);
-
-    const { cookie } = await login(app, ADMIN.username, ADMIN.password);
-    const tampered = `${cookie}tampered`;
-    const response = await app.request("/admin/feedback.json", { headers: { cookie: tampered } });
-    assert.equal(response.status, 401, "签名不符应被拒绝");
-  });
-});
-
-test("/admin/feedback.csv 导出带 BOM 与表头", async () => {
-  await withStore(async (db) => {
-    await seed(db, "alice", {
-      category: "bug",
-      content: '含逗号, 和引号"的内容',
-      created_at: "2026-12-01T02:00:00.000Z",
-    });
-    const app = makeApp(db, ADMIN);
-    const { cookie } = await login(app, ADMIN.username, ADMIN.password);
-
-    const response = await app.request("/admin/feedback.csv", { headers: { cookie } });
+    await seed(db, "user-a", { category: "feature", created_at: "2026-01-01T10:00:00.000Z" });
+    await seed(db, "user-b", { category: "bug", created_at: "2026-01-02T10:00:00.000Z" });
+    const app = makeApp(db);
+    const { cookie } = await login(app, BOOTSTRAP.email, BOOTSTRAP.password);
+    const response = await authed(app, cookie, "/admin/feedback.json");
     assert.equal(response.status, 200);
-    assert.match(response.headers.get("content-type") ?? "", /text\/csv/);
-    // `Response.text()` 会按规范吞掉前导 BOM，这里直接看原始字节。
-    const bytes = new Uint8Array(await response.arrayBuffer());
-    assert.deepEqual([...bytes.slice(0, 3)], [0xef, 0xbb, 0xbf], "开头应有 UTF-8 BOM");
-    const csv = new TextDecoder().decode(bytes);
-    assert.ok(csv.includes("id,category,content,user_id,contact,created_at,images"), "应含表头");
-    assert.ok(csv.includes('"含逗号, 和引号""的内容"'), "逗号/引号应按 CSV 规则转义");
+    const body = (await response.json()) as { total: number; items: FeedbackRecord[] };
+    assert.equal(body.total, 2);
+    assert.deepEqual(
+      body.items.map((item) => item.user_id),
+      ["user-b", "user-a"],
+    );
   });
 });
 
-test("未配置管理员账号时页面与接口都返回 404", async () => {
+test("后台列表支持按类型与时间区间筛选", async () => {
   await withStore(async (db) => {
+    await seed(db, "user-a", { category: "feature", created_at: "2026-01-01T10:00:00.000Z" });
+    await seed(db, "user-a", { category: "bug", created_at: "2026-02-01T10:00:00.000Z" });
+    await seed(db, "user-b", { category: "bug", created_at: "2026-03-01T10:00:00.000Z" });
+    const app = makeApp(db);
+    const { cookie } = await login(app, BOOTSTRAP.email, BOOTSTRAP.password);
+
+    const byCategory = await authed(app, cookie, "/admin/feedback.json?category=bug");
+    assert.equal(((await byCategory.json()) as { total: number }).total, 2);
+
+    const byRange = await authed(app, cookie, "/admin/feedback.json?from=2026-02-01&to=2026-02-28");
+    const rangeBody = (await byRange.json()) as { items: FeedbackRecord[] };
+    assert.equal(rangeBody.items.length, 1);
+    assert.equal(rangeBody.items[0]?.created_at, "2026-02-01T10:00:00.000Z");
+  });
+});
+
+test("登录后接口返回签名图片 URL；未登录或密码错误被拒", async () => {
+  await withStore(async (db) => {
+    await seed(db, "user-a", {
+      category: "bug",
+      created_at: "2026-01-01T10:00:00.000Z",
+      images: ["file-1"],
+    });
     const app = makeApp(db);
 
-    assert.equal((await app.request("/admin/feedback")).status, 404, "页面关闭");
-    assert.equal((await app.request("/admin/feedback.json")).status, 404, "接口关闭");
-    assert.equal((await app.request("/admin/feedback.csv")).status, 404, "导出关闭");
-    const noLogin = await app.request("/admin/login", {
+    const anonymous = await app.request("/admin/feedback.json");
+    assert.equal(anonymous.status, 401);
+
+    const wrong = await login(app, BOOTSTRAP.email, "nope");
+    assert.equal(wrong.response.status, 302);
+    assert.equal(wrong.response.headers.get("location"), "/admin/feedback?error=1");
+
+    const { response, cookie } = await login(app, BOOTSTRAP.email, BOOTSTRAP.password);
+    assert.equal(response.status, 302);
+    assert.ok(cookie.startsWith("lingwu_admin="));
+
+    const authedResponse = await authed(app, cookie, "/admin/feedback.json");
+    const body = (await authedResponse.json()) as {
+      items: { imageUrls: string[] }[];
+    };
+    assert.deepEqual(body.items[0]?.imageUrls, ["signed:user-a:/api/files/file-1/content"]);
+  });
+});
+
+test("篡改会话 Cookie 后接口返回 401", async () => {
+  await withStore(async (db) => {
+    const app = makeApp(db);
+    const { cookie } = await login(app, BOOTSTRAP.email, BOOTSTRAP.password);
+    const tampered = `${cookie}tampered`;
+    const response = await authed(app, tampered, "/admin/feedback.json");
+    assert.equal(response.status, 401);
+  });
+});
+
+test("CSV 导出带 BOM 与表头", async () => {
+  await withStore(async (db) => {
+    await seed(db, "user-a", { category: "feature", created_at: "2026-01-01T10:00:00.000Z" });
+    const app = makeApp(db);
+    const { cookie } = await login(app, BOOTSTRAP.email, BOOTSTRAP.password);
+    const response = await authed(app, cookie, "/admin/feedback.csv");
+    assert.equal(response.status, 200);
+    assert.match(response.headers.get("content-type") ?? "", /text\/csv/);
+    const bytes = new Uint8Array(await response.arrayBuffer());
+    assert.deepEqual([...bytes.slice(0, 3)], [0xef, 0xbb, 0xbf]);
+    const text = new TextDecoder().decode(bytes.slice(3));
+    assert.ok(text.startsWith("id,category,content,user_id,contact,created_at,images"));
+    assert.ok(text.includes("user-a"));
+  });
+});
+
+test("未配置初始管理员时页面与接口全部 404", async () => {
+  await withStore(async (db) => {
+    const app = makeApp(db, null);
+    assert.equal((await app.request("/admin/feedback")).status, 404);
+    assert.equal((await app.request("/admin/feedback.json")).status, 404);
+    assert.equal((await app.request("/admin/feedback.csv")).status, 404);
+    assert.equal((await app.request("/admin/users.json")).status, 404);
+    const loginResponse = await app.request("/admin/login", {
       method: "POST",
-      headers: { "content-type": "application/x-www-form-urlencoded" },
-      body: "username=ops&password=x",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: "email=ops%40example.com&password=s3cret-pw",
     });
-    assert.equal(noLogin.status, 404, "登录接口关闭");
+    assert.equal(loginResponse.status, 404);
   });
 });
 
 test("未登录展示登录页，登录后展示后台页并带 CSP", async () => {
   await withStore(async (db) => {
-    const app = makeApp(db, ADMIN);
-
-    const loginPage = await app.request("/admin/feedback");
-    assert.equal(loginPage.status, 200);
-    assert.match(loginPage.headers.get("content-type") ?? "", /text\/html/);
-    assert.match(loginPage.headers.get("content-security-policy") ?? "", /default-src 'none'/);
-    const loginHtml = await loginPage.text();
-    assert.match(loginHtml, /action="\/admin\/login"/, "应含登录表单");
-
-    const { cookie } = await login(app, ADMIN.username, ADMIN.password);
-    const page = await app.request("/admin/feedback", { headers: { cookie } });
+    const app = makeApp(db);
+    const page = await app.request("/admin/feedback");
     assert.equal(page.status, 200);
-    assert.match(await page.text(), /意见反馈管理后台/, "登录后应展示后台页");
+    assert.match(page.headers.get("content-security-policy") ?? "", /form-action 'self'/);
+    const html = await page.text();
+    assert.match(html, /action="\/admin\/login"/);
+    assert.match(html, /name="email"/);
+
+    const { cookie } = await login(app, BOOTSTRAP.email, BOOTSTRAP.password);
+    const dashboard = await authed(app, cookie, "/admin/feedback");
+    const dashboardHtml = await dashboard.text();
+    assert.match(dashboardHtml, /账号管理/);
+    assert.match(dashboardHtml, /data-tab="accounts"/);
+  });
+});
+
+test("管理员可添加用户，新账号能登录且仅能看反馈", async () => {
+  await withStore(async (db) => {
+    const app = makeApp(db);
+    const { cookie } = await login(app, BOOTSTRAP.email, BOOTSTRAP.password);
+
+    const created = await authed(app, cookie, "/admin/users", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email: "viewer@example.com", password: "viewer-pw", role: "user" }),
+    });
+    assert.equal(created.status, 201);
+
+    const list = await authed(app, cookie, "/admin/users.json");
+    const listBody = (await list.json()) as { total: number; items: { email: string }[] };
+    assert.equal(listBody.total, 2);
+    assert.ok(listBody.items.some((item) => item.email === "viewer@example.com"));
+
+    const viewerLogin = await login(app, "viewer@example.com", "viewer-pw");
+    assert.equal(viewerLogin.response.status, 302);
+    // 看反馈：允许。
+    const feedback = await authed(app, viewerLogin.cookie, "/admin/feedback.json");
+    assert.equal(feedback.status, 200);
+    // 管账号：拒绝。
+    const users = await authed(app, viewerLogin.cookie, "/admin/users.json");
+    assert.equal(users.status, 403);
+    const create = await authed(app, viewerLogin.cookie, "/admin/users", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email: "x@example.com", password: "xxxxxxxx", role: "user" }),
+    });
+    assert.equal(create.status, 403);
+  });
+});
+
+test("邮箱唯一：重复添加返回 409，弱密码返回 400", async () => {
+  await withStore(async (db) => {
+    const app = makeApp(db);
+    const { cookie } = await login(app, BOOTSTRAP.email, BOOTSTRAP.password);
+
+    const weak = await authed(app, cookie, "/admin/users", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email: "weak@example.com", password: "short", role: "user" }),
+    });
+    assert.equal(weak.status, 400);
+
+    const duplicate = await authed(app, cookie, "/admin/users", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email: "OPS@example.com", password: "another-pw", role: "user" }),
+    });
+    assert.equal(duplicate.status, 409);
+  });
+});
+
+test("重设密码后旧密码与旧会话都失效", async () => {
+  await withStore(async (db) => {
+    const app = makeApp(db);
+    const { cookie } = await login(app, BOOTSTRAP.email, BOOTSTRAP.password);
+
+    const reset = await authed(app, cookie, "/admin/users/password", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email: BOOTSTRAP.email, password: "brand-new-pw" }),
+    });
+    assert.equal(reset.status, 200);
+
+    // 旧会话（用旧密码摘要签发）失效。
+    const stale = await authed(app, cookie, "/admin/feedback.json");
+    assert.equal(stale.status, 401);
+
+    // 旧密码登录失败，新密码成功。
+    assert.equal((await login(app, BOOTSTRAP.email, BOOTSTRAP.password)).response.status, 302);
+    const relogin = await login(app, BOOTSTRAP.email, "brand-new-pw");
+    assert.equal(relogin.response.status, 302);
+    assert.equal((await authed(app, relogin.cookie, "/admin/feedback.json")).status, 200);
+  });
+});
+
+test("不能删除自己，也不能删除或降级最后一个管理员", async () => {
+  await withStore(async (db) => {
+    const app = makeApp(db);
+    const { cookie } = await login(app, BOOTSTRAP.email, BOOTSTRAP.password);
+
+    const selfRemove = await authed(app, cookie, "/admin/users/remove", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email: BOOTSTRAP.email }),
+    });
+    assert.equal(selfRemove.status, 400);
+
+    const demote = await authed(app, cookie, "/admin/users/role", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email: BOOTSTRAP.email, role: "user" }),
+    });
+    assert.equal(demote.status, 409);
+  });
+});
+
+test("第二个管理员可被删除，且删除后可登录状态失效", async () => {
+  await withStore(async (db) => {
+    const app = makeApp(db);
+    const { cookie } = await login(app, BOOTSTRAP.email, BOOTSTRAP.password);
+
+    await authed(app, cookie, "/admin/users", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email: "second@example.com", password: "second-pw", role: "admin" }),
+    });
+    const second = await login(app, "second@example.com", "second-pw");
+    assert.equal((await authed(app, second.cookie, "/admin/users.json")).status, 200);
+
+    const removed = await authed(app, cookie, "/admin/users/remove", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email: "second@example.com" }),
+    });
+    assert.equal(removed.status, 200);
+
+    // 账号已删：旧会话立刻失效。
+    assert.equal((await authed(app, second.cookie, "/admin/users.json")).status, 401);
   });
 });

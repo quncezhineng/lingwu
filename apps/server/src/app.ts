@@ -24,6 +24,7 @@ import {
 } from "../../../packages/domain/src/index.ts";
 import type { MarketDataService } from "../../../packages/integrations/src/market-data.ts";
 import { ActionService } from "./actions.ts";
+import { AdminAccountService } from "./admin-accounts.ts";
 import {
   agentConfigured,
   chatConfigured,
@@ -1041,13 +1042,14 @@ export async function createApp(
   notifyConnectionRoutes(app, { service: notify, dispatcher: notifyDispatcher });
   // 设置页「意见反馈」：用户提交的建议/问题落库保存，按 owner 隔离。
   feedbackRoutes(app, { service: new FeedbackService(db) });
-  // 意见反馈只读后台：运营/产品同学用管理员账号密码登录后查看全部反馈。挂在 /admin/*
-  // 而非 /api/*，与用户登录态解耦；未配置账号时页面与接口都返回 404。
+  // 意见反馈后台：运营/产品同学用「邮箱 + 密码」登录，可自助添加管理员/用户、改密码并查看
+  // 全部反馈。挂在 /admin/* 而非 /api/*，与用户登录态解耦；未配置初始管理员时相关路径返回 404。
   feedbackAdminRoutes(app, {
     service: new FeedbackService(db),
+    accounts: new AdminAccountService(db),
     sign: (owner, path) => auth.signCacheable(owner, path),
-    username: config.adminUsername,
-    password: config.adminPassword,
+    bootstrapEmail: config.adminEmail,
+    bootstrapPassword: config.adminPassword,
   });
   usageRoutes(app, { db });
   // 设置页「订阅」：积分账户 / 流水、套餐目录、订阅与订单。

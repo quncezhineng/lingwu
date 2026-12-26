@@ -274,6 +274,18 @@ services:
         sync: false
       - key: COMPUTER_DEPLOYMENT_ID
         sync: false
+      # 意见反馈后台（可选）：运营/产品同学用「邮箱 + 密码」登录 /admin/feedback
+      # 查看用户反馈，并自助添加管理员/用户、重设密码、调整角色、删除账号。
+      # ADMIN_EMAIL 与 ADMIN_PASSWORD 必须成对配置，缺一则 /admin/* 全部返回 404。
+      # 首次启动用这组账号播种一个初始管理员，之后在后台里做的改动不会被覆盖。
+      # 与该部署一致：ADMIN_EMAIL=admin@lingwu.xyz（邮箱，非机密，直接写死）。
+      - key: ADMIN_EMAIL
+        value: admin@lingwu.xyz
+      # 机密：不在仓库写死，需在 Render 控制台 Environment 手动填入
+      #（与 DEEPSEEK_API_KEY / TOKEN_ENCRYPTION_KEY 同理，sync: false 不从蓝图同步）。
+      # 至少 8 位，建议 openssl rand -hex 24 生成。本地 .env 的现值可直接填这里。
+      - key: ADMIN_PASSWORD
+        sync: false
 
   # Private Chromium for page reads, screenshots, and Take control.
   # Remove this service to skip it. The image listens on 8790, not $PORT.

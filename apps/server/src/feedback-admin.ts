@@ -97,7 +97,8 @@ function sessionValid(value: string | undefined, account: AdminAccount): boolean
   const mac = parts[2] ?? "";
   if (!Number.isFinite(expiresAt) || expiresAt < Date.now()) return false;
   if (email !== account.email) return false;
-  const expected = signSession(email, expiresAt, account.password).split(SESSION_SEPARATOR)[2] ?? "";
+  const expected =
+    signSession(email, expiresAt, account.password).split(SESSION_SEPARATOR)[2] ?? "";
   return secretMatches(mac, expected);
 }
 
@@ -121,10 +122,7 @@ function startSession(c: Context, account: AdminAccount): void {
 }
 
 /** 读取当前登录账号；Cookie 无效 / 过期 / 账号已删都返回 null。 */
-async function currentAccount(
-  c: Context,
-  deps: FeedbackAdminDeps,
-): Promise<AdminAccount | null> {
+async function currentAccount(c: Context, deps: FeedbackAdminDeps): Promise<AdminAccount | null> {
   const value = getCookie(c, COOKIE_NAME);
   const email = sessionEmail(value);
   if (!email) return null;
@@ -155,7 +153,10 @@ async function handle(c: Context, run: () => Promise<Response>): Promise<Respons
     return await run();
   } catch (error) {
     if (error instanceof AppError) {
-      return c.json({ error: error.message, ...(error.code ? { code: error.code } : {}) }, error.status);
+      return c.json(
+        { error: error.message, ...(error.code ? { code: error.code } : {}) },
+        error.status,
+      );
     }
     console.error("[admin] unexpected error", error);
     return c.json({ error: "服务器内部错误。" }, 500);
@@ -231,7 +232,9 @@ export function feedbackAdminRoutes(
     c.header("Content-Security-Policy", ADMIN_CSP);
     const account = await currentAccount(c, deps);
     if (!account) return c.html(renderLoginPage(c.req.query("error") === "1"));
-    return c.html(renderAdminPage({ email: account.email, name: account.name, role: account.role }));
+    return c.html(
+      renderAdminPage({ email: account.email, name: account.name, role: account.role }),
+    );
   });
 
   app.post("/admin/login", async (c) => {
@@ -452,12 +455,14 @@ export function renderLoginPage(showError = false): string {
  * 写入 DOM，避免用户提交的内容被当作 HTML 执行。会话靠 Cookie 携带，前端不接触凭据。
  * 「账号管理」页签只对管理员渲染。
  */
-export function renderAdminPage(account: { email: string; name?: string; role: AdminRole }): string {
+export function renderAdminPage(account: {
+  email: string;
+  name?: string;
+  role: AdminRole;
+}): string {
   const sub = account.name ? `${account.name} · ${account.email}` : account.email;
   const accountsTab =
-    account.role === "admin"
-      ? '<button class="tab" data-tab="accounts">账号管理</button>'
-      : "";
+    account.role === "admin" ? '<button class="tab" data-tab="accounts">账号管理</button>' : "";
   const body = [
     "<header>",
     '<div class="head-row">',

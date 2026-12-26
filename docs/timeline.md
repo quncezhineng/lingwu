@@ -5,6 +5,28 @@
 
 ## 变更记录
 
+### 2026-12-26 · 意见反馈后台升级为「邮箱登录 + 账号自助管理」
+
+**背景**
+
+用户提出：把意见反馈后台从「部署时写死在环境变量里的单组账号密码」升级为「邮箱登录的多账号体系」，并可在后台自助完成四件事——添加管理员、添加用户进入后台、设置/重设密码、查看网站反馈；同时要能通过一个邮箱登录进去。
+
+**处理（服务端）**
+
+- 新增 [admin-accounts.ts](../apps/server/src/admin-accounts.ts)：后台账号落在统一的 `records` 表（固定 `owner="__admin__"`、`kind="admin-user"`、`id=小写邮箱`，与真实用户命名空间隔离）。`AdminAccountService` 提供 `find/findAccount/list/adminCount/verify/create/setPassword/setRole/remove/ensureBootstrap`；密码用 `node:crypto` 的 `scrypt` 派生（存 `scrypt$<saltHex>$<hashHex>`，定长 `timingSafeEqual` 校验，不落明文）；邮箱小写去重靠 `insertIfAbsent` 主键冲突实现（并发安全）；保护规则：不能删除/降级最后一个管理员（409 `last_admin`）。
+- 重写 [feedback-admin.ts](../apps/server/src/feedback-admin.ts)：`GET /admin/feedback`（未登录→登录页，登录→「反馈列表 / 账号管理」双页签）、`POST /admin/login` / `POST /admin/logout`、`GET /admin/feedback.json` / `.csv`，以及仅管理员可用的 `GET /admin/users.json`、`POST /admin/users`、`POST /admin/users/password`、`POST /admin/users/role`、`POST /admin/users/remove`。会话 Cookie `lingwu_admin` 形如 `${email}|${expiresAt}|${HMAC(密码摘要)}`：改密码或删账号即让旧会话失效；角色 `user` 只能看反馈（账号管理接口返 403）。
+- [config.ts](../apps/server/src/config.ts)：新增 `ADMIN_EMAIL`（兼容早期 `ADMIN_USERNAME` 作兜底）与 `ADMIN_PASSWORD`；两者都配置才启用 `/admin/*`，未配置一律 404。首次启动用这组账号播种一个初始管理员，已有账号后不再覆盖。
+- [app.ts](../apps/server/src/app.ts)：接线 `feedbackAdminRoutes`，注入 `AdminAccountService` 与文件签名函数。
+
+**处理（测试与部署配置）**
+
+- 重写 [feedback-admin.test.ts](../tests/feedback-admin.test.ts)：覆盖跨 owner 列表与筛选、邮箱登录/Cookie、401/403/404、CSV BOM、账号增删改与保护规则、改密码/删账号使旧会话失效，共 **12 tests**。
+- 同步 [.env.example](../.env.example) 新增 `ADMIN_EMAIL` / `ADMIN_PASSWORD` 示例与说明；更新 [FEATURES.md](./FEATURES.md) 反馈后台段落。
+
+**验证**
+
+- `biome check`（改动文件）清零；`tests/feedback-admin.test.ts` **12 tests pass / 0 fail**；`tsc --noEmit` 对改动文件无新增报错（仓库既有无关报错不在本次范围）。
+
 ### 2026-12-24 · 多登录方式与身份统一 P1 落地（手机号验证码登录）
 
 **背景**
