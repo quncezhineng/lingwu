@@ -38,8 +38,52 @@ export interface FeedbackRecord {
   created_at: string;
 }
 
+/** 只读后台的筛选条件：按类型、按提交时间区间（两端都含）。 */
+export interface FeedbackQuery {
+  category?: CreateFeedbackInput["category"];
+  /** 起始时间；`YYYY-MM-DD` 视为当天 00:00:00.000（UTC）。 */
+  from?: string;
+  /** 结束时间；`YYYY-MM-DD` 视为当天 23:59:59.999（UTC）。 */
+  to?: string;
+}
+
+/**
+ * 把筛选输入解析为时间戳毫秒；非法输入返回 undefined，表示该端不加限制。
+ * 只给日期（`YYYY-MM-DD`）时补上当天边界，让「今天到明天」这类筛选更符合直觉。
+ */
+function parseRange(value: string, edge: "start" | "end"): number | undefined {
+  const dateOnly = /^\d{4}-\d{2}-\d{2}$/.test(value);
+  const suffix = edge === "start" ? "T00:00:00.000Z" : "T23:59:59.999Z";
+  const ms = Date.parse(dateOnly ? `${value}${suffix}` : value);
+  return Number.isNaN(ms) ? undefined : ms;
+}
+
 export class FeedbackService {
   constructor(private readonly db: Store) {}
+
+  /**
+   * 跨 owner 读取反馈，供只读后台使用（运营/产品同学不看数据库、也不需登录具体账号）。
+   *
+   * 复用 `Store.scan`（跨 owner 扫描）：反馈是人工提交量级、数据量小，一次性取回后在内存里
+   * 按类型/时间过滤并按提交时间倒序，避免为每种筛选组合各写一条 SQL。`user_id` 即记录
+   * owner，后台据此展示「这条反馈来自哪个账号」。
+   */
+  async list(query: FeedbackQuery = {}): Promise<FeedbackRecord[]> {
+    const rows = await this.db.scan<FeedbackRecord>(FEEDBACK_KIND);
+    const from = query.from ? parseRange(query.from, "start") : undefined;
+    const to = query.to ? parseRange(query.to, "end") : undefined;
+    return rows
+      .map((row) => row.value)
+      .filter((record) => {
+        if (query.category && record.category !== query.category) return false;
+        const at = Date.parse(record.created_at);
+        if (Number.isNaN(at)) return from === undefined && to === undefined;
+        if (from !== undefined && at < from) return false;
+        if (to !== undefined && at > to) return false;
+        return true;
+      })
+      .sort((a, b) => (a.created_at < b.created_at ? 1 : a.created_at > b.created_at ? -1 : 0));
+  }
 
   /** 写入一条反馈；同一 owner 的反馈按提交时间倒序可由 `list` 读出。 */
   async submit(

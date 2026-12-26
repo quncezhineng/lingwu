@@ -186,6 +186,14 @@ export interface Config {
   wechatPayPlatformPublicKey?: string;
   /** 微信支付回调地址；缺省按公开域名推导。 */
   wechatPayNotifyUrl?: string;
+  /**
+   * 意见反馈后台的初始管理员（`ADMIN_EMAIL` / `ADMIN_PASSWORD`）。两者都配置后
+   * 启用 `/admin/*`：先按邮箱密码登录，再在后台里自助添加管理员/用户、改密码、看反馈。
+   * 首次启动时用这组账号播种一个管理员，已有账号后不再覆盖；未配置时后台相关路径
+   * 一律返回 404，避免在正式环境误暴露用户反馈。密码建议用 `openssl rand -hex 24` 生成。
+   */
+  adminEmail?: string;
+  adminPassword?: string;
 }
 
 /** 单聊长对话压缩的默认阈值：超过即触发。 */
@@ -490,6 +498,9 @@ export function readConfig(): Config {
     wechatPayPlatformPublicKey: wechatPayPlatformPublicKey || undefined,
     wechatPayNotifyUrl:
       process.env.WECHAT_PAY_NOTIFY_URL?.trim() || `${publicUrl}/api/billing/wechat/notify`,
+    // 兼容早期的 `ADMIN_USERNAME`：它原本存的就是后台登录名，这里沿用为邮箱的兜底。
+    adminEmail: process.env.ADMIN_EMAIL?.trim() || process.env.ADMIN_USERNAME?.trim() || undefined,
+    adminPassword: process.env.ADMIN_PASSWORD?.trim() || undefined,
   };
   if (mode === "live" && !config.encryptionKey)
     throw new Error("Live mode requires TOKEN_ENCRYPTION_KEY (32-byte base64)");

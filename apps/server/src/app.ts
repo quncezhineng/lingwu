@@ -86,6 +86,7 @@ import { suggestionRoutes } from "./engine/suggestion-routes.ts";
 import { symbolRoutes, watchlistRoutes } from "./engine/watchlist-routes.ts";
 import { AppError } from "./errors.ts";
 import { FeedbackService, feedbackRoutes } from "./feedback.ts";
+import { feedbackAdminRoutes } from "./feedback-admin.ts";
 import { Files } from "./files.ts";
 import { GoogleAuth } from "./google-auth.ts";
 import { InviteService, inviteRoutes } from "./invite.ts";
@@ -1040,6 +1041,14 @@ export async function createApp(
   notifyConnectionRoutes(app, { service: notify, dispatcher: notifyDispatcher });
   // 设置页「意见反馈」：用户提交的建议/问题落库保存，按 owner 隔离。
   feedbackRoutes(app, { service: new FeedbackService(db) });
+  // 意见反馈只读后台：运营/产品同学用管理员账号密码登录后查看全部反馈。挂在 /admin/*
+  // 而非 /api/*，与用户登录态解耦；未配置账号时页面与接口都返回 404。
+  feedbackAdminRoutes(app, {
+    service: new FeedbackService(db),
+    sign: (owner, path) => auth.signCacheable(owner, path),
+    username: config.adminUsername,
+    password: config.adminPassword,
+  });
   usageRoutes(app, { db });
   // 设置页「订阅」：积分账户 / 流水、套餐目录、订阅与订单。
   creditsRoutes(app, {
