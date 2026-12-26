@@ -25,7 +25,40 @@
 
 - 本地：`curl http://localhost:8081/admin/feedback` 返回 API 的登录页（`<title>登录 · 意见反馈管理后台</title>`，带后台 `content-security-policy`），证明已由 Metro 转发而非 Expo 的 `index.html` 兜底。
 - 本地端到端：经 `:8081` 提交 `POST /admin/login`（错误凭据）→ `302 Location: /admin/feedback?error=1` → 跟随跳转得到 `200` 且页面显示「邮箱或密码不正确。」，证明 POST 方法与表单体已正确透传到 API。
-- 线上：`render.yaml` 改动需重新部署（蓝图同步）后生效，部署后可访问 `https://app.lingwu.xyz/admin/feedback` 验证。
+- 线上：`render.yaml` 改动需蓝图同步后才生效；实测仅靠重新部署**不会**写入 routes，故改由服务路由 API 直接写入（见下条「修复线上后台入口未生效」）。
+
+### 2026-12-27 · 修复线上后台入口未生效（蓝图未同步，改由服务路由 API 写入）
+
+**背景**
+
+项目已部署到 Render，但打开 `https://app.lingwu.xyz/admin/feedback` 进入的是网站前端首页（`<title>LingWu · ...`），而不是后台登录页。
+
+**根因**
+
+- 后台入口依赖 `lingwu-web`（静态站）的 rewrite 路由 `/admin`、`/admin/*`（见上一条）。但 Render `GET /services/{id}/routes` 实测该服务**只有一条** `/* → /index.html`，两条 `/admin` 路由从未写入。
+- 蓝图 `lingwu`（`exs-dc848olg1s2s738loqp0`，`autoSync: true`）最后一次**成功同步仍是 2026-12-18**（commit `cb5236eb`）；此后 12-26 的 render.yaml 改动（新增 `/admin` 路由与 `ADMIN_EMAIL`/`ADMIN_PASSWORD`）一直未应用。
+- 触发同步的 `POST /blueprints/{id}/syncs` 只会生成 `state: created`（待批准）的同步：既不出现在 `GET /blueprints/{id}/syncs` 列表，也不会应用；OpenAPI 亦**无**「批准同步」端点（`/blueprints/{blueprintId}/syncs` 仅 `get`）。
+- 手动 / API 重部署（`deploys create`）**不会**重写蓝图 routes，故多次重部署后入口依旧失效。
+
+**处理**
+
+用 Render 服务路由 API 直接写入缺失路由（内容与 render.yaml 一致；`PUT /services/{id}/routes` 整体替换，按数组顺序赋 priority）：
+
+- priority 0 `/admin` → `https://api.lingwu.xyz/admin`
+- priority 1 `/admin/*` → `https://api.lingwu.xyz/admin/*`
+- priority 2 `/*` → `/index.html`
+
+`/admin` 必须排在 `/*` 之前，否则 `/*` 会先吞掉所有路径。
+
+**验证**
+
+- `GET https://app.lingwu.xyz/admin/feedback` → 200，`<title>登录 · 意见反馈管理后台</title>`。
+- `POST https://app.lingwu.xyz/admin/login`（真实账号）→ 302 `Location: /admin/feedback`，并下发 `lingwu_admin` Cookie（`Path=/admin`）。
+- 用唯一 query 绕过 Cloudflare 缓存（`s-maxage=300`）复测，结果一致。
+
+**遗留**
+
+蓝图仍未应用最新 render.yaml（公开 API 无法批准同步）；建议在 Render 控制台 Blueprint 页手动执行一次 Sync，让 IaC 与线上收敛（当前 routes 已与 render.yaml 一致，预期为无变更）。管理员账号 `ADMIN_EMAIL`/`ADMIN_PASSWORD` 已存在于 API 服务。
 
 ### 2026-12-27 · 修复本地后台入口在 IDE 预览下崩溃（非法 Origin 触发 Expo CORS `Invalid URL`）
 
