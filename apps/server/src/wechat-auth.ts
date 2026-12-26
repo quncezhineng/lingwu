@@ -40,6 +40,8 @@ interface WechatOAuthState {
   mode: "web" | "h5";
   /** 授权完成后跳回的前端地址（已由调用方校验为可信来源）。 */
   redirect?: string;
+  /** 携带的邀请码：授权回调完成后用于给邀请人发奖（见 invite.ts）。 */
+  inviteCode?: string;
   expiresAt: number;
 }
 
@@ -156,13 +158,14 @@ export class WechatAuth {
    *
    * 回调地址固定为 `${publicUrl}/api/auth/wechat/callback`，需在微信开放平台/公众号后台登记。
    */
-  async authorizeUrl(mode: "web" | "h5", redirect?: string): Promise<string> {
+  async authorizeUrl(mode: "web" | "h5", redirect?: string, inviteCode?: string): Promise<string> {
     if (!this.webEnabled()) throw new AppError("WeChat web sign-in is not enabled", 400);
     const state = randomBytes(24).toString("base64url");
     const record: WechatOAuthState = {
       id: state,
       mode,
       ...(redirect ? { redirect } : {}),
+      ...(inviteCode ? { inviteCode } : {}),
       expiresAt: Date.now() + OAUTH_STATE_TTL_MS,
     };
     await this.db.put(SYSTEM_OWNER, OAUTH_KIND, record);
@@ -183,13 +186,20 @@ export class WechatAuth {
    * 不在这里签发会话：会话统一由 app.ts 用 `Auth.issue()` 签发，本方法只负责把
    * 授权结果翻译成 owner 与回跳地址。
    */
-  async callback(stateId: string, code: string): Promise<{ owner: string; redirect?: string }> {
+  async callback(
+    stateId: string,
+    code: string,
+  ): Promise<{ owner: string; redirect?: string; inviteCode?: string }> {
     const state = await this.db.take<WechatOAuthState>(SYSTEM_OWNER, OAUTH_KIND, stateId);
     if (!state || state.expiresAt < Date.now())
       throw new AppError("WeChat sign-in expired. Try again from the login page.", 401);
     const { openid, unionid } = await this.exchangeCode(code);
     const claimed = await this.claimFromWechat(openid, unionid);
-    return { owner: claimed.owner, ...(state.redirect ? { redirect: state.redirect } : {}) };
+    return {
+      owner: claimed.owner,
+      ...(state.redirect ? { redirect: state.redirect } : {}),
+      ...(state.inviteCode ? { inviteCode: state.inviteCode } : {}),
+    };
   }
 
   /**

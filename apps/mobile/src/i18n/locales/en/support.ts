@@ -34,6 +34,8 @@ const support = {
   "support.feedbackTooShort": "Please write at least 10 characters.",
   "support.feedbackImageLimit": "You can attach up to 9 images.",
   "support.feedbackImageUploading": "Uploading…",
+  "support.feedbackImageThumbnail": "Attached image",
+  "support.feedbackImageRemove": "Remove image",
 
   // —— 联系我们浮层 ——
   "support.contactTitle": "Contact us",
@@ -44,10 +46,10 @@ const support = {
 
   // —— 关于我们浮层 ——
   "support.aboutTitle": "About us",
-  "support.aboutTagline": "Read Everything, Notice Alpha",
+  "support.aboutTagline": "Your personal investment research agent",
   "support.aboutVersion": "Version",
   "support.aboutLegal": "Terms & privacy",
-  "support.aboutLegalAction": "View current published terms",
+  "support.aboutLegalAction": "View details",
 } satisfies Dictionary;
 
 export default support;

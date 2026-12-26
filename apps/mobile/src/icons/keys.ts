@@ -46,6 +46,7 @@ export const ICON_KEYS = {
   Clock3: "clock",
   CornerDownRight: "corner-down-right",
   Cpu: "cpu",
+  Crown: "crown",
   Download: "download",
   Edit3: "pen-line",
   ExternalLink: "external-link",
@@ -63,6 +64,7 @@ export const ICON_KEYS = {
   IdCard: "id-card",
   Image: "image",
   Inbox: "inbox",
+  Info: "info",
   Languages: "languages",
   Lightbulb: "lightbulb",
   Link2: "link",
@@ -112,6 +114,7 @@ export const ICON_KEYS = {
   Trash2: "trash-2",
   Upload: "upload",
   UserRound: "user",
+  UserPlus: "user-plus",
   Users: "users",
   X: "x",
 } as const satisfies Record<string, string>;

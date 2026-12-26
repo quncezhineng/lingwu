@@ -14,7 +14,7 @@ import appJson from "../app.json";
 import { Text, TextInput } from "./app-text";
 import { pickAndUploadImage } from "./file-upload";
 import { useTranslation } from "./i18n";
-import { ArrowUpRight, MessageCircle, MessageCircleQuestion, Plus, Sparkles } from "./icons";
+import { ArrowUpRight, Info, MessageCircle, MessageCircleQuestion, Plus, X } from "./icons";
 import { Button, Card, colors, ErrorNotice, radius, Sheet, s, space, typography } from "./ui";
 import { useWorkspace } from "./workspace";
 
@@ -25,7 +25,7 @@ const APP_VERSION = appJson.expo.version;
  * 「协议与隐私」的目标地址。当前项目还没有对外发布的协议页，这里先用一个占位地址，
  * 等正式的协议页上线后替换即可（与群二维码占位图同属待替换项）。
  */
-const LEGAL_URL = "https://lingwu.app/legal";
+const LEGAL_URL = "https://lingwu.xyz/legal";
 
 /** 与后端 `createFeedbackSchema` 保持一致的字数与附图上限。 */
 const MIN_CONTENT = 10;
@@ -40,13 +40,16 @@ const FEEDBACK_CATEGORIES = [
 
 type FeedbackCategory = (typeof FEEDBACK_CATEGORIES)[number]["id"];
 
+/** 已上传的附图：`id` 用于随反馈提交，`url` 是带签名的读图地址，用于渲染缩略图。 */
+type AttachedImage = { id: string; url: string };
+
 /** 意见反馈浮层：分类 + 正文（10-500 字）+ 附图（最多 9 张）+ 联系方式。 */
 export function FeedbackSheet() {
   const { t } = useTranslation();
   const { api, close, notify } = useWorkspace();
   const [category, setCategory] = useState<FeedbackCategory>("feature");
   const [content, setContent] = useState("");
-  const [images, setImages] = useState<string[]>([]);
+  const [images, setImages] = useState<AttachedImage[]>([]);
   const [contact, setContact] = useState("");
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
@@ -54,7 +57,7 @@ export function FeedbackSheet() {
   const trimmed = content.trim();
   const canSubmit = trimmed.length >= MIN_CONTENT && busy === "";
 
-  /** 选一张图片并导入工作区，成功后只保留文件 id；达到上限时给提示而不是静默忽略。 */
+  /** 选一张图片并导入工作区，成功后记下文件 id 与签名读图地址；达到上限时给提示而不是静默忽略。 */
   const addImage = async () => {
     if (busy) return;
     if (images.length >= MAX_IMAGES) {
@@ -65,7 +68,7 @@ export function FeedbackSheet() {
     setError("");
     try {
       const artifact = await pickAndUploadImage(api);
-      if (artifact) setImages((current) => [...current, artifact.id]);
+      if (artifact) setImages((current) => [...current, { id: artifact.id, url: artifact.url }]);
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : String(failure));
     } finally {
@@ -83,7 +86,7 @@ export function FeedbackSheet() {
         {
           category,
           content: trimmed,
-          images,
+          images: images.map((image) => image.id),
           ...(contact.trim() ? { contact: contact.trim() } : {}),
         },
         "POST",
@@ -173,7 +176,7 @@ export function FeedbackSheet() {
 
         <View style={{ gap: 10 }}>
           <Text style={s.label}>{t("support.feedbackImagesLabel")}</Text>
-          <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
+          <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 12 }}>
             <Pressable
               accessibilityRole="button"
               accessibilityLabel={t("support.feedbackImagesLabel")}
@@ -200,6 +203,47 @@ export function FeedbackSheet() {
                 {images.length}/{MAX_IMAGES}
               </Text>
             </Pressable>
+            {images.map((image) => (
+              <View key={image.id} style={{ width: 72, height: 72 }}>
+                <Image
+                  accessibilityLabel={t("support.feedbackImageThumbnail")}
+                  source={{ uri: api.url(image.url) }}
+                  resizeMode="cover"
+                  style={{
+                    width: 72,
+                    height: 72,
+                    borderRadius: radius.default,
+                    borderWidth: 1,
+                    borderColor: colors.line,
+                    backgroundColor: colors.surface,
+                  }}
+                />
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={t("support.feedbackImageRemove")}
+                  hitSlop={8}
+                  onPress={() =>
+                    setImages((current) => current.filter((item) => item.id !== image.id))
+                  }
+                  style={({ pressed }) => ({
+                    position: "absolute",
+                    top: -8,
+                    right: -8,
+                    width: 22,
+                    height: 22,
+                    borderRadius: 11,
+                    alignItems: "center",
+                    justifyContent: "center",
+                    backgroundColor: colors.text,
+                    borderWidth: 2,
+                    borderColor: colors.paper,
+                    opacity: pressed ? 0.8 : 1,
+                  })}
+                >
+                  <X size={12} strokeWidth={2.4} color={colors.paper} />
+                </Pressable>
+              </View>
+            ))}
             {busy === "image" && <Text style={s.small}>{t("support.feedbackImageUploading")}</Text>}
           </View>
         </View>
@@ -326,5 +370,5 @@ export function AboutSheet() {
 export const SUPPORT_ICONS = {
   feedback: MessageCircleQuestion,
   contact: MessageCircle,
-  about: Sparkles,
+  about: Info,
 } as const;

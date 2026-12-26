@@ -48,9 +48,11 @@ import {
   ChevronDown,
   ChevronRight,
   ChevronUp,
+  CircleDollarSign,
   CircleUserRound,
   Clock3,
   Cpu,
+  Crown,
   Download,
   Edit3,
   ExternalLink,
@@ -76,6 +78,7 @@ import {
   X,
 } from "./icons";
 import { workbenchInsightView } from "./insight-view";
+import { InviteSheet } from "./invite";
 import {
   activeWatchlist,
   addSymbols,
@@ -90,6 +93,13 @@ import { markdownPreviewDocument } from "./open-html-document";
 import PdfReader from "./PdfReader";
 import { toggleSavedInsight, useSavedInsightIds } from "./saved-insights";
 import { AboutSheet, ContactSheet, FeedbackSheet, SUPPORT_ICONS } from "./settings-extras";
+import {
+  CreditsSheet,
+  formatCredits,
+  planLabelKey,
+  SubscriptionSheet,
+  useCreditSummary,
+} from "./subscription";
 import { SymbolDetailSheet } from "./symbol-detail";
 import {
   Button,
@@ -142,6 +152,9 @@ export function Details({ detail }: { detail: Detail }) {
   if (detail.type === "feedback") return <FeedbackSheet />;
   if (detail.type === "contact") return <ContactSheet />;
   if (detail.type === "about") return <AboutSheet />;
+  if (detail.type === "credits") return <CreditsSheet />;
+  if (detail.type === "subscription") return <SubscriptionSheet />;
+  if (detail.type === "invite") return <InviteSheet />;
   if (detail.type === "mail") return <MailDetail mail={detail.mail} />;
   if (detail.type === "email") return <EmailEditor draft={detail.draft} />;
   if (detail.type === "event")
@@ -211,7 +224,8 @@ function GoalDetailSheet({ goalId }: { goalId: string }) {
 }
 export function SettingsScreen() {
   const { locale, t } = useTranslation();
-  const { open, navigate, workspace } = useWorkspace();
+  const { open, navigate, workspace, api } = useWorkspace();
+  const credits = useCreditSummary(api);
   const [languageOpen, setLanguageOpen] = useState(false);
   const currentLanguage = LOCALE_LABELS[locale];
   const activeModel = workspace.runtime.model
@@ -243,43 +257,28 @@ export function SettingsScreen() {
         </Card>
       </View>
       <View style={{ gap: 8 }}>
-        <Text style={s.label}>{t("common.language")}</Text>
-        <Card style={{ padding: 0, overflow: "hidden" }}>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={t("common.currentLanguage", {
-              language: currentLanguage.english,
-            })}
-            accessibilityHint={t("common.changeLanguage")}
-            onPress={() => setLanguageOpen(true)}
-            style={({ pressed }) => [
-              s.row,
-              {
-                width: "100%",
-                gap: 14,
-                paddingHorizontal: 16,
-                paddingVertical: 13,
-                borderRadius: radius.card,
-              },
-              pressed && { backgroundColor: colors.overlay1 },
-            ]}
-          >
-            <View style={[s.iconBox, { backgroundColor: colors.surface }]}>
-              <Languages size={19} color={colors.text} />
-            </View>
-            <View style={{ flex: 1, gap: 3 }}>
-              <Text style={[s.text, { fontWeight: "500" }]}>
-                {t("details.settingsLanguageTitle")}
-              </Text>
-              <Text style={s.small}>{t("details.settingsLanguageDetail")}</Text>
-            </View>
-            <View style={[s.row, { gap: 6 }]}>
-              <Text style={{ fontSize: 12, fontWeight: "600", color: colors.text }}>
-                {currentLanguage.short}
-              </Text>
-              <ChevronRight size={15} color={colors.muted} />
-            </View>
-          </Pressable>
+        <Text style={s.label}>{t("subscription.settingsHeading")}</Text>
+        <Card style={{ paddingVertical: 6 }}>
+          <LinkRow
+            icon={CircleDollarSign}
+            title={t("subscription.creditsRow")}
+            detail={
+              credits
+                ? t("subscription.creditsRowValue", { count: formatCredits(credits.balance) })
+                : t("subscription.creditsRowDetail")
+            }
+            onPress={() => open({ type: "credits" })}
+          />
+          <LinkRow
+            icon={Crown}
+            title={t("subscription.planRow")}
+            detail={
+              credits
+                ? t("subscription.planRowValue", { plan: t(planLabelKey(credits.planId)) })
+                : t("subscription.planRowDetail")
+            }
+            onPress={() => open({ type: "subscription" })}
+          />
         </Card>
       </View>
       <View style={{ gap: 8 }}>
@@ -334,6 +333,46 @@ export function SettingsScreen() {
               open({ type: "notify-connections" });
             }}
           />
+        </Card>
+      </View>
+      <View style={{ gap: 8 }}>
+        <Text style={s.label}>{t("common.language")}</Text>
+        <Card style={{ padding: 0, overflow: "hidden" }}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={t("common.currentLanguage", {
+              language: currentLanguage.english,
+            })}
+            accessibilityHint={t("common.changeLanguage")}
+            onPress={() => setLanguageOpen(true)}
+            style={({ pressed }) => [
+              s.row,
+              {
+                width: "100%",
+                gap: 14,
+                paddingHorizontal: 16,
+                paddingVertical: 13,
+                borderRadius: radius.card,
+              },
+              pressed && { backgroundColor: colors.overlay1 },
+            ]}
+          >
+            <View style={[s.iconBox, { backgroundColor: colors.surface }]}>
+              <Languages size={19} color={colors.text} />
+            </View>
+            <View style={{ flex: 1, gap: 3 }}>
+              <Text style={[s.text, { fontWeight: "500" }]}>
+                {t("details.settingsLanguageTitle")}
+              </Text>
+              <Text style={s.small}>{t("details.settingsLanguageDetail")}</Text>
+            </View>
+            <View style={[s.row, { gap: 6 }]}>
+              <Text style={{ fontSize: 12, fontWeight: "600", color: colors.text }}>
+                {currentLanguage.short}
+              </Text>
+              <ChevronRight size={15} color={colors.muted} />
+            </View>
+          </Pressable>
         </Card>
       </View>
       <View style={{ gap: 8 }}>

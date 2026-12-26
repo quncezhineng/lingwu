@@ -166,6 +166,26 @@ export interface Config {
   agentMailAccountRatePerDay?: number;
   /** 全局停收/停发开关。 */
   agentMailKillSwitch?: boolean;
+  /** 支付宝开放平台应用 AppID；与私钥、公钥成组配置后启用支付宝支付。 */
+  alipayAppId?: string;
+  /** 支付宝应用私钥（PKCS#8，PEM 或纯 base64）。 */
+  alipayPrivateKey?: string;
+  /** 支付宝公钥（用于校验回调签名）。 */
+  alipayPublicKey?: string;
+  /** 支付宝异步通知地址；缺省按公开域名推导。 */
+  alipayNotifyUrl?: string;
+  /** 微信支付商户号；与证书序列号、商户私钥、APIv3 密钥成组配置后启用微信支付。 */
+  wechatPayMchId?: string;
+  /** 微信支付 API 证书序列号。 */
+  wechatPaySerialNo?: string;
+  /** 微信支付商户私钥（PKCS#8，PEM 或纯 base64）。 */
+  wechatPayPrivateKey?: string;
+  /** 微信支付 APIv3 密钥（32 位），用于回调报文解密。 */
+  wechatPayApiV3Key?: string;
+  /** 微信支付平台证书公钥，用于校验回调签名。 */
+  wechatPayPlatformPublicKey?: string;
+  /** 微信支付回调地址；缺省按公开域名推导。 */
+  wechatPayNotifyUrl?: string;
 }
 
 /** 单聊长对话压缩的默认阈值：超过即触发。 */
@@ -326,6 +346,34 @@ export function readConfig(): Config {
     throw new Error(
       "SESSION_SIGNING_KEY must be at least 32 characters; generate one with `openssl rand -base64 32`",
     );
+  // 支付渠道同样遵循「成组配置、缺一即报错」的约定：入口不该因为半套配置而悄悄出现或消失。
+  const alipayAppId = process.env.ALIPAY_APP_ID?.trim();
+  const alipayPrivateKey = process.env.ALIPAY_PRIVATE_KEY?.trim();
+  const alipayPublicKey = process.env.ALIPAY_PUBLIC_KEY?.trim();
+  const alipayParts = [alipayAppId, alipayPrivateKey, alipayPublicKey];
+  if (alipayParts.some(Boolean) && !alipayParts.every(Boolean))
+    throw new Error(
+      "ALIPAY_APP_ID, ALIPAY_PRIVATE_KEY and ALIPAY_PUBLIC_KEY must be configured together",
+    );
+  const wechatPayMchId = process.env.WECHAT_PAY_MCH_ID?.trim();
+  const wechatPaySerialNo = process.env.WECHAT_PAY_SERIAL_NO?.trim();
+  const wechatPayPrivateKey = process.env.WECHAT_PAY_PRIVATE_KEY?.trim();
+  const wechatPayApiV3Key = process.env.WECHAT_PAY_API_V3_KEY?.trim();
+  const wechatPayPlatformPublicKey = process.env.WECHAT_PAY_PLATFORM_PUBLIC_KEY?.trim();
+  const wechatPayParts = [
+    wechatPayMchId,
+    wechatPaySerialNo,
+    wechatPayPrivateKey,
+    wechatPayApiV3Key,
+    wechatPayPlatformPublicKey,
+  ];
+  if (wechatPayParts.some(Boolean) && !wechatPayParts.every(Boolean))
+    throw new Error(
+      "WECHAT_PAY_MCH_ID, WECHAT_PAY_SERIAL_NO, WECHAT_PAY_PRIVATE_KEY, " +
+        "WECHAT_PAY_API_V3_KEY and WECHAT_PAY_PLATFORM_PUBLIC_KEY must be configured together",
+    );
+  if (wechatPayApiV3Key && wechatPayApiV3Key.length !== 32)
+    throw new Error("WECHAT_PAY_API_V3_KEY must be exactly 32 characters");
   const config: Config = {
     mode,
     port,
@@ -430,6 +478,18 @@ export function readConfig(): Config {
       positiveInt(process.env.AGENT_MAIL_ACCOUNT_RATE_PER_DAY, "AGENT_MAIL_ACCOUNT_RATE_PER_DAY") ??
       defaultAgentMailAccountRatePerDay,
     agentMailKillSwitch: process.env.AGENT_MAIL_KILL_SWITCH === "true",
+    alipayAppId: alipayAppId || undefined,
+    alipayPrivateKey: alipayPrivateKey || undefined,
+    alipayPublicKey: alipayPublicKey || undefined,
+    alipayNotifyUrl:
+      process.env.ALIPAY_NOTIFY_URL?.trim() || `${publicUrl}/api/billing/alipay/notify`,
+    wechatPayMchId: wechatPayMchId || undefined,
+    wechatPaySerialNo: wechatPaySerialNo || undefined,
+    wechatPayPrivateKey: wechatPayPrivateKey || undefined,
+    wechatPayApiV3Key: wechatPayApiV3Key || undefined,
+    wechatPayPlatformPublicKey: wechatPayPlatformPublicKey || undefined,
+    wechatPayNotifyUrl:
+      process.env.WECHAT_PAY_NOTIFY_URL?.trim() || `${publicUrl}/api/billing/wechat/notify`,
   };
   if (mode === "live" && !config.encryptionKey)
     throw new Error("Live mode requires TOKEN_ENCRYPTION_KEY (32-byte base64)");

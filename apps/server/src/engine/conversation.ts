@@ -35,6 +35,7 @@ import {
   invokeConnection,
   selectedConnectorGuidance,
 } from "../connectors/service.ts";
+import { CreditsService } from "../credits.ts";
 import { createJevAdapter, type JevAdapter } from "../jev/adapter.ts";
 import { JevService } from "../jev/service.ts";
 import { presentChoicesTool } from "../jev/tools.ts";
@@ -91,6 +92,7 @@ import { readSkillFile } from "./skill-files.ts";
 import { loadSkillPolicy, type SkillPolicy } from "./skill-policy.ts";
 import type { ConversationStream } from "./stream.ts";
 import { completeText, tanstackAgent } from "./tanstack-agent.ts";
+import { estimateTokens } from "./token-estimate.ts";
 
 /** 技能清单简介的字数上限（设计 §9.3 第 5 步的基线档）。 */
 const SKILL_DESCRIPTION_LIMIT = 180;
@@ -109,6 +111,24 @@ export function formatQuoteToolResult(quotes: BatchQuoteItem[]): {
 function clipCalendarText(text: string, limit: number) {
   const clipped = text.slice(0, limit);
   return text.length > limit && /[\uD800-\uDBFF]$/.test(clipped) ? clipped.slice(0, -1) : clipped;
+}
+
+/**
+ * 提取一条消息的纯文本，供积分计量估算 token 数。
+ * AG-UI 的 `content` 可能是字符串，也可能是 `{ type: "text", text }` 的多段数组。
+ */
+function messageTextOf(message: { content?: unknown }): string {
+  const content = message.content;
+  if (typeof content === "string") return content;
+  if (Array.isArray(content))
+    return content
+      .map((part) =>
+        part && typeof part === "object" && typeof (part as { text?: unknown }).text === "string"
+          ? (part as { text: string }).text
+          : "",
+      )
+      .join("");
+  return "";
 }
 
 /**
@@ -135,6 +155,8 @@ export class ConversationAgent extends AbstractAgent {
   private activeThreadId: string | undefined;
   /** 本轮已经回过执的任务 id，避免同一任务重复刷气泡。 */
   private receipted = new Set<string>();
+  /** 积分扣减服务：懒加载，避免在 Agent 构造期把积分依赖带进每个克隆。 */
+  private credits?: CreditsService;
   constructor(
     private readonly config: Config,
     private readonly service: AgentService,
@@ -1161,6 +1183,23 @@ export class ConversationAgent extends AbstractAgent {
                 // 失败只丢本轮沉淀，不打断这一轮对话；示例后端 model 未解析，跳过）。
                 if (model) {
                   void this.settleConversationMemories(model, input.threadId, latestText, reply);
+                  // 内置模型按 token 用量扣积分：估算「本轮输入 + 回复」的 token 数；
+                  // 用户自配模型（自带 Key）不计量。扣分失败只记日志，绝不打断这一轮回复。
+                  if (model.source === "server" && !model.connection) {
+                    const inputTokens = input.messages.reduce(
+                      (sum, message) => sum + estimateTokens(messageTextOf(message)),
+                      0,
+                    );
+                    const tokens = inputTokens + estimateTokens(reply);
+                    this.credits ??= new CreditsService(this.service.db);
+                    void this.credits
+                      .consume(this.owner, {
+                        tokens,
+                        model: model.model,
+                        threadId: input.threadId,
+                      })
+                      .catch((error) => backgroundFailure("credits.consume", error));
+                  }
                 }
               }
             },

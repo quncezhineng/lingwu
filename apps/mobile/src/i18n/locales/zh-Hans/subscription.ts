@@ -1,0 +1,120 @@
+import type { Dictionary } from "../../types";
+
+/**
+ * 简体中文的订阅与积分文案（命名空间：subscription）。
+ * 与英文包逐 key 一一对应（由 `satisfies Dictionary` 保证）。
+ */
+const subscription = {
+  // —— 设置页入口行 ——
+  "subscription.settingsHeading": "订阅",
+  "subscription.creditsRow": "积分",
+  "subscription.creditsRowDetail": "查看余额、分桶与消耗明细。",
+  "subscription.creditsRowValue": "剩余 {count} 积分",
+  "subscription.planRow": "套餐订阅",
+  "subscription.planRowDetail": "管理套餐、加量包与订单。",
+  "subscription.planRowValue": "{plan}",
+
+  // —— 套餐名称 ——
+  "subscription.planFree": "免费版",
+  "subscription.planPro": "专业版",
+  "subscription.planMax": "旗舰版",
+
+  // —— 积分管理 ——
+  "subscription.creditsTitle": "积分管理",
+  "subscription.creditsSubtitle": "灵悟内置模型按 token 用量消耗积分；你自己填写的模型密钥不计费。",
+  "subscription.balanceLabel": "剩余积分",
+  "subscription.topupAction": "充值",
+  "subscription.updatedAt": "更新于 {time}",
+  "subscription.bucketPlan": "套餐积分",
+  "subscription.bucketFree": "免费积分",
+  "subscription.bucketBonus": "加量包积分",
+  "subscription.noCredits": "暂无可用积分",
+  "subscription.freeExpires": "剩余积分将于 {date} 过期",
+  "subscription.creditsNote":
+    "套餐积分仅展示当前周期可用额度。积分在各功能间共享使用，任务运行过程中即时消耗，数据更新可能有延迟。",
+  "subscription.rangeToday": "今天",
+  "subscription.range7": "7 天",
+  "subscription.range30": "30 天",
+  "subscription.showingRange": "{from} 至 {to}",
+  "subscription.ledgerDetail": "明细",
+  "subscription.ledgerType": "类型",
+  "subscription.ledgerDate": "日期",
+  "subscription.ledgerAmount": "积分",
+  "subscription.ledgerEmptyTitle": "暂无已入账消耗",
+  "subscription.ledgerEmptyDetail": "积分发放与消耗发生后会显示在这里。",
+  "subscription.ledgerSignup": "注册赠送",
+  "subscription.ledgerPlanGrant": "套餐发放",
+  "subscription.ledgerTopup": "加量包",
+  "subscription.ledgerConsume": "模型消耗",
+  "subscription.ledgerExpire": "已过期",
+  "subscription.ledgerInvite": "邀请奖励",
+
+  // —— 套餐订阅 ——
+  "subscription.title": "套餐订阅",
+  "subscription.subtitle": "管理套餐、加量包与订单。",
+  "subscription.currentPlan": "当前套餐：{plan}",
+  "subscription.currentPlanFree": "免费体验套餐",
+  "subscription.currentPlanActive": "生效中",
+  "subscription.planRenewsOn": "当前周期至 {date}",
+  "subscription.upgrade": "升级",
+  "subscription.hidePlans": "收起套餐",
+  "subscription.myOrders": "我的订单",
+  "subscription.orderDate": "日期",
+  "subscription.orderStatus": "状态",
+  "subscription.orderDescription": "描述",
+  "subscription.orderAmount": "金额",
+  "subscription.ordersEmptyTitle": "暂无内容",
+  "subscription.ordersEmptyDetail": "套餐与加量包订单会显示在这里。",
+  "subscription.orderPending": "待支付",
+  "subscription.orderPaid": "已支付",
+  "subscription.orderFailed": "已失败",
+  "subscription.orderClosed": "已关闭",
+  "subscription.orderPlan": "{plan} 套餐 · {cycle}",
+  "subscription.orderTopup": "{count} 积分加量包",
+  "subscription.cycleMonthly": "按月",
+  "subscription.cycleYearly": "按年",
+  "subscription.refresh": "刷新",
+
+  // —— 选择套餐与支付 ——
+  "subscription.choosePlan": "选择套餐",
+  "subscription.monthly": "按月",
+  "subscription.yearly": "按年",
+  "subscription.yearlyHint": "按年付费立省 17%。",
+  "subscription.perMonth": "每月",
+  "subscription.perYear": "每年",
+  "subscription.planCredits": "每月 {count} 积分",
+  "subscription.currentBadge": "当前套餐",
+  "subscription.payWith": "支付方式",
+  "subscription.payAlipay": "支付宝",
+  "subscription.payWechat": "微信支付",
+  "subscription.payNow": "去支付",
+  "subscription.scanToPay": "扫码或打开支付链接完成付款。",
+  "subscription.openPayLink": "打开支付链接",
+  "subscription.orderCreated": "订单已创建，完成支付后立即生效。",
+  "subscription.channelUnavailable": "支付暂未开放，请稍后再试。",
+  "subscription.topupTitle": "加量包",
+  "subscription.buy": "购买",
+  "subscription.topupCredits": "{count} 积分",
+  "subscription.balanceAfter": "当前余额：{count}",
+
+  // —— 邀请好友 ——
+  "subscription.inviteRow": "邀请好友",
+  "subscription.inviteRowDetail": "好友注册即可获得 {count} 积分",
+  "subscription.inviteTitle": "邀请好友",
+  "subscription.inviteSubtitle":
+    "把邀请链接发给好友，好友注册成为灵悟用户后，你将获得 {count} 积分。",
+  "subscription.inviteCodeLabel": "邀请码",
+  "subscription.inviteLinkLabel": "邀请链接",
+  "subscription.inviteCopyCode": "复制邀请码",
+  "subscription.inviteCopyLink": "复制链接",
+  "subscription.inviteShare": "分享链接",
+  "subscription.inviteCopied": "已复制",
+  "subscription.inviteCopyFailed": "复制失败，请手动复制。",
+  "subscription.inviteStatInvited": "已邀请好友",
+  "subscription.inviteStatCredits": "累计获得积分",
+  "subscription.inviteStatsEmpty": "还没有邀请记录，分享链接邀请好友吧。",
+  "subscription.inviteRule": "好友须为首次注册的新用户；自己邀请自己不计入。",
+  "subscription.inviteError": "邀请信息加载失败，请稍后再试。",
+} satisfies Dictionary;
+
+export default subscription;

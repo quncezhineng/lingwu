@@ -18,6 +18,7 @@ import research from "./research";
 import screens from "./screens";
 import search from "./search";
 import status from "./status";
+import subscription from "./subscription";
 import support from "./support";
 import threads from "./threads";
 import tools from "./tools";
@@ -37,6 +38,7 @@ export const zhHans = {
   ...screens,
   ...status,
   ...support,
+  ...subscription,
   ...details,
   ...markets,
   ...research,

@@ -486,12 +486,15 @@ export class AgentService {
       this.refreshing = false;
     }
   }
-  async ensure(owner: string) {
-    await this.db.insertIfAbsent(owner, "agent-settings", {
+  async ensure(owner: string): Promise<boolean> {
+    const created = await this.db.insertIfAbsent(owner, "agent-settings", {
       id: "identity",
       name: defaultAgentName,
       tone: "warm",
     });
+    // 返回是否为「首次建档」：调用方（openWorkspace）据此判定注册时刻，
+    // 只在真正新建工作区时触发一次性副作用（如邀请归因发奖）。
+    return created !== null;
   }
   async snapshot(owner: string): Promise<AgentWorkspace> {
     await this.ensure(owner);

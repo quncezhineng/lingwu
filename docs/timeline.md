@@ -9836,7 +9836,7 @@ Render 构建在 `tsc -p tsconfig.build.json` 阶段失败：`apps/server/src/ag
 
 **注意事项**
 
-- 两处占位待替换：群二维码图片（`assets/wechat-group-qr.png`）与「协议与隐私」链接目标（`settings-extras.tsx` 里的 `LEGAL_URL`，当前为 `https://lingwu.app/legal`）。
+- 两处占位待替换：群二维码图片（`assets/wechat-group-qr.png`）与「协议与隐私」链接目标（`settings-extras.tsx` 里的 `LEGAL_URL`，当前为 `https://lingwu.xyz/legal`）。
 - 附图只随反馈保存文件 id 引用，图片本体由统一文件导入接口托管；反馈目前无用户可见的历史列表。
 
 ### 2026-12-25 · 助手回复下方的「追问建议」
@@ -9873,4 +9873,103 @@ Render 构建在 `tsc -p tsconfig.build.json` 阶段失败：`apps/server/src/ag
 
 - 频道对话 [channel-chat.tsx](../apps/mobile/src/channel-chat.tsx) 已同步：接入 `FollowUpSuggestions` 只挂在最新一条成员回复下，点击填入频道输入框（本地 `draft`）。
 - 模型未配置时接口静默返回空数组，界面不展示建议——属预期降级，不影响对话主链路。
+
+### 2026-12-26 · 头像菜单新增「邀请好友」：邀请码 + 归因发奖
+
+**背景**
+
+头像菜单（`account-menu`）需在「套餐订阅」与「语言」之间新增「邀请」入口：点击为用户生成邀请码，好友经该邀请码对应的网站链接进入并**首次注册**为灵悟用户后，邀请者获得 **500 积分**。需求原话：「在这个弹窗内，新增"邀请"功能，位于"套餐订阅"与"语言"中间。点击该功能后，可为每个用户生成一个邀请码。其他用户通过该邀请码对应的网站链接进入并注册为"灵悟"用户后，邀请者将获得 500 积分。」规则详见 [PRD-灵悟-会员与积分体系](PRD-灵悟-会员与积分体系.md) §4.7。
+
+**决策（经与用户确认）**
+
+- 奖励生效范围：**全部注册方式**（邮箱验证码 / 手机 / 微信 / Apple）。
+- 邀请弹窗除邀请码与邀请链接外，另**显示邀请统计**（已邀请 N 位好友 / 累计获得 N 积分）。
+- **不设奖励上限**；默认**禁止自己邀请自己**。
+
+**处理**
+
+- 后端
+  - [invite.ts](../apps/server/src/invite.ts)：新增 `InviteService`。复用 `Store` 的 `system` 命名空间、三个 kind——`invite-codes`（码 → 邀请人，id = 码）、`invite-owners`（邀请人 → 码，id = owner）、`invite-claims`（归因去重，id = 被邀请人 owner）。邀请码 8 位、字母表去易混字符（`ABCDEFGHJKLMNPQRSTUVWXYZ23456789`）。生成**幂等**：以「邀请人 → 码」反向索引保证同一用户永远拿到同一码，并发下回读对方已建码。邀请链接 `{baseUrl}/?invite={code}`，`baseUrl` 取 `config.webUrl ?? config.publicUrl` 并去尾部斜杠。`view(owner)` 返回码 / 链接 / 奖励额 / 已邀请数 / 累计积分；`resolveInviter(code)` 反查（大小写不敏感、去空格容错）；`claim(inviterId, inviteeOwner)` 归因并返回 `{ granted, reason }`（`duplicate` / `self` / `invalid`）。常量 `INVITE_REWARD_CREDITS = 500`。
+  - [credits.ts](../apps/server/src/credits.ts)：`LedgerType` 新增 `"invite"`，`grant()` 的 `type` 收窄同步放宽，允许以 `type: "invite"` 记账。
+  - [app.ts](../apps/server/src/app.ts)：新增 `GET /api/invite`（返回 `InviteService.view`）。各注册入口（`POST /api/auth/signup`、`/otp/verify`、`/phone/verify`、`/wechat/login`、`/wechat/callback`、`/apple/verify`）接受可选 `invite` 字段，透传给 `openWorkspace(owner, inviteCode?)`；`openWorkspace` 内以 **`agent.ensure` 的「首次建档」信号**（`created !== null`）判定新注册并调用 `inviteService.claim`，成功后 `creditsService.grant(inviterId, { type: "invite", bucket: "free", amount: 500 })`，发奖失败只记后台日志、不阻断注册。
+  - [engine/service.ts](../apps/server/src/engine/service.ts)：`AgentService.ensure(owner)` 改为返回 `Promise<boolean>`（`insertIfAbsent` 建身份档，`created !== null` 即首次建档），作为**跨全部注册入口统一的「新账号」信号**，避免依赖各入口各自的 `created` 标记。
+  - [wechat-auth.ts](../apps/server/src/wechat-auth.ts)：`authorizeUrl` 增加 `invite` 入参并入一次性 state 落库，`callback` 取出 inviteCode 一并透传。
+- 前端
+  - [invite.tsx](../apps/mobile/src/invite.tsx)：新增 `InviteSheet`——`GET /api/invite` 取码 / 链接 / 奖励 / 统计；邀请码卡（大号 `selectable` + 复制）、邀请链接卡（复制 / 分享，复用 `copyText` / `shareText`）、统计卡（已邀请 N 位好友 / 累计获得 N 积分，无记录给引导文案）、规则说明。
+  - [workspace.tsx](../apps/mobile/src/workspace.tsx)：`Detail` 联合新增 `{ type: "invite" }`；[details.tsx](../apps/mobile/src/details.tsx)：`Details` 分发器新增 `invite` 分支。
+  - [agent-product.tsx](../apps/mobile/src/agent-product.tsx)：`AccountMenu` 在「套餐订阅」（`Crown`）与「语言」（`LanguageMenuRow`）之间插入「邀请」行（`UserPlus` 图标），点击 `open({ type: "invite" })`。
+  - [App.tsx](../apps/mobile/App.tsx)：新增 `readInviteCode()` 从地址栏读 `?invite=CODE`（仅网页端），注册 / 登录各路径（`verifyOtp` / `phoneVerify` / `appleVerify` / `wechatAuthorizeUrl`）透传；[api.ts](../apps/mobile/src/api.ts)：`wechatMiniLogin` / `wechatAuthorizeUrl` / `appleVerify` / `verifyOtp` / `phoneVerify` 五个函数增加可选 `invite` 参数。
+  - [icons/project.ts](../apps/mobile/src/icons/project.ts) 新增 `user-plus` 几何（`keys.ts` / `index.tsx` 同步 `UserPlus`）；i18n `subscription` 命名空间新增邀请相关 key（`inviteTitle` / `inviteSubtitle` / `inviteRow` / `inviteRowDetail` / `inviteRule` / `inviteCopied` / `inviteCopyFailed` / `inviteError` / `inviteStatInvited` / `inviteStatCredits` 等），`ledgerTypeKey` 对 `invite` 返回 `subscription.ledgerInvite`。
+
+**验证**
+
+- 新增 [invite.test.ts](../tests/invite.test.ts)：覆盖邀请码幂等且跨用户不重复（含码格式 `^[A-HJ-NP-Z2-9]{8}$`）、按码反查与大小写/空格容错、`view` 字段与初始统计、链接基址去尾斜杠、好友首次注册归因后邀请人 +500 并记 `invite` 流水、同一被邀请人重复回调不重复发奖（`duplicate`）、自己邀请自己不发奖（`self`）、无效码不发奖（`invalid`）、小写码可归因、多好友分别归因统计累加，共 **10 tests**。
+- `pnpm test`：**1730/1730** 通过（原 1720 + 新增 10）。
+- `pnpm --dir apps/mobile typecheck` 通过；`biome check` 对本次 8 个改动文件无告警。
+
+**注意事项**
+
+- 归因以「首次建档」为信号（而非各入口的 `created`），可正确区分「老用户再次登录」与「新用户首次注册」；微信网页授权场景下 inviteCode 经一次性 state 落库并在 callback 回传，避免丢失。
+- 幂等与防自邀双保险：`insertIfAbsent(system, invite-claims, { id: inviteeOwner })` 去重、`inviterId === inviteeOwner` 直接跳过。
+- 发奖走 `CreditsService.grant`，失败只记后台日志、绝不打断注册主链路（与既有「使用计数」容错哲学一致）。
+- 邀请码惰性生成、此后固定；浮层打开时才请求接口，未展开入口不触发网络请求。
+
+### 2026-12-26 · 设置页新增「订阅」板块：积分与套餐订阅（会员体系）
+
+**背景**
+
+设置页需要一套会员体系，用户可在「模型」与「工作区」之间进入「积分」与「套餐订阅」。需求：新用户注册赠 1000 积分；设计合适的套餐体系；积分与「灵悟内置模型」的 token 用量挂钩。原型参考竞品的「积分管理 / 套餐订阅」两页。详见 [PRD-灵悟-会员与积分体系](PRD-灵悟-会员与积分体系.md)。
+
+**决策（经与用户确认）**
+
+- 接入**真实支付**（非占位）；渠道 = **支付宝 + 微信支付**。
+- 换算口径：**1 积分 = 1,000 tokens**。
+- 计费范围：**仅灵悟内置模型**（`source === "server" && !connection`）；用户自配模型密钥不扣分。
+
+**处理**
+
+- 后端
+  - [credits.ts](../apps/server/src/credits.ts)：`CreditsService`（`ensureAccount` 用 `insertIfAbsent` 幂等发注册赠送、`summary`、`grant`、`consume`、`listLedger`、`applyChange` 用 `rev` + `compareAndSwap` 重试）与 `BillingService`（`getSubscription`、`listOrders`、`createOrder`、`findOrderByTradeNo`、`markPaid` 幂等发放）。目录常量 `PLANS`（Free/Pro/Max）、`TOPUPS`（加量包）、`TOKENS_PER_CREDIT = 1000`、`SIGNUP_BONUS_CREDITS = 1000`。路由：`GET /api/credits`、`GET /api/credits/ledger`、`GET /api/subscription`、`GET /api/orders`、`POST /api/orders`。
+  - [payments.ts](../apps/server/src/payments.ts)：`AlipayProvider`（`alipay.trade.page.pay`，返回 `mode: "url"`）与 `WechatProvider`（Native，返回 `mode: "qrcode"` + `code_url`），`paymentNotifyRoutes` 验签并按 `outTradeNo` 幂等结算；零第三方依赖，只用 `node:crypto` + `fetch`。
+  - [config.ts](../apps/server/src/config.ts)：新增支付相关环境变量（含微信 `WECHAT_PAY_PLATFORM_PUBLIC_KEY`）并成组校验；[app.ts](../apps/server/src/app.ts)：回调路由挂鉴权中间件**之前**，业务路由挂之后；[engine/conversation.ts](../apps/server/src/engine/conversation.ts)：内置模型对话结束后按 token 估算扣分（懒加载，失败不阻塞对话）。
+- 前端
+  - [subscription.tsx](../apps/mobile/src/subscription.tsx)：新增 `CreditsSheet`（余额主卡 + 三分桶 + 今天/7天/30天筛选 + 明细表）、`SubscriptionSheet`（当前套餐卡 + 升级选择 + 加量包 + 我的订单 + 支付步骤页）、`useCreditSummary` 与 `formatCredits` / `planLabelKey`。
+  - [workspace.tsx](../apps/mobile/src/workspace.tsx)：`Detail` 联合新增 `credits` / `subscription`；[details.tsx](../apps/mobile/src/details.tsx)：`Details` 分发器新增两分支，`SettingsScreen` 在「模型」与「工作区」之间插入「订阅」分组（积分 / 套餐订阅两行，入口行文案接 `useCreditSummary` 显示余额与套餐）。
+  - i18n 新增命名空间 `subscription`（[en](../apps/mobile/src/i18n/locales/en/subscription.ts) / [zh-Hans](../apps/mobile/src/i18n/locales/zh-Hans/subscription.ts)）并在两侧 `index.ts` 展开；[icons/project.ts](../apps/mobile/src/icons/project.ts) 新增 `crown` 几何（`keys.ts` / `index.tsx` 同步 `Crown`）。移动端未引入二维码库，微信 `qrcode` 模式降级为展示 `code_url` 文本 + 「打开支付链接」。
+  - [agent-product.tsx](../apps/mobile/src/agent-product.tsx)：头像菜单（`testID="account-menu"`，`AccountMenu`）在「设置」与「退出登录」之间新增两个快捷入口——「积分余量」（`CircleDollarSign`，副标题显示 `useCreditSummary` 的余额）与「套餐订阅」（`Crown`，副标题显示当前套餐名），点击分别 `open({ type: "credits" })` / `open({ type: "subscription" })`；`AccountMenu` 内部自行 `useWorkspace()` 取 `open` + `api`，避免改动两处调用点。菜单为条件挂载，未展开时不触发积分请求。
+
+**验证**
+
+- 新增 [credits.test.ts](../tests/credits.test.ts)：覆盖换算取整（`tokensToCredits`）、注册赠送幂等（含并发首访只发一次）、消耗「套餐 → 免费 → 加量包」分桶顺序与透支为负、`markPaid` 幂等与分桶归属（plan → plan 桶并写订阅 / topup → bonus 桶）、订单主键 = 商户订单号可跨 owner 反查、`createPaymentProviders` 成组装配、支付宝建单 URL 与回调验签/状态/金额、微信建单二维码内容与回调验签/时间戳 5 分钟窗口、支付回调路由端到端幂等发放与渠道未装配 503，共 **15 tests**，密钥在测试内用 `node:crypto` 现场生成、零外部依赖。
+- `pnpm test`：**1720/1720** 通过（原 1705 + 新增 15，含 `apps/mobile/test/i18n.test.ts`、`icons.test.ts`）。
+- `pnpm --dir apps/mobile typecheck` 通过；`biome check` 对本次改动文件无告警。根仓 `tsc --noEmit` 在 `demo/entry.ts`、`engine/stream*.ts`、`apps/worker` 及若干历史测试上存在**既有**（非本次引入）的 DOM/Node 类型库冲突报错，本次新增的 `tests/credits.test.ts` 零报错。
+- 头像菜单快捷入口为纯前端接线（复用已存在的 `subscription` i18n key 与 `useCreditSummary`），`pnpm --dir apps/mobile typecheck` 与 `biome check apps/mobile/src/agent-product.tsx` 均通过；`pnpm test` 仍 **1720/1720**。
+
+**注意事项**
+
+- 微信前端当前为「链接 + `code_url` 文本」（已与用户确认，先用链接方案；后续若引入二维码库可改为图形渲染）。套餐体系（Free/Pro ¥39/Max ¥99 + 加量包 + 年付 8.3 折）已获用户确认采纳。
+- 余额不足目前只「如实记负」，硬拦截与升级引导列在 PRD 的 Backlog。
+- 支付渠道需在部署环境配置变量后才可用，未配置时 `POST /api/orders` 返回 503，前端提示「支付暂未开放」。
+
+### 2026-12-26 · 订阅与反馈的界面细化（明细列宽 / 反馈附图缩略图）
+
+**背景**
+
+两处体验细节：一是积分明细表的「明细」列偏窄，描述文案被截断；二是意见反馈页上传图片后只有张数计数，看不到已传图片，容易重复选图或选错图。
+
+**处理**
+
+- [subscription.tsx](../apps/mobile/src/subscription.tsx)：积分明细表（表头与数据行同步）把「明细」列 `flex: 3 → 7`，在总份数不变的前提下加宽该列，「类型 / 日期 / 金额」按比例右移，描述可显示更多内容。
+- [settings-extras.tsx](../apps/mobile/src/settings-extras.tsx)：`FeedbackSheet` 的附图状态由 `string[]`（仅文件 id）改为 `{ id, url }[]`，提交时仍只上报 id 列表；附图区改为可换行的缩略图行，选择按钮之后按顺序渲染 72×72 缩略图（`resizeMode="cover"`），图片地址用上传响应里的带签名 `url` 经 `api.url()` 补全。每张缩略图右上角带一个「移除」圆钮，点击即从附图列表中摘掉该图（计数随之更新，无需重新选图）。
+- i18n（[en](../apps/mobile/src/i18n/locales/en/support.ts) / [zh-Hans](../apps/mobile/src/i18n/locales/zh-Hans/support.ts)）：新增 `support.feedbackImageThumbnail`（缩略图无障碍标签）与 `support.feedbackImageRemove`（移除按钮无障碍标签），双语一致。
+
+**验证**
+
+- `pnpm --dir apps/mobile typecheck` 通过；`biome check` 对本次改动文件无告警（`settings-extras.tsx` 已按 formatter 重排）。
+- `pnpm test` 全绿（0 fail，含 `apps/mobile/test/i18n.test.ts` 的双语一致性校验）。
+
+**注意事项**
+
+- 移除仅摘掉前端引用，已上传的文件仍留在「文件」列表里，未做物理删除。
+- 缩略图用的是上传时签发的签名地址，长时停留后签名可能过期而显示失败，重开浮层重新选择即可。
 

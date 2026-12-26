@@ -121,6 +121,17 @@ const titles: Partial<Record<Section, { titleKey: TranslationKey; subtitleKey: T
     files: { titleKey: "app.titleFiles", subtitleKey: "app.subtitleFiles" },
   };
 
+/**
+ * 从地址栏读取邀请码（`?invite=CODE`），仅在网页端有效。
+ * 好友经邀请链接进入时地址栏会带上它，登录 / 注册请求透传给服务端，
+ * 由服务端在「首次建档」时给邀请人发奖（见 apps/server/src/invite.ts）。
+ */
+function readInviteCode(): string | undefined {
+  if (typeof window === "undefined") return undefined;
+  const code = new URLSearchParams(window.location.search).get("invite");
+  return code?.trim() || undefined;
+}
+
 /** 应用入口：先挂载语言上下文，保证包含登录页在内的所有界面都可被翻译。 */
 export default function App() {
   useEffect(() => {
@@ -279,6 +290,8 @@ function Root() {
   const [sendingCode, setSendingCode] = useState(false);
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState("");
+  /** 邀请码：从地址栏 `?invite=` 读取一次，注册时透传给服务端用于给邀请人发奖。 */
+  const [inviteCode] = useState(readInviteCode);
   /** 本部署开放的第三方登录入口，由 /api/auth/config 返回后决定渲染哪些按钮。 */
   const [providers, setProviders] = useState({
     wechatWebLogin: false,
@@ -330,15 +343,15 @@ function Root() {
     try {
       const session =
         loginMethod === "phone"
-          ? await phoneVerify({ phone, code })
-          : await verifyOtp({ email, code });
+          ? await phoneVerify({ phone, code, ...(inviteCode ? { invite: inviteCode } : {}) })
+          : await verifyOtp({ email, code, ...(inviteCode ? { invite: inviteCode } : {}) });
       applySession(session.token);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
       setBusy(false);
     }
-  }, [loginMethod, phone, email, code, applySession]);
+  }, [loginMethod, phone, email, code, inviteCode, applySession]);
   /** Sign in with Apple：iOS 端唤起系统授权面板，拿到 identityToken 后交给服务端验签。 */
   const signInWithApple = useCallback(async () => {
     setBusy(true);
@@ -352,7 +365,7 @@ function Root() {
       });
       if (!credential.identityToken)
         throw new Error("Apple did not return an identity token. Try again.");
-      const session = await appleVerify(credential.identityToken);
+      const session = await appleVerify(credential.identityToken, inviteCode);
       applySession(session.token);
     } catch (e) {
       // 用户在系统面板点了取消：不是错误，静默返回即可。
@@ -361,7 +374,7 @@ function Root() {
     } finally {
       setBusy(false);
     }
-  }, [applySession]);
+  }, [applySession, inviteCode]);
   /**
    * 微信扫码 / 公众号 H5 授权登录：向服务端换取授权地址后整页跳转，
    * 授权完成由服务端回调把令牌写进地址片段再跳回本站（仅网页端支持）。
@@ -371,14 +384,14 @@ function Root() {
     setError("");
     try {
       const redirect = `${window.location.origin}/`;
-      const { url } = await wechatAuthorizeUrl("web", redirect);
+      const { url } = await wechatAuthorizeUrl("web", redirect, inviteCode);
       // 交给浏览器完成跳转，本页不再需要回到交互状态。
       window.location.assign(url);
     } catch (e) {
       setBusy(false);
       setError(e instanceof Error ? e.message : String(e));
     }
-  }, []);
+  }, [inviteCode]);
   useEffect(() => {
     let cancelled = false;
     void (async () => {

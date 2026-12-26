@@ -56,7 +56,9 @@ import {
   Check,
   ChevronLeft,
   ChevronRight,
+  CircleDollarSign,
   CircleUserRound,
+  Crown,
   Languages,
   LogOut,
   MessageCircle,
@@ -65,6 +67,7 @@ import {
   Search,
   Settings2,
   Trash2,
+  UserPlus,
   X,
 } from "./icons";
 import { IdeasOverlay } from "./ideas-overlay";
@@ -78,6 +81,7 @@ import { delegatedSectionTitle } from "./plan-card";
 import { PreferencesScreen } from "./preferences-screen";
 import { BrowserScreen, CalendarScreen, FilesScreen, MailScreen, TodayScreen } from "./screens";
 import { GlobalSearchSheet } from "./search-sheet";
+import { formatCredits, planLabelKey, useCreditSummary } from "./subscription";
 import { TaskHubScreen } from "./task-hub";
 import { breakpoints } from "./theme";
 import { Toast, type ToastState } from "./toast";
@@ -938,6 +942,8 @@ function AccountMenu({
   onSignOut: () => void;
 }) {
   const { t } = useTranslation();
+  const { open, api } = useWorkspace();
+  const credits = useCreditSummary(api);
   const { width } = useWindowDimensions();
   const menuWidth = Math.min(compact ? 300 : 286, width - 32);
   return (
@@ -999,6 +1005,37 @@ function AccountMenu({
             icon={CircleUserRound}
             title={t("app.profileDetails")}
             onPress={onProfile}
+          />
+          <AccountMenuRow
+            icon={CircleDollarSign}
+            title={t("subscription.creditsRow")}
+            detail={
+              credits
+                ? t("subscription.creditsRowValue", { count: formatCredits(credits.balance) })
+                : undefined
+            }
+            onPress={() => {
+              onClose();
+              open({ type: "credits" });
+            }}
+          />
+          <AccountMenuRow
+            icon={Crown}
+            title={t("subscription.planRow")}
+            detail={credits ? t(planLabelKey(credits.planId)) : undefined}
+            onPress={() => {
+              onClose();
+              open({ type: "subscription" });
+            }}
+          />
+          <AccountMenuRow
+            icon={UserPlus}
+            title={t("subscription.inviteRow")}
+            detail={t("subscription.inviteRowDetail", { count: 500 })}
+            onPress={() => {
+              onClose();
+              open({ type: "invite" });
+            }}
           />
           <LanguageMenuRow compact={compact} />
           <AccountMenuRow

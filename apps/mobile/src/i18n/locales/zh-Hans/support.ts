@@ -28,6 +28,8 @@ const support = {
   "support.feedbackTooShort": "请至少填写 10 个字。",
   "support.feedbackImageLimit": "最多只能上传 9 张图片。",
   "support.feedbackImageUploading": "正在上传…",
+  "support.feedbackImageThumbnail": "已上传的图片",
+  "support.feedbackImageRemove": "移除图片",
 
   // —— 联系我们浮层 ——
   "support.contactTitle": "联系我们",
@@ -37,10 +39,10 @@ const support = {
 
   // —— 关于我们浮层 ——
   "support.aboutTitle": "关于我们",
-  "support.aboutTagline": "Read Everything, Notice Alpha",
+  "support.aboutTagline": "你的个人投研智能体",
   "support.aboutVersion": "版本",
   "support.aboutLegal": "协议与隐私",
-  "support.aboutLegalAction": "查看当前公示协议",
+  "support.aboutLegalAction": "查看详情",
 } satisfies Dictionary;
 
 export default support;

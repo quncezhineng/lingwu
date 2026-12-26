@@ -58,6 +58,7 @@ import {
   type RecoveredMessage,
   withMessageTimes,
 } from "./conversation-history.ts";
+import { BillingService, CreditsService, creditsRoutes } from "./credits.ts";
 import type { Store } from "./db.ts";
 import { aguiRoutes } from "./engine/agui-routes.ts";
 import { announcementRoutes } from "./engine/announcement-routes.ts";
@@ -87,6 +88,7 @@ import { AppError } from "./errors.ts";
 import { FeedbackService, feedbackRoutes } from "./feedback.ts";
 import { Files } from "./files.ts";
 import { GoogleAuth } from "./google-auth.ts";
+import { InviteService, inviteRoutes } from "./invite.ts";
 import { backgroundFailure } from "./log.ts";
 import { getMarketDataHealth } from "./market-data-health.ts";
 import { applyModel, isOfferedModel } from "./models.ts";
@@ -94,6 +96,7 @@ import { resolveTaskNotifications } from "./notifications.ts";
 import { NotifyDispatcher } from "./notify/outbox.ts";
 import { notifyConnectionRoutes } from "./notify/routes.ts";
 import { NotifyService } from "./notify/service.ts";
+import { createPaymentProviders, paymentNotifyRoutes } from "./payments.ts";
 import { getPdfHealth } from "./pdf-health.ts";
 import { clientIp, clientKey, createRateLimitStore, rateLimit } from "./rate-limit.ts";
 import type { SearchService } from "./search.ts";
@@ -790,11 +793,19 @@ export async function createApp(
   /**
    * 首次进入工作区时准备示例数据与智能体状态。
    * 所有数据都挂在 owner 名下，因此每个用户的对话完全独立。
+   *
+   * `inviteCode` 可选：注册请求携带邀请码时，仅在「确实是首次建档」（`agent.ensure`
+   * 真正写入了身份记录）才归因给邀请人发奖；老用户重新登录时 `created=false`，不会误发。
    */
-  const openWorkspace = async (owner: string) => {
+  const openWorkspace = async (owner: string, inviteCode?: string) => {
     await workspace.ensureSample(owner, actions);
-    await agent.ensure(owner);
+    const created = await agent.ensure(owner);
     if (config.mode === "sample") await agent.refreshIdeas(owner);
+    if (created && inviteCode?.trim()) {
+      await inviteService
+        .claimInvite(owner, inviteCode)
+        .catch((error) => backgroundFailure("invite.claim", error));
+    }
   };
   /** 前端据此决定展示邮箱登录还是访问密钥输入框，以及开放哪些第三方登录入口。 */
   app.get("/api/auth/config", (c) =>
@@ -811,10 +822,14 @@ export async function createApp(
       appleLogin: Boolean(apple),
     }),
   );
+  /** 可选邀请码：各注册入口共用同一校验（长度与字符集宽松，实际有效性由 InviteService 判定）。 */
+  const inviteCodeField = z.string().trim().min(1).max(32).optional();
   const accountSchema = z.object({
     email: z.email(),
     password: z.string().min(8, "Use a password with at least 8 characters").max(128),
     displayName: z.string().trim().min(1).max(80).optional(),
+    /** 可选邀请码：注册时携带，用于给邀请人发奖（见 invite.ts）。 */
+    invite: inviteCodeField,
   });
   app.post("/api/auth/signup", async (c) => {
     if (!accounts) throw new AppError("This deployment does not enable user accounts", 400);
@@ -826,7 +841,7 @@ export async function createApp(
       password: body.password,
       displayName: body.displayName,
     });
-    await openWorkspace(user.id);
+    await openWorkspace(user.id, body.invite);
     const session = await auth.issue(user.id, user.email, device(c));
     audit(user.id, "signup", c);
     return c.json({ ...session, user: { id: user.id, email: user.email } }, 201);
@@ -865,12 +880,12 @@ export async function createApp(
   app.post("/api/auth/otp/verify", async (c) => {
     if (!accounts) throw new AppError("This deployment does not enable email verification", 400);
     const body = z
-      .object({ email: z.email(), code: z.string().regex(/^\d{6}$/) })
+      .object({ email: z.email(), code: z.string().regex(/^\d{6}$/), invite: inviteCodeField })
       .parse(await c.req.json());
     const email = body.email.trim().toLowerCase();
     guardSignIn(c, email);
     const user = await accounts.verifyOtp(email, body.code);
-    await openWorkspace(user.id);
+    await openWorkspace(user.id, body.invite);
     const session = await auth.issue(user.id, user.email ?? email, device(c));
     audit(user.id, "signin_otp", c);
     return c.json({ ...session, user: { id: user.id, email: user.email ?? email } });
@@ -879,10 +894,12 @@ export async function createApp(
   app.post("/api/auth/wechat/login", async (c) => {
     if (!wechat?.miniProgramEnabled())
       throw new AppError("WeChat mini program sign-in is not enabled", 400);
-    const body = z.object({ code: z.string().trim().min(1).max(128) }).parse(await c.req.json());
+    const body = z
+      .object({ code: z.string().trim().min(1).max(128), invite: inviteCodeField })
+      .parse(await c.req.json());
     guardSignIn(c);
     const claimed = await wechat.login(body.code);
-    await openWorkspace(claimed.owner);
+    await openWorkspace(claimed.owner, body.invite);
     const session = await auth.issue(claimed.owner, undefined, device(c));
     audit(claimed.owner, "signin_wechat", c);
     return c.json({ ...session, user: { id: claimed.owner, email: null } });
@@ -907,7 +924,9 @@ export async function createApp(
       }
       if (!redirect) throw new AppError("Redirect target is not allowed.", 400);
     }
-    return c.json({ url: await wechat.authorizeUrl(mode, redirect) });
+    // 邀请码经 state 落库，回调时随授权结果带回，用于给邀请人发奖。
+    const invite = c.req.query("invite")?.trim() || undefined;
+    return c.json({ url: await wechat.authorizeUrl(mode, redirect, invite) });
   });
   /**
    * 微信授权回调：WeChat 会带着 state 与 code 跳回这里。
@@ -921,7 +940,7 @@ export async function createApp(
     if (!state || !code) throw new AppError("WeChat callback is incomplete");
     guardSignIn(c);
     const result = await wechat.callback(state, code);
-    await openWorkspace(result.owner);
+    await openWorkspace(result.owner, result.inviteCode);
     const session = await auth.issue(result.owner, undefined, device(c));
     audit(result.owner, "signin_wechat_web", c);
     if (!result.redirect) return c.html("<h1>Signed in</h1><p>Return to LingWu.</p>");
@@ -936,11 +955,11 @@ export async function createApp(
   app.post("/api/auth/apple/verify", async (c) => {
     if (!apple) throw new AppError("Apple sign-in is not enabled", 400);
     const body = z
-      .object({ identityToken: z.string().trim().min(1).max(4096) })
+      .object({ identityToken: z.string().trim().min(1).max(4096), invite: inviteCodeField })
       .parse(await c.req.json());
     guardSignIn(c);
     const result = await apple.verify(body.identityToken);
-    await openWorkspace(result.owner);
+    await openWorkspace(result.owner, body.invite);
     const session = await auth.issue(result.owner, result.email, device(c));
     audit(result.owner, "signin_apple", c);
     return c.json({ ...session, user: { id: result.owner, email: result.email ?? null } });
@@ -957,11 +976,15 @@ export async function createApp(
   app.post("/api/auth/phone/verify", async (c) => {
     if (!sms) throw new AppError("Phone sign-in is not enabled", 400);
     const body = z
-      .object({ phone: z.string().trim().min(5).max(20), code: z.string().regex(/^\d{6}$/) })
+      .object({
+        phone: z.string().trim().min(5).max(20),
+        code: z.string().regex(/^\d{6}$/),
+        invite: inviteCodeField,
+      })
       .parse(await c.req.json());
     guardSignIn(c, body.phone);
     const claimed = await sms.verify(body.phone, body.code);
-    await openWorkspace(claimed.owner);
+    await openWorkspace(claimed.owner, body.invite);
     const session = await auth.issue(claimed.owner, undefined, device(c));
     audit(claimed.owner, "signin_phone", c);
     return c.json({ ...session, user: { id: claimed.owner, email: null } });
@@ -983,6 +1006,21 @@ export async function createApp(
       501,
     ),
   );
+  // 支付渠道与积分 / 订阅服务：渠道未配置时对应入口自动隐藏（下单接口返回 503）。
+  const paymentProviders = createPaymentProviders(config);
+  const creditsService = new CreditsService(db);
+  const billingService = new BillingService(db);
+  // 邀请奖励：每人一个邀请码，好友经邀请链接注册后给邀请人发 500 积分。
+  // 邀请链接指向前端首页（分享类链接用 webUrl，未配置时回退 API 域名，见 config.ts）。
+  const inviteService = new InviteService(db, creditsService, {
+    baseUrl: config.webUrl ?? config.publicUrl,
+  });
+  // 支付异步回调：靠渠道验签，不带用户会话，同样必须挂在鉴权中间件之前。
+  paymentNotifyRoutes(app, {
+    providers: paymentProviders,
+    billing: billingService,
+    credits: creditsService,
+  });
   // 智能体邮箱 Webhook：靠 Provider 验签，不走用户登录态，必须挂在鉴权中间件之前。
   agentMailWebhookRoutes(app, agentMail);
   app.use("/api/*", async (c, next) => {
@@ -1003,6 +1041,14 @@ export async function createApp(
   // 设置页「意见反馈」：用户提交的建议/问题落库保存，按 owner 隔离。
   feedbackRoutes(app, { service: new FeedbackService(db) });
   usageRoutes(app, { db });
+  // 设置页「订阅」：积分账户 / 流水、套餐目录、订阅与订单。
+  creditsRoutes(app, {
+    credits: creditsService,
+    billing: billingService,
+    providers: paymentProviders,
+  });
+  // 邀请：当前用户的邀请码 / 邀请链接 / 邀请统计。
+  inviteRoutes(app, { invites: inviteService });
   /**
    * 当前登录用户；账号模式下 owner 就是 Supabase 用户 uuid。
    * 供 App 的「我的」页面展示昵称、邮箱等个人信息。

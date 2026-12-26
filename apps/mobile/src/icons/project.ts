@@ -149,6 +149,16 @@ export const PROJECT_ICONS: Record<string, IconDefinition> = {
       { tag: "path", d: "M20 9h2" },
     ],
   },
+  crown: {
+    source: "project",
+    elements: [
+      {
+        tag: "path",
+        d: "M11.562 3.266a.5.5 0 0 1 .876 0L15.39 8.87a1 1 0 0 0 1.516.294L21.183 5.5a.5.5 0 0 1 .798.519l-2.834 10.246a1 1 0 0 1-.956.735H5.81a1 1 0 0 1-.957-.735L2.02 6.02a.5.5 0 0 1 .798-.519l4.276 3.664a1 1 0 0 0 1.516-.294z",
+      },
+      { tag: "path", d: "M5 21h14" },
+    ],
+  },
   download: {
     source: "project",
     elements: [
@@ -221,6 +231,14 @@ export const PROJECT_ICONS: Record<string, IconDefinition> = {
         tag: "path",
         d: "M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z",
       },
+    ],
+  },
+  info: {
+    source: "project",
+    elements: [
+      { tag: "circle", cx: 12, cy: 12, r: 10 },
+      { tag: "path", d: "M12 16v-4" },
+      { tag: "path", d: "M12 8h.01" },
     ],
   },
   languages: {
@@ -512,6 +530,15 @@ export const PROJECT_ICONS: Record<string, IconDefinition> = {
       { tag: "path", d: "M12 3v12" },
       { tag: "path", d: "m7 8 5-5 5 5" },
       { tag: "path", d: "M20 17v2a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-2" },
+    ],
+  },
+  "user-plus": {
+    source: "project",
+    elements: [
+      { tag: "path", d: "M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" },
+      { tag: "circle", cx: 9, cy: 7, r: 4 },
+      { tag: "line", x1: 19, y1: 8, x2: 19, y2: 14 },
+      { tag: "line", x1: 22, y1: 11, x2: 16, y2: 11 },
     ],
   },
   users: {

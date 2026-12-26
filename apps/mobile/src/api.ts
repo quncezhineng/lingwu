@@ -126,11 +126,11 @@ export async function authConfig(): Promise<AuthProviderConfig> {
 }
 
 /** 微信小程序登录：用 wx.login 的一次性 code 换取会话。 */
-export async function wechatMiniLogin(code: string): Promise<AccountSession> {
+export async function wechatMiniLogin(code: string, invite?: string): Promise<AccountSession> {
   const response = await fetch(`${API_URL}/api/auth/wechat/login`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ code }),
+    body: JSON.stringify(invite ? { code, invite } : { code }),
   });
   return await readApiPayload<AccountSession>(response, "Could not sign you in with WeChat.");
 }
@@ -140,22 +140,24 @@ export async function wechatMiniLogin(code: string): Promise<AccountSession> {
  * - `web`：网站应用扫码（PC 浏览器打开一个二维码页）；
  * - `h5`：公众号网页授权（移动浏览器 / 微信内打开）。
  * `redirect` 为授权完成后前端回跳地址，必须是服务端允许的来源。
+ * `invite` 为可选邀请码：随授权 state 落库，注册成功后给邀请人发奖。
  */
 export async function wechatAuthorizeUrl(
   mode: "web" | "h5",
   redirect: string,
+  invite?: string,
 ): Promise<{ url: string }> {
-  const query = new URLSearchParams({ mode, redirect });
+  const query = new URLSearchParams({ mode, redirect, ...(invite ? { invite } : {}) });
   const response = await fetch(`${API_URL}/api/auth/wechat/authorize?${query}`);
   return await readApiPayload<{ url: string }>(response, "Could not start WeChat sign-in.");
 }
 
 /** Sign in with Apple：把客户端拿到的 identityToken 交给服务端验签并换取会话。 */
-export async function appleVerify(identityToken: string): Promise<AccountSession> {
+export async function appleVerify(identityToken: string, invite?: string): Promise<AccountSession> {
   const response = await fetch(`${API_URL}/api/auth/apple/verify`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ identityToken }),
+    body: JSON.stringify(invite ? { identityToken, invite } : { identityToken }),
   });
   return await readApiPayload<AccountSession>(response, "Could not sign you in with Apple.");
 }
@@ -171,7 +173,11 @@ export async function requestOtp(email: string): Promise<void> {
 }
 
 /** 用邮箱与验证码登录；未注册邮箱会自动建档，成功后进入该用户工作区。 */
-export async function verifyOtp(input: { email: string; code: string }): Promise<AccountSession> {
+export async function verifyOtp(input: {
+  email: string;
+  code: string;
+  invite?: string;
+}): Promise<AccountSession> {
   const response = await fetch(`${API_URL}/api/auth/otp/verify`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -191,7 +197,11 @@ export async function phoneRequest(phone: string): Promise<void> {
 }
 
 /** 用手机号与验证码登录；未注册手机号会自动建档，成功后进入该用户工作区。 */
-export async function phoneVerify(input: { phone: string; code: string }): Promise<AccountSession> {
+export async function phoneVerify(input: {
+  phone: string;
+  code: string;
+  invite?: string;
+}): Promise<AccountSession> {
   const response = await fetch(`${API_URL}/api/auth/phone/verify`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
