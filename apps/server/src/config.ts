@@ -187,6 +187,12 @@ export interface Config {
   /** 微信支付回调地址；缺省按公开域名推导。 */
   wechatPayNotifyUrl?: string;
   /**
+   * 本地支付测试通道总开关（`PAYMENT_TEST_MODE=true`）。开启后用「模拟渠道」替换真实
+   * 支付宝 / 微信支付：不接网关、无需商户凭据，下单后跳到本机「测试收款页」点一下即走完
+   * 「下单 → 回调 → 发货」。**仅限本地开发**；live 模式开启会启动即报错。
+   */
+  paymentTestMode?: boolean;
+  /**
    * 意见反馈后台的初始管理员（`ADMIN_EMAIL` / `ADMIN_PASSWORD`）。两者都配置后
    * 启用 `/admin/*`：先按邮箱密码登录，再在后台里自助添加管理员/用户、改密码、看反馈。
    * 首次启动时用这组账号播种一个管理员，已有账号后不再覆盖；未配置时后台相关路径
@@ -354,12 +360,18 @@ export function readConfig(): Config {
     throw new Error(
       "SESSION_SIGNING_KEY must be at least 32 characters; generate one with `openssl rand -base64 32`",
     );
+  // 本地支付测试通道：用模拟渠道替换真实渠道，方便不带商户凭据就能跑通全链路。
+  // 只允许本地开发使用——live 模式开启等于「谁都能免费下单」，必须直接拒绝。
+  const paymentTestMode = process.env.PAYMENT_TEST_MODE === "true";
+  if (paymentTestMode && mode === "live")
+    throw new Error("PAYMENT_TEST_MODE is for local development only; unset it in live mode");
   // 支付渠道同样遵循「成组配置、缺一即报错」的约定：入口不该因为半套配置而悄悄出现或消失。
+  // 测试模式下改用模拟渠道、忽略真实凭据，因此跳过这套校验。
   const alipayAppId = process.env.ALIPAY_APP_ID?.trim();
   const alipayPrivateKey = process.env.ALIPAY_PRIVATE_KEY?.trim();
   const alipayPublicKey = process.env.ALIPAY_PUBLIC_KEY?.trim();
   const alipayParts = [alipayAppId, alipayPrivateKey, alipayPublicKey];
-  if (alipayParts.some(Boolean) && !alipayParts.every(Boolean))
+  if (!paymentTestMode && alipayParts.some(Boolean) && !alipayParts.every(Boolean))
     throw new Error(
       "ALIPAY_APP_ID, ALIPAY_PRIVATE_KEY and ALIPAY_PUBLIC_KEY must be configured together",
     );
@@ -375,12 +387,12 @@ export function readConfig(): Config {
     wechatPayApiV3Key,
     wechatPayPlatformPublicKey,
   ];
-  if (wechatPayParts.some(Boolean) && !wechatPayParts.every(Boolean))
+  if (!paymentTestMode && wechatPayParts.some(Boolean) && !wechatPayParts.every(Boolean))
     throw new Error(
       "WECHAT_PAY_MCH_ID, WECHAT_PAY_SERIAL_NO, WECHAT_PAY_PRIVATE_KEY, " +
         "WECHAT_PAY_API_V3_KEY and WECHAT_PAY_PLATFORM_PUBLIC_KEY must be configured together",
     );
-  if (wechatPayApiV3Key && wechatPayApiV3Key.length !== 32)
+  if (!paymentTestMode && wechatPayApiV3Key && wechatPayApiV3Key.length !== 32)
     throw new Error("WECHAT_PAY_API_V3_KEY must be exactly 32 characters");
   const config: Config = {
     mode,
@@ -498,6 +510,7 @@ export function readConfig(): Config {
     wechatPayPlatformPublicKey: wechatPayPlatformPublicKey || undefined,
     wechatPayNotifyUrl:
       process.env.WECHAT_PAY_NOTIFY_URL?.trim() || `${publicUrl}/api/billing/wechat/notify`,
+    paymentTestMode,
     // 兼容早期的 `ADMIN_USERNAME`：它原本存的就是后台登录名，这里沿用为邮箱的兜底。
     adminEmail: process.env.ADMIN_EMAIL?.trim() || process.env.ADMIN_USERNAME?.trim() || undefined,
     adminPassword: process.env.ADMIN_PASSWORD?.trim() || undefined,

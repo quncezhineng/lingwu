@@ -5,6 +5,75 @@
 
 ## 变更记录
 
+### 2026-12-27 · 新增本地支付测试通道（`PAYMENT_TEST_MODE`）
+
+**背景**
+
+用户在拿到支付宝 / 微信商户资质前，希望先把「下单 → 回调 → 发货」整条链路在本地跑通验证。原有代码只能接正式网关（支付宝写死 `openapi.alipay.com`、微信 V3 无沙箱），无凭据无法自测。
+
+**处理**
+
+- [config.ts](../apps/server/src/config.ts)：新增 `PAYMENT_TEST_MODE` 开关解析（`paymentTestMode?: boolean`）。开启后用模拟渠道替换真实渠道，跳过支付宝 / 微信的成组校验；并加安全门控——`WORKSPACE_MODE=live` 时开启会**启动即报错**，防止线上「免费下单」。
+- [payments.ts](../apps/server/src/payments.ts)：新增 `testProvider`（模拟渠道，`createPayment` 返回本机测试收款页地址）、`renderTestPayPage`（服务端渲染的测试收款页，点按即触发模拟回调）、`escapeHtml`；`createPaymentProviders` 在测试模式下为 `alipay` / `wechat` 两个渠道装配模拟实现。`paymentNotifyRoutes` 在 `testMode` 下注册 `GET /api/billing/test/pay`（查订单渲染测试页）与 `POST /api/billing/test/notify`（解析 `{outTradeNo}` 后走与真实渠道**同一套** `settle` 逻辑：核对渠道、金额，幂等发放权益）。
+- [app.ts](../apps/server/src/app.ts)：`paymentNotifyRoutes` 传入 `testMode: config.paymentTestMode`。
+- [.env.example](../.env.example)：新增 `PAYMENT_TEST_MODE` 说明段（默认注释，仅本地使用）。
+- [支付开通操作指引.md](支付开通操作指引.md) §6：把原「先加测试模式」改为已实现的开关与五步使用说明。
+- [tests/credits.test.ts](../tests/credits.test.ts)：新增用例覆盖测试模式建单 → 测试页 → 回调发货 → 幂等，以及非测试模式不注册测试路由（404）。
+
+**注意事项**
+
+- 测试通道**仅限本地开发**；上线前务必确认未设置 `PAYMENT_TEST_MODE`（live 模式下会直接报错拦截）。
+- 测试模式会忽略真实凭据；要真正收款仍需按《支付开通操作指引》配置商户密钥。
+
+### 2026-12-27 · 支付接入收尾：补全 `.env.example` 与 `render.yaml` 的支付环境变量
+
+**背景**
+
+用户要求「接入支付宝 / 微信支付，方便用户订阅套餐与购买积分」。核查确认：服务端 [payments.ts](../apps/server/src/payments.ts)（`AlipayProvider` / `WechatProvider` / `paymentNotifyRoutes`）、[config.ts](../apps/server/src/config.ts)（成组校验）、[credits.ts](../apps/server/src/credits.ts)（下单 / 幂等发放）、[app.ts](../apps/server/src/app.ts)（回调路由挂鉴权之前），移动端 [subscription.tsx](../apps/mobile/src/subscription.tsx)，以及 `tests/credits.test.ts` 的支付用例**均已完整实现真实支付**。真正缺的是「商户凭据配置的占位说明」与一处文档笔误。
+
+**处理**
+
+- [.env.example](../.env.example)：新增支付段落——支付宝 `ALIPAY_APP_ID` / `ALIPAY_PRIVATE_KEY` / `ALIPAY_PUBLIC_KEY`、微信 `WECHAT_PAY_MCH_ID` / `WECHAT_PAY_SERIAL_NO` / `WECHAT_PAY_PRIVATE_KEY` / `WECHAT_PAY_API_V3_KEY` / `WECHAT_PAY_PLATFORM_PUBLIC_KEY`，含申请路径、成组配置约定与「Native 需复用微信 AppID」提示。
+- [render.yaml](../render.yaml)：`lingwu-api` 新增上述 8 个支付环境变量（全部 `sync: false`，从蓝图不同步、需在 Render 控制台手填）。
+- 文档：[PRD-灵悟-会员与积分体系.md](PRD-灵悟-会员与积分体系.md) §7 修正 `WECHAT_PAY_APIV3_KEY` → `WECHAT_PAY_API_V3_KEY`（与代码 / 配置一致）。
+- 新增 [支付开通操作指引.md](支付开通操作指引.md)：面向零基础的支付宝（电脑网站支付）/ 微信支付（Native）开通步骤、密钥清单与「密钥→环境变量」对照、填到本地 `.env` 与 Render 控制台的位置、沙箱限制与上线验收清单。
+
+**注意事项**
+
+- 支付渠道**需在部署环境填入真实商户凭据后才可用**：未配置的渠道前端订阅页自动隐藏，`POST /api/orders` 返回 503。仅补占位变量不会让线上生效。
+- Render 蓝图同步不会自动应用（见下条「修复线上后台入口未生效」），线上仍需在控制台 Environment 手填凭据。
+- 「接入」的最后一步依赖商户资质与密钥：支付宝开放平台（AppID / 应用私钥 / 支付宝公钥）、微信商户平台（商户号 / 证书序列号 / 商户私钥 / APIv3 密钥 / 平台证书公钥）。
+
+### 2026-12-27 · 积分体系口径调整：1 积分 = 2,000 tokens，补贴贴近竞品
+
+**背景**
+
+会员体系上线后，需按竞品重新标定积分口径。对标：腾讯 WorkBuddy（¥70/月含 4000 积分，按 1 积分≈4100 token 折合约 1640 万 token，API 价值约 ¥394，补贴约 5.6 倍）、阿里千问办公（¥78/月含 8000 积分，折合约 1280 万 token，API 价值约 ¥169，补贴约 2.2 倍）。原灵悟 Pro（¥39/月含 20,000 积分，1 积分 = 1,000 token）折合约 2,000 万 token，每元 token 量显著高于竞品。需求：定更合适的换算比例、调整注册赠送。
+
+**决策（经与用户确认）**
+
+- 换算比例：**1 积分 = 2,000 tokens**（原 1,000，取竞品区间中值整数）。
+- 注册赠送：**1,000 积分 = 200 万 tokens**（分值不变，含金量随比例翻倍）。
+- 付费套餐收敛以贴近竞品：Pro ¥39 → **5,000 积分/月（1,000 万 token）**；Max ¥99 → **15,000 积分/月（3,000 万 token）**。
+- 邀请奖励 500 积分分值不变（随比例变为 100 万 token）。
+
+**处理**
+
+- [credits.ts](../apps/server/src/credits.ts)：`TOKENS_PER_CREDIT` 1,000 → 2,000；`PLANS` pro `periodCredits` 20,000 → 5,000、max 60,000 → 15,000；`TOPUPS` 随比例换算（`topup-5k`(¥10, 5,000) → `topup-1k`(¥10, 1,000)、`topup-28k`(¥50, 28,000) → `topup-6k`(¥50, 6,000)，加量包单价仍略高于订阅：每积分 ¥0.01 / ¥0.0083 vs Pro ¥0.0078）；相关注释同步为 2,000。
+- [subscription.tsx](../apps/mobile/src/subscription.tsx)：文件头注释口径同步为 2,000；金额与目录一律由服务端下发，前端无硬编码，渲染逻辑无需改。
+- [credits.test.ts](../tests/credits.test.ts)：换算断言按新口径重写（2,000 / 2,001 / 5,000）；两处 `consume` 用例 token 数翻倍以保持原场景（12,000 → 扣 6 积分、3,000,000 → 扣 1,500 积分）；加量包用例 itemId `topup-5k` → `topup-1k`。
+- 文档：[PRD-灵悟-会员与积分体系.md](PRD-灵悟-会员与积分体系.md) 的换算口径、套餐表、加量包表同步；[FEATURES.md](FEATURES.md) 更新为 `ceil(tokens / 2000)`。
+
+**验证**
+
+- `tsx --import ./tests/setup.ts --test tests/credits.test.ts tests/invite.test.ts`：**25/25** 通过。
+- `biome check` 对 3 个改动文件无告警；`pnpm --dir apps/mobile typecheck` 通过。
+
+**注意事项**
+
+- 加量包 ID 由 `topup-5k` / `topup-28k` 更名为 `topup-1k` / `topup-6k`。历史已支付订单不受影响（已发放）；仅「改名前产生的未结算旧 pending 订单」在改名后 `markPaid` 会因 `findTopup` 命中不到而不发积分，如需覆盖请在发布前核销此类订单。
+- 本次是对既有口径的重新标定：已发放的积分余额随之增值（同分值对应更多 token），符合「已购积分不缩水」的用户预期。
+
 ### 2026-12-27 · 管理后台入口统一到前端域名（本地 Metro 代理 + 线上 Render rewrite）
 
 **背景**

@@ -243,9 +243,118 @@ function decryptResource(
   return Buffer.concat([decipher.update(ciphertext), decipher.final()]).toString("utf8");
 }
 
+/**
+ * 本地测试用的模拟渠道（仅 `PAYMENT_TEST_MODE=true` 启用，绝不用于生产）：
+ * `createPayment` 返回指向本机「测试收款页」的地址；在页面上点一下，即向
+ * `POST /api/billing/test/notify` 发起一次「渠道回调」，走真实渠道同一套结算逻辑。
+ */
+function testProvider(id: "alipay" | "wechat", publicUrl: string): PaymentProvider {
+  return {
+    id,
+    async createPayment(order) {
+      const url = `${publicUrl}/api/billing/test/pay?outTradeNo=${encodeURIComponent(order.outTradeNo)}`;
+      return { channel: id, mode: "url", value: url };
+    },
+    async parseNotify(input) {
+      try {
+        const payload = JSON.parse(input.body) as { outTradeNo?: string };
+        if (!payload.outTradeNo) return { ok: false };
+        return { ok: true, outTradeNo: payload.outTradeNo };
+      } catch {
+        return { ok: false };
+      }
+    },
+  };
+}
+
+/** 本地测试收款页（服务端渲染）：展示订单并提供「模拟支付成功」按钮。不接触真实资金。 */
+function renderTestPayPage(order: Order): string {
+  const amount = (order.amountFen / 100).toFixed(2);
+  const kind =
+    order.itemKind === "plan" ? (order.yearly ? "套餐（年付）" : "套餐（月付）") : "积分加量包";
+  const label = escapeHtml(order.itemId);
+  const tradeNo = escapeHtml(order.outTradeNo);
+  const tradeNoJs = JSON.stringify(order.outTradeNo);
+  const channelLabel = order.channel === "alipay" ? "支付宝" : "微信支付";
+  return `<!doctype html>
+<html lang="zh-Hans">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>灵悟 · 测试收款</title>
+<style>
+  :root { color-scheme: light; }
+  body { font-family: -apple-system, "PingFang SC", system-ui, sans-serif; margin: 0; display: flex; min-height: 100vh; align-items: center; justify-content: center; background: #f5f6f8; }
+  .card { width: 320px; background: #fff; border-radius: 16px; padding: 24px; box-shadow: 0 8px 30px rgba(0,0,0,.08); }
+  .badge { display: inline-block; font-size: 12px; color: #8a6d3b; background: #fff4e0; border-radius: 999px; padding: 2px 10px; }
+  h1 { font-size: 18px; margin: 12px 0 4px; }
+  .price { font-size: 24px; font-weight: 600; color: #111; }
+  .rows { margin: 16px 0; font-size: 14px; color: #333; }
+  .row { display: flex; justify-content: space-between; padding: 6px 0; border-bottom: 1px solid #f0f0f0; }
+  .row span:first-child { color: #888; }
+  button { width: 100%; margin-top: 8px; padding: 12px; font-size: 15px; border: 0; border-radius: 10px; background: #1677ff; color: #fff; cursor: pointer; }
+  button:disabled { opacity: .6; cursor: default; }
+  .result { margin-top: 12px; font-size: 13px; color: #1677ff; min-height: 18px; text-align: center; }
+  .note { margin-top: 12px; font-size: 12px; color: #999; line-height: 1.5; }
+</style>
+</head>
+<body>
+  <div class="card">
+    <span class="badge">测试通道 · 不产生真实扣款</span>
+    <h1>${label}</h1>
+    <div class="price">¥${amount}</div>
+    <div class="rows">
+      <div class="row"><span>类型</span><span>${kind}</span></div>
+      <div class="row"><span>渠道</span><span>${channelLabel}</span></div>
+      <div class="row"><span>订单号</span><span>${tradeNo}</span></div>
+    </div>
+    <button id="pay">模拟支付成功</button>
+    <div class="result" id="result"></div>
+    <div class="note">点按钮即模拟渠道回调，服务端按同一套逻辑核验并发放积分。完成后可关闭本页回到灵悟。</div>
+  </div>
+  <script>
+    var btn = document.getElementById("pay");
+    var result = document.getElementById("result");
+    btn.addEventListener("click", async function () {
+      btn.disabled = true;
+      result.textContent = "处理中…";
+      try {
+        var res = await fetch("/api/billing/test/notify", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ outTradeNo: ${tradeNoJs} })
+        });
+        var data = await res.json();
+        result.textContent = data && data.ok ? "支付成功，积分已到账，可以关闭本页。" : "处理失败，请稍后重试。";
+        if (!data || !data.ok) btn.disabled = false;
+      } catch (e) {
+        result.textContent = "网络错误，请稍后重试。";
+        btn.disabled = false;
+      }
+    });
+  </script>
+</body>
+</html>`;
+}
+
+/** HTML 转义，避免订单字段破坏测试收款页结构。 */
+function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
 /** 依据配置装配可用的支付渠道。 */
 export function createPaymentProviders(config: Config): Map<"alipay" | "wechat", PaymentProvider> {
   const providers = new Map<"alipay" | "wechat", PaymentProvider>();
+  // 本地测试通道：不接网关、不需商户凭据，两个渠道都用模拟实现，方便跑通全链路。
+  if (config.paymentTestMode) {
+    for (const id of ["alipay", "wechat"] as const)
+      providers.set(id, testProvider(id, config.publicUrl));
+    return providers;
+  }
   if (config.alipayAppId && config.alipayPrivateKey && config.alipayPublicKey) {
     providers.set(
       "alipay",
@@ -291,8 +400,33 @@ export function paymentNotifyRoutes(
     providers: Map<"alipay" | "wechat", PaymentProvider>;
     billing: BillingService;
     credits: CreditsService;
+    /** 本地测试通道开关（`PAYMENT_TEST_MODE`）：开启后才注册下面的测试路由。 */
+    testMode?: boolean;
   },
 ) {
+  // 本地测试通道：用「测试收款页」替代真实网关，把「下单 → 回调 → 发货」整条链路
+  // 在本地跑通。只在测试模式注册，生产环境不存在这两个路径。
+  if (deps.testMode) {
+    app.get("/api/billing/test/pay", async (c) => {
+      const outTradeNo = c.req.query("outTradeNo");
+      if (!outTradeNo) return c.text("missing outTradeNo", 400);
+      const order = await deps.billing.findOrderByTradeNo(outTradeNo);
+      if (!order) return c.text("order not found", 404);
+      return c.html(renderTestPayPage(order));
+    });
+    app.post("/api/billing/test/notify", async (c) => {
+      const provider = deps.providers.values().next().value;
+      if (!provider) return c.json({ ok: false }, 503);
+      const outcome = await provider.parseNotify({ body: await c.req.text(), headers: {} });
+      if (!outcome.ok || !outcome.outTradeNo) return c.json({ ok: false }, 400);
+      const order = await deps.billing.findOrderByTradeNo(outcome.outTradeNo);
+      if (!order) return c.json({ ok: false }, 404);
+      // 与真实渠道回调走同一套结算逻辑：核对渠道、金额，再幂等发放权益。
+      await settle(deps, outcome, order.channel);
+      return c.json({ ok: true });
+    });
+  }
+
   app.post("/api/billing/alipay/notify", async (c) => {
     const provider = deps.providers.get("alipay");
     if (!provider) return c.text("fail", 503);

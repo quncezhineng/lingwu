@@ -286,6 +286,32 @@ services:
       # 至少 8 位，建议 openssl rand -hex 24 生成。本地 .env 的现值可直接填这里。
       - key: ADMIN_PASSWORD
         sync: false
+      # 会员与积分收款（可选）：成组配置对应渠道的商户凭据，就能让用户「订阅套餐 /
+      # 购买积分」；同一渠道缺一项会在启动时报错，未配置的渠道前端订阅页自动隐藏。
+      # 回调地址默认取 <PUBLIC_API_URL>/api/billing/{alipay,wechat}/notify，无需手填。
+      # 凭据属机密：sync: false 表示不从蓝图同步，需在 Render 控制台 Environment 手动填入。
+      #
+      # 支付宝（电脑网站支付）：AppID + 应用私钥(PKCS#8) + 支付宝公钥（回调验签）。
+      - key: ALIPAY_APP_ID
+        sync: false
+      - key: ALIPAY_PRIVATE_KEY
+        sync: false
+      - key: ALIPAY_PUBLIC_KEY
+        sync: false
+      # 微信支付（Native 扫码，APIv3）：商户号、商户证书序列号、商户私钥、
+      # APIv3 密钥（正好 32 个字符）、平台证书公钥（回调验签）。
+      # Native 还需要与商户号绑定的 AppID：在此补充 WECHAT_APP_ID（小程序）或
+      # WECHAT_WEB_APP_ID（网站应用）；两者都未配置时微信渠道不可用。
+      - key: WECHAT_PAY_MCH_ID
+        sync: false
+      - key: WECHAT_PAY_SERIAL_NO
+        sync: false
+      - key: WECHAT_PAY_PRIVATE_KEY
+        sync: false
+      - key: WECHAT_PAY_API_V3_KEY
+        sync: false
+      - key: WECHAT_PAY_PLATFORM_PUBLIC_KEY
+        sync: false
 
   # Private Chromium for page reads, screenshots, and Take control.
   # Remove this service to skip it. The image listens on 8790, not $PORT.

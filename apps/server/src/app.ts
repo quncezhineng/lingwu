@@ -1037,6 +1037,7 @@ export async function createApp(
     providers: paymentProviders,
     billing: billingService,
     credits: creditsService,
+    testMode: config.paymentTestMode,
   });
   // 智能体邮箱 Webhook：靠 Provider 验签，不走用户登录态，必须挂在鉴权中间件之前。
   agentMailWebhookRoutes(app, agentMail);

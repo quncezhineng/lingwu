@@ -115,14 +115,14 @@ const emptyConfig = {
   webUrl: "https://lingwu.example.com",
 } as Config;
 
-test("tokensToCredits：向上取整，1,000 tokens = 1 积分", () => {
+test("tokensToCredits：向上取整，2,000 tokens = 1 积分", () => {
   assert.equal(tokensToCredits(0), 0);
   assert.equal(tokensToCredits(-10), 0);
   assert.equal(tokensToCredits(1), 1);
-  assert.equal(tokensToCredits(999), 1);
-  assert.equal(tokensToCredits(1_000), 1);
-  assert.equal(tokensToCredits(1_001), 2);
-  assert.equal(tokensToCredits(2_500), 3);
+  assert.equal(tokensToCredits(1_999), 1);
+  assert.equal(tokensToCredits(2_000), 1);
+  assert.equal(tokensToCredits(2_001), 2);
+  assert.equal(tokensToCredits(5_000), 3);
 });
 
 test("ensureAccount：首次访问发放注册赠送，重复调用幂等", async () => {
@@ -188,8 +188,8 @@ test("consume：按「套餐 → 免费 → 加量包」顺序扣减", async () 
       description: "topup",
     });
 
-    // 消耗 6 积分（6,000 tokens）：套餐桶 5 全扣，剩余 1 从免费桶扣。
-    const { charged } = await credits.consume("alice", { tokens: 6_000, model: "builtin" });
+    // 消耗 6 积分（12,000 tokens）：套餐桶 5 全扣，剩余 1 从免费桶扣。
+    const { charged } = await credits.consume("alice", { tokens: 12_000, model: "builtin" });
     assert.equal(charged, 6);
     const after = await credits.summary("alice");
     assert.equal(after.buckets.plan, 0);
@@ -200,7 +200,7 @@ test("consume：按「套餐 → 免费 → 加量包」顺序扣减", async () 
     // 消耗流水为负，且记录 token 数与模型。
     const consumed = (await credits.listLedger("alice")).find((entry) => entry.type === "consume");
     assert.equal(consumed?.amount, -6);
-    assert.equal(consumed?.tokens, 6_000);
+    assert.equal(consumed?.tokens, 12_000);
     assert.equal(consumed?.model, "builtin");
   } finally {
     await db.close();
@@ -211,8 +211,8 @@ test("consume：余额不足时透支为负，如实记账", async () => {
   const db = await createStore();
   try {
     const credits = new CreditsService(db);
-    // 免费桶 1,000，直接消耗 1,500 积分（1,500,000 tokens）。
-    const { charged } = await credits.consume("alice", { tokens: 1_500_000 });
+    // 免费桶 1,000，直接消耗 1,500 积分（3,000,000 tokens）。
+    const { charged } = await credits.consume("alice", { tokens: 3_000_000 });
     assert.equal(charged, 1_500);
     const after = await credits.summary("alice");
     assert.equal(after.buckets.free, 0);
@@ -274,11 +274,11 @@ test("markPaid（加量包）：入账到 bonus 桶，不改订阅", async () =>
   try {
     const credits = new CreditsService(db);
     const billing = new BillingService(db);
-    const order = await billing.createOrder("alice", { itemId: "topup-5k", channel: "wechat" });
+    const order = await billing.createOrder("alice", { itemId: "topup-1k", channel: "wechat" });
     assert.equal(order.itemKind, "topup");
 
     await billing.markPaid("alice", order, credits);
-    const topup = findTopup("topup-5k");
+    const topup = findTopup("topup-1k");
     const after = await credits.summary("alice");
     assert.equal(after.buckets.bonus, topup?.credits);
     assert.equal(after.planId, "free");
@@ -526,6 +526,70 @@ test("支付回调路由：渠道未装配时返回 503", async () => {
     assert.equal(alipay.status, 503);
     const wechat = await app.request("/api/billing/wechat/notify", { method: "POST", body: "" });
     assert.equal(wechat.status, 503);
+  } finally {
+    await db.close();
+  }
+});
+
+test("本地测试通道：PAYMENT_TEST_MODE 下建单 → 测试页 → 回调发货，且幂等", async () => {
+  // 测试模式无需任何商户凭据，两个渠道都用模拟实现。
+  const providers = createPaymentProviders({
+    ...emptyConfig,
+    paymentTestMode: true,
+  } as Config);
+  assert.deepEqual([...providers.keys()].sort(), ["alipay", "wechat"]);
+
+  const db = await createStore();
+  try {
+    const credits = new CreditsService(db);
+    const billing = new BillingService(db);
+    const app = new Hono<{ Variables: { owner: string } }>();
+    paymentNotifyRoutes(app, { providers, billing, credits, testMode: true });
+
+    const order = await billing.createOrder("alice", { itemId: "pro", channel: "alipay" });
+    const pro = findPlan("pro");
+
+    // 建单返回指向本机测试收款页的地址。
+    const ticket = await providers.get("alipay")?.createPayment(order);
+    assert.equal(ticket?.mode, "url");
+    assert.ok(ticket?.value.includes(`/api/billing/test/pay?outTradeNo=${order.outTradeNo}`));
+
+    // 测试收款页：订单存在返回 HTML，订单不存在返回 404。
+    const page = await app.request(
+      `/api/billing/test/pay?outTradeNo=${encodeURIComponent(order.outTradeNo)}`,
+    );
+    assert.equal(page.status, 200);
+    assert.ok((await page.text()).includes(order.outTradeNo));
+    const missing = await app.request("/api/billing/test/pay?outTradeNo=nope");
+    assert.equal(missing.status, 404);
+
+    // 模拟渠道回调：走真实结算逻辑，置为 paid 并发放套餐积分。
+    const notify = await app.request("/api/billing/test/notify", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ outTradeNo: order.outTradeNo }),
+    });
+    assert.equal(notify.status, 200);
+    assert.deepEqual(await notify.json(), { ok: true });
+    assert.equal((await billing.findOrderByTradeNo(order.outTradeNo))?.status, "paid");
+    assert.equal((await credits.summary("alice")).buckets.plan, pro?.periodCredits);
+
+    // 重复回调幂等：额度不再翻倍。
+    await app.request("/api/billing/test/notify", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ outTradeNo: order.outTradeNo }),
+    });
+    assert.equal((await credits.summary("alice")).buckets.plan, pro?.periodCredits);
+
+    // 非测试模式不注册测试路由（返回 404）。
+    const plainApp = new Hono<{ Variables: { owner: string } }>();
+    paymentNotifyRoutes(plainApp, { providers, billing, credits });
+    const blocked = await plainApp.request("/api/billing/test/notify", {
+      method: "POST",
+      body: JSON.stringify({ outTradeNo: order.outTradeNo }),
+    });
+    assert.equal(blocked.status, 404);
   } finally {
     await db.close();
   }

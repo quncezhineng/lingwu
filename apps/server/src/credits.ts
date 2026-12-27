@@ -4,7 +4,7 @@
  * 设计要点（详见 `docs/PRD-灵悟-会员与积分体系.md`）：
  * - 只计量「内置模型」的消耗（模型解析结果为 `source === "server"` 且用户未自配连接），
  *   自配模型不扣积分，保持既有体验。
- * - 换算口径固定为 `1 积分 = 1,000 tokens`，token 数由 `estimateTokens()` 估算
+ * - 换算口径固定为 `1 积分 = 2,000 tokens`，token 数由 `estimateTokens()` 估算
  *   （Provider 侧真实 usage 暂不可得，后续可平滑替换）。
  * - 全部落在现有 `Store`（`(owner, kind, id)` 三元组隔离）里，新增 kind、无需建表迁移：
  *   `credit-account` / `credit-ledger` / `subscription` / `orders`。
@@ -28,8 +28,8 @@ export const ORDERS_KIND = "orders";
 /** 账户 / 订阅这类「一个用户仅一条」的记录，固定 id。 */
 const SINGLETON_ID = "default";
 
-/** 换算口径：1 积分 = 1,000 tokens。 */
-export const TOKENS_PER_CREDIT = 1_000;
+/** 换算口径：1 积分 = 2,000 tokens。 */
+export const TOKENS_PER_CREDIT = 2_000;
 
 /** 新用户注册一次性赠送的免费积分。 */
 export const SIGNUP_BONUS_CREDITS = 1_000;
@@ -138,8 +138,8 @@ export interface PlanDefinition {
 /** 套餐目录。运营调整价格 / 额度改这里即可，前端只渲染服务端下发值。 */
 export const PLANS: readonly PlanDefinition[] = [
   { id: "free", priceFen: 0, yearlyPriceFen: 0, periodCredits: 0 },
-  { id: "pro", priceFen: 3_900, yearlyPriceFen: 39_000, periodCredits: 20_000 },
-  { id: "max", priceFen: 9_900, yearlyPriceFen: 99_000, periodCredits: 60_000 },
+  { id: "pro", priceFen: 3_900, yearlyPriceFen: 39_000, periodCredits: 5_000 },
+  { id: "max", priceFen: 9_900, yearlyPriceFen: 99_000, periodCredits: 15_000 },
 ] as const;
 
 /** 加量包定义。 */
@@ -150,8 +150,8 @@ export interface TopupDefinition {
 }
 
 export const TOPUPS: readonly TopupDefinition[] = [
-  { id: "topup-5k", priceFen: 1_000, credits: 5_000 },
-  { id: "topup-28k", priceFen: 5_000, credits: 28_000 },
+  { id: "topup-1k", priceFen: 1_000, credits: 1_000 },
+  { id: "topup-6k", priceFen: 5_000, credits: 6_000 },
 ] as const;
 
 export function findPlan(id: string): PlanDefinition | undefined {
@@ -162,7 +162,7 @@ export function findTopup(id: string): TopupDefinition | undefined {
   return TOPUPS.find((topup) => topup.id === id);
 }
 
-/** 把 token 数换算为积分：向上取整，1,000 tokens = 1 积分。 */
+/** 把 token 数换算为积分：向上取整，2,000 tokens = 1 积分。 */
 export function tokensToCredits(tokens: number): number {
   if (tokens <= 0) return 0;
   return Math.ceil(tokens / TOKENS_PER_CREDIT);
