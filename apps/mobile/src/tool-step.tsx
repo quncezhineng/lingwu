@@ -24,6 +24,7 @@ import {
   Trash2,
   X,
 } from "./icons";
+import { themed } from "./themed";
 import { colors } from "./ui";
 
 export type ToolStepStatus = "inProgress" | "executing" | "complete";
@@ -403,100 +404,102 @@ export function ToolStep({
   );
 }
 
-const styles = StyleSheet.create({
-  wrap: {
-    width: "100%",
-    // 与对话回复卡片同宽，避免工具卡片比正文窄一截。
-    maxWidth: 860,
-    alignSelf: "flex-start",
-  },
-  header: {
-    alignSelf: "flex-start",
-    maxWidth: "100%",
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderRadius: 10,
-    borderWidth: 1,
-    borderColor: colors.line,
-    backgroundColor: colors.surface,
-  },
-  headerPressed: {
-    backgroundColor: colors.overlay2,
-  },
-  headerStatic: {
-    opacity: 0.92,
-  },
-  title: {
-    flexShrink: 1,
-    color: colors.muted,
-    fontSize: 13,
-    lineHeight: 18,
-  },
-  spinner: {
-    width: 14,
-    height: 14,
-    transform: [{ scale: 0.72 }],
-  },
-  details: {
-    marginTop: 7,
-  },
-  rawDetails: {
-    gap: 13,
-    paddingHorizontal: 13,
-    paddingVertical: 12,
-    borderRadius: 14,
-    borderWidth: 1,
-    borderColor: colors.line,
-    backgroundColor: colors.surface,
-  },
-  section: {
-    gap: 6,
-  },
-  sectionLabel: {
-    color: colors.muted,
-    fontSize: 10,
-    fontWeight: "700",
-    letterSpacing: 1,
-    textTransform: "uppercase",
-  },
-  argumentRow: {
-    flexDirection: "row",
-    alignItems: "flex-start",
-    gap: 10,
-  },
-  argumentKey: {
-    width: 92,
-    flexShrink: 0,
-    color: colors.muted,
-    fontSize: 11,
-    lineHeight: 16,
-  },
-  argumentValue: {
-    flex: 1,
-    color: colors.text,
-    fontSize: 12,
-    lineHeight: 17,
-  },
-  outputScroll: {
-    maxHeight: 260,
-    borderRadius: 9,
-    backgroundColor: colors.paper,
-  },
-  outputContent: {
-    padding: 10,
-  },
-  output: {
-    color: colors.text,
-    fontSize: 12,
-    lineHeight: 17,
-    fontFamily: Platform.select({ ios: "Menlo", android: "monospace", default: "monospace" }),
-  },
-  truncated: {
-    color: colors.muted,
-    fontSize: 11,
-    lineHeight: 16,
-  },
-});
+const styles = themed(() =>
+  StyleSheet.create({
+    wrap: {
+      width: "100%",
+      // 与对话回复卡片同宽，避免工具卡片比正文窄一截。
+      maxWidth: 860,
+      alignSelf: "flex-start",
+    },
+    header: {
+      alignSelf: "flex-start",
+      maxWidth: "100%",
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 8,
+      paddingHorizontal: 12,
+      paddingVertical: 8,
+      borderRadius: 10,
+      borderWidth: 1,
+      borderColor: colors.line,
+      backgroundColor: colors.surface,
+    },
+    headerPressed: {
+      backgroundColor: colors.overlay2,
+    },
+    headerStatic: {
+      opacity: 0.92,
+    },
+    title: {
+      flexShrink: 1,
+      color: colors.muted,
+      fontSize: 13,
+      lineHeight: 18,
+    },
+    spinner: {
+      width: 14,
+      height: 14,
+      transform: [{ scale: 0.72 }],
+    },
+    details: {
+      marginTop: 7,
+    },
+    rawDetails: {
+      gap: 13,
+      paddingHorizontal: 13,
+      paddingVertical: 12,
+      borderRadius: 14,
+      borderWidth: 1,
+      borderColor: colors.line,
+      backgroundColor: colors.surface,
+    },
+    section: {
+      gap: 6,
+    },
+    sectionLabel: {
+      color: colors.muted,
+      fontSize: 10,
+      fontWeight: "700",
+      letterSpacing: 1,
+      textTransform: "uppercase",
+    },
+    argumentRow: {
+      flexDirection: "row",
+      alignItems: "flex-start",
+      gap: 10,
+    },
+    argumentKey: {
+      width: 92,
+      flexShrink: 0,
+      color: colors.muted,
+      fontSize: 11,
+      lineHeight: 16,
+    },
+    argumentValue: {
+      flex: 1,
+      color: colors.text,
+      fontSize: 12,
+      lineHeight: 17,
+    },
+    outputScroll: {
+      maxHeight: 260,
+      borderRadius: 9,
+      backgroundColor: colors.paper,
+    },
+    outputContent: {
+      padding: 10,
+    },
+    output: {
+      color: colors.text,
+      fontSize: 12,
+      lineHeight: 17,
+      fontFamily: Platform.select({ ios: "Menlo", android: "monospace", default: "monospace" }),
+    },
+    truncated: {
+      color: colors.muted,
+      fontSize: 11,
+      lineHeight: 16,
+    },
+  }),
+);

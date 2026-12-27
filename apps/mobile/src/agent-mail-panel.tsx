@@ -42,6 +42,7 @@ import {
 } from "./icons";
 import { copyText } from "./message-share";
 import { StatusBadge, type StatusTone } from "./status-badge";
+import { themed } from "./themed";
 import {
   Button,
   colors,
@@ -80,12 +81,12 @@ type CardTone = "sky" | "green" | "danger" | "neutral";
 type MailboxView = "mail" | "settings";
 type SenderListKind = "allowlist" | "blocklist" | "autoReplyAllowlist";
 
-const CARD_TONES: Record<CardTone, { background: string; foreground: string }> = {
+const CARD_TONES: Record<CardTone, { background: string; foreground: string }> = themed(() => ({
   sky: { background: colors.sky, foreground: colors.primaryStrong },
   green: { background: colors.green, foreground: colors.success },
   danger: { background: colors.errorSoft, foreground: colors.danger },
   neutral: { background: colors.surfaceSoft, foreground: colors.muted },
-};
+}));
 
 function messageStatusTone(status: AgentMailMessageStatus): StatusTone {
   switch (status) {

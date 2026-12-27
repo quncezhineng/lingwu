@@ -11,6 +11,7 @@ import {
 } from "react-native";
 import Markdown, { type MarkdownStyles, type RenderRules } from "react-native-markdown-renderer";
 import type { Artifact, BrowserSession } from "../../../packages/domain/src";
+import { CREDITS_EXHAUSTED_MARKER } from "../../../packages/domain/src";
 import type {
   AgentArtifact,
   AgentTask,
@@ -30,10 +31,11 @@ import { AssistantResponse } from "./assistant-response";
 import { taskHasDeletedOwner } from "./bot-resources";
 import { CardGrid } from "./card-grid";
 import { useChannels } from "./channels";
+import { CreditsExhaustedActions } from "./credits-gate";
 import { fileTypeName } from "./file-kind";
 import { isSystemProducedTask } from "./file-library";
 import { activeLocaleTag, type TranslationFn, type TranslationKey, useTranslation } from "./i18n";
-import { artifactTitle, runtimeLabelBilingual, statusLabel, tr } from "./i18n/translate";
+import { artifactTitle, runtimeLabel, statusLabel, tr } from "./i18n/translate";
 import {
   Activity,
   AlertTriangle,
@@ -130,6 +132,7 @@ import {
   taskRequiresSetup,
 } from "./task-presentation";
 import { breakpoints, fonts, radius } from "./theme";
+import { themed } from "./themed";
 import { Toggle } from "./toggle";
 import {
   Button,
@@ -174,13 +177,13 @@ function activeTask(task: AgentTask) {
 
 // 来源摘要的 Markdown 渲染：卡片本身空间很小，正文沿用 s.small 规格（11/17），
 // 标题逐级缩小并去掉默认下边框，段落与列表边距压缩，避免小卡片里出现大片留白。
-const evidenceMarkdownTextStyle: TextStyle = {
+const evidenceMarkdownTextStyle: TextStyle = themed<TextStyle>(() => ({
   color: colors.muted,
   fontFamily: fonts.serif,
   fontSize: 11,
   lineHeight: 17,
-};
-const evidenceMarkdownStyle: Partial<MarkdownStyles> = {
+}));
+const evidenceMarkdownStyle: Partial<MarkdownStyles> = themed<Partial<MarkdownStyles>>(() => ({
   text: evidenceMarkdownTextStyle,
   paragraph: { marginTop: 0, marginBottom: 2 },
   list: { marginBottom: 2 },
@@ -223,7 +226,7 @@ const evidenceMarkdownStyle: Partial<MarkdownStyles> = {
     marginBottom: 2,
   },
   hr: { backgroundColor: colors.line, height: 1, marginTop: 4, marginBottom: 4 },
-};
+}));
 // 文本节点保持 selectable，来源摘要仍可整段复制。
 const evidenceMarkdownRules: RenderRules = {
   textgroup: (node, children) => (
@@ -345,7 +348,7 @@ export function TaskCard({
         fontWeight: "600",
       }}
     >
-      {view.title}
+      {runtimeLabel(view.title)}
     </Text>
   );
   const status = view.attention ? (
@@ -394,7 +397,7 @@ export function TaskCard({
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={t("agent.openTaskLabel", { title: view.title })}
+      accessibilityLabel={t("agent.openTaskLabel", { title: runtimeLabel(view.title) })}
       accessibilityHint={
         view.attention
           ? t(view.attention === "review" ? "agent.reviewRequested" : "agent.inputNeeded")
@@ -916,7 +919,7 @@ export function TaskDetail({ taskId }: { taskId: string }) {
   );
   const files = detail?.files ?? [];
   return (
-    <Sheet botLayout title={view?.title || t("agent.taskTitle")} onClose={close}>
+    <Sheet botLayout title={runtimeLabel(view?.title) || t("agent.taskTitle")} onClose={close}>
       {(needsSetup || !!error) && (
         <Text
           accessibilityRole="alert"
@@ -1046,9 +1049,10 @@ export function TaskDetail({ taskId }: { taskId: string }) {
                 {t("agent.inputNeeded")}
               </Text>
               <AssistantResponse
-                content={view.question || t("agent.taskInputDescription")}
+                content={runtimeLabel(view.question) || t("agent.taskInputDescription")}
                 compact
               />
+              {!!view.question?.includes(CREDITS_EXHAUSTED_MARKER) && <CreditsExhaustedActions />}
               {fieldNames.map((name) =>
                 missing.some(
                   (field) =>
@@ -3998,7 +4002,7 @@ export function NotificationsSheet() {
                 <HoverPressable
                   key={item.id}
                   accessibilityRole="button"
-                  accessibilityLabel={runtimeLabelBilingual(item.title)}
+                  accessibilityLabel={runtimeLabel(item.title)}
                   onPress={() => void openNotification(item)}
                   style={({ pressed, hovered }) => ({
                     gap: 6,
@@ -4018,15 +4022,15 @@ export function NotificationsSheet() {
                 >
                   <View style={[s.between, { gap: 10 }]}>
                     <Text numberOfLines={2} style={s.heading}>
-                      {runtimeLabelBilingual(item.title)}
+                      {runtimeLabel(item.title)}
                     </Text>
                     {!item.read && <Chip>{t("agent.newChip")}</Chip>}
                   </View>
                   {!!item.body.trim() && (
-                    // 先对完整正文做固定文案双语化（需整句精确匹配），再截断成摘录，
-                    // 避免截断加 … 后匹配失败退回英文。未登记的模型正文原样返回。
+                    // 先对完整正文做固定文案本地化（需整句精确匹配），再截断成摘录，
+                    // 避免截断加 … 后匹配失败退回原文。未登记的模型正文原样返回。
                     <Text numberOfLines={2} style={s.small}>
-                      {notificationExcerpt(runtimeLabelBilingual(item.body))}
+                      {notificationExcerpt(runtimeLabel(item.body))}
                     </Text>
                   )}
                   <View style={[s.between, { gap: 10 }]}>

@@ -21,7 +21,7 @@ import { monitorOwnerId, pruneDeletedOwners } from "./bot-resources";
 import { CardGrid } from "./card-grid";
 import { useChannels } from "./channels";
 import { activeLocaleTag, type TranslationKey, useTranslation } from "./i18n";
-import { statusLabel } from "./i18n/translate";
+import { runtimeLabel, statusLabel } from "./i18n/translate";
 import { Bell, CalendarDays, ChevronRight, type IconComponent, Plus, Target } from "./icons";
 import { monitorScheduleText } from "./monitor-text";
 import { PageHeader } from "./page-header";
@@ -384,7 +384,7 @@ function GoalTrackCard({
           <ChevronRight size={15} color={colors.faint} />
         </View>
         <Text numberOfLines={2} style={[s.text, { fontWeight: "600" }]}>
-          {nextAction?.title ?? t("agent.goalTrackNoNext")}
+          {nextAction ? runtimeLabel(nextAction.title) : t("agent.goalTrackNoNext")}
         </Text>
         {nextAction && (
           <Text numberOfLines={1} style={[s.small, { color: colors.primaryStrong }]}>

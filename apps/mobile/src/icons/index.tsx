@@ -42,9 +42,6 @@ export type IconComponent = FC<IconProps>;
 /** 常规描边宽度基准（导航激活 2 见 `iconStroke`，底栏与常规同值）。 */
 export const DEFAULT_STROKE_WIDTH = iconStroke.regular;
 
-/** 未显式指定颜色时的兜底前景色，与正文色保持一致。 */
-const FALLBACK_COLOR = colors.iconFallback;
-
 /** 图标视图框边长。 */
 const VIEW_BOX = 24;
 
@@ -104,7 +101,8 @@ function createIcon(name: string, key: string): IconComponent {
   const definition = resolve(key);
   const Icon: IconComponent = ({
     size = VIEW_BOX,
-    color = FALLBACK_COLOR,
+    // 渲染时读取令牌，让未显式传色的图标跟随明暗主题。
+    color = colors.iconFallback,
     strokeWidth = DEFAULT_STROKE_WIDTH,
     fill,
     absoluteStrokeWidth,
@@ -217,6 +215,7 @@ export const MessageCircleQuestion = createIcon(
 );
 export const Minus = createIcon("Minus", ICON_KEYS.Minus);
 export const Monitor = createIcon("Monitor", ICON_KEYS.Monitor);
+export const Moon = createIcon("Moon", ICON_KEYS.Moon);
 export const MoreHorizontal = createIcon("MoreHorizontal", ICON_KEYS.MoreHorizontal);
 export const MousePointerClick = createIcon("MousePointerClick", ICON_KEYS.MousePointerClick);
 export const Newspaper = createIcon("Newspaper", ICON_KEYS.Newspaper);
@@ -246,6 +245,7 @@ export const Sparkles = createIcon("Sparkles", ICON_KEYS.Sparkles);
 export const Square = createIcon("Square", ICON_KEYS.Square);
 export const SquareCheck = createIcon("SquareCheck", ICON_KEYS.SquareCheck);
 export const Star = createIcon("Star", ICON_KEYS.Star);
+export const Sun = createIcon("Sun", ICON_KEYS.Sun);
 export const Tag = createIcon("Tag", ICON_KEYS.Tag);
 export const Target = createIcon("Target", ICON_KEYS.Target);
 export const Terminal = createIcon("Terminal", ICON_KEYS.Terminal);

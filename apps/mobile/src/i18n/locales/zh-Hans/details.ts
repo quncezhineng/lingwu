@@ -15,6 +15,9 @@ const details = {
   "details.settingsAccountDetail": "查看个人信息、登录方式与账号状态。",
   "details.settingsLanguageTitle": "界面语言",
   "details.settingsLanguageDetail": "切换灵悟的显示语言。",
+  "details.settingsAppearanceHeading": "外观",
+  "details.settingsThemeTitle": "主题",
+  "details.settingsThemeDetail": "在亮色与暗色之间切换。",
   "details.settingsPrivacy": "这些设置只影响当前工作区，并可随时修改。",
 
   // 邮件会话。

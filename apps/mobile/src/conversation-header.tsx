@@ -2,16 +2,17 @@ import { useEffect, useRef } from "react";
 import { Animated, Pressable, View } from "react-native";
 import { Text } from "./app-text";
 import { FileText } from "./icons";
+import { themed } from "./themed";
 import { colors } from "./ui";
 
 export type ConversationHeaderState = "ready" | "working" | "reconnecting" | "error";
 
-const tone: Record<ConversationHeaderState, string> = {
+const tone: Record<ConversationHeaderState, string> = themed(() => ({
   ready: colors.success,
   working: colors.primary,
   reconnecting: colors.orange,
   error: colors.danger,
-};
+}));
 
 export function ConversationHeader({
   title,

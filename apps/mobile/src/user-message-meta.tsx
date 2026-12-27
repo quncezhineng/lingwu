@@ -6,6 +6,7 @@ import { Copy } from "./icons";
 import { copyText } from "./message-share";
 import { formatMessageTime } from "./message-time";
 import { colors } from "./theme";
+import { themed } from "./themed";
 
 /**
  * 提问气泡右下角的一行元信息：发送时间 + 复制按钮。
@@ -55,21 +56,23 @@ export function UserMessageMeta({
   );
 }
 
-const styles = StyleSheet.create({
-  row: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "flex-end",
-    gap: 8,
-    // 气泡本身是右对齐的，这一行跟着贴右下角，不额外加内边距。
-    alignSelf: "flex-end",
-  },
-  time: {
-    fontSize: 11,
-    lineHeight: 16,
-    color: colors.faint,
-  },
-  button: {
-    paddingVertical: 1,
-  },
-});
+const styles = themed(() =>
+  StyleSheet.create({
+    row: {
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "flex-end",
+      gap: 8,
+      // 气泡本身是右对齐的，这一行跟着贴右下角，不额外加内边距。
+      alignSelf: "flex-end",
+    },
+    time: {
+      fontSize: 11,
+      lineHeight: 16,
+      color: colors.faint,
+    },
+    button: {
+      paddingVertical: 1,
+    },
+  }),
+);

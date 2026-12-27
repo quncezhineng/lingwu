@@ -17,20 +17,26 @@
  * 组件语义按 shadcn/ui 的 token convention 组织（见 `semantic`）：
  * background/foreground、card、popover、primary、secondary、muted、accent、
  * destructive、border、input、ring 成对出现，组件只消费语义令牌，不直接写色名。
- * 这一层完全是别名，所有色值仍来自上方 `colors`，主题颜色不发生变化。
+ * 这一层完全是别名，所有色值仍来自上方 `colors`。
+ *
+ * 亮 / 暗两套色板：`colors` / `semantic` / `statusColors` / `shadow` / `elevation`
+ * / `feedback` 都是「可运行时切换」的单一对象，由 `applyColorScheme` 就地改写，
+ * 组件里的内联样式（渲染时读取令牌）会自动跟随重渲染取到新值。
+ * 模块级静态样式（`StyleSheet.create` 或顶层样式常量）请用 `themed()` 包裹，
+ * 否则它们只在模块加载时求值一次、无法跟随切换（见 `themed.ts`）。
  *
  * 排版与布局按 TDesign 设计体系校准（见 `space` / `sizing` / `grid` / `elevation` /
  * `textScale`）：4px 基准栅格、字号 +8 的行高韵律、small / medium / large 三级控件
  * 尺寸、small→default→medium→large→circle 圆角梯度、三层递进阴影。
- * 这一层只约束尺寸、留白与层级，不引入也不改写任何色值，主题配色保持不变；
+ * 这一层只约束尺寸、留白与层级，不引入任何新色值，也不参与主题切换；
  * 项目使用 React Native（非 DOM），因此落地的是 TDesign 的设计规范而非 Web 组件实现。
  */
 import type { TextStyle, ViewStyle } from "react-native";
 import { Platform } from "react-native";
 import { webFontFamily } from "./font-family";
 
-/** 基础色板。 */
-export const colors = {
+/** 亮色基础色板（默认主题）。全站取色统一走下方可运行时切换的 `colors`。 */
+const lightColors = {
   canvas: "#F8F8F8", // 页面画布
   sidebar: "#F4F4F4", // 桌面导航底色，与画布形成一层极浅的空间分区
   paper: "#FFFFFF", // 卡片、输入框与浮层纸面
@@ -104,57 +110,133 @@ export const colors = {
   avatarLilac: "#F1ECF9",
 } as const;
 
+/** 色板键名清单：暗色必须逐键对齐，漏键会在类型层直接报错。 */
+type ColorTokens = { [K in keyof typeof lightColors]: string };
+
+/**
+ * 暗色基础色板。
+ *
+ * 与亮色同构：画布压到近黑、纸面抬高一档，描边改用低亮灰，文本反相为浅灰；
+ * 品牌蓝保持 `#3A83F7`，蓝色文字改用更亮的 `primaryStrong` 以达 AA；
+ * 涨跌 / 状态 / 链接色统一换成暗底高对比的浅色变体。
+ */
+const darkColors: ColorTokens = {
+  canvas: "#131417",
+  sidebar: "#17181C",
+  paper: "#1B1D21",
+  surface: "#22252A",
+  surfaceRaised: "#262A2F",
+  surfaceSoft: "#1F2226",
+  tertiary: "#2B2F35",
+  text: "#E6E8EA",
+  heading: "#D2D5D9",
+  pageTitle: "#C7CBCF",
+  muted: "#9AA1A9",
+  faint: "#8B929B",
+  disabled: "#5B6169",
+  line: "#2C3036",
+  lineSoft: "#24272C",
+  lineStrong: "#3A3F46",
+  controlLine: "#3E434A",
+  accentLine: "#28405F",
+  glass: "rgba(19,20,23,0.78)",
+  glassPressed: "rgba(23,24,28,0.92)",
+  overlay1: "rgba(255,255,255,0.05)",
+  overlay2: "rgba(255,255,255,0.09)",
+  overlay3: "rgba(255,255,255,0.13)",
+  primary: "#3A83F7",
+  onPrimary: "#FFFFFF",
+  primaryStrong: "#7FB0FF",
+  primaryAction: "#2F6FD8",
+  sky: "#1C2B45",
+  skyStrong: "#213250",
+  green: "rgba(64,190,140,0.16)",
+  success: "#4EC79B",
+  orange: "rgba(211,150,60,0.18)",
+  danger: "#F08494",
+  errorSoft: "rgba(240,132,148,0.14)",
+  modalShade: "rgba(0,0,0,0.6)",
+  toast: "#2E3238",
+  onToast: "#F2F3F4",
+  link: "#9CB6DE",
+  marketUp: "#F0708A",
+  marketDown: "#43C39B",
+  marketFlat: "#9AA1A9",
+  marketUpSurface: "rgba(240,112,138,0.16)",
+  marketDownSurface: "rgba(67,195,155,0.16)",
+  marketUpText: "#F58B9C",
+  marketDownText: "#5AD3AE",
+  alertVolume: "#D9A24A",
+  alertVolumeText: "#E8BE6E",
+  alertVolumeSurface: "rgba(217,162,74,0.18)",
+  shadow: "#000000",
+  iconFallback: "#E6E8EA",
+  viewport: "#0F1012",
+  avatarSand: "#3A3226",
+  avatarLilac: "#2E2A3E",
+};
+
+/** 当前生效色板（默认亮色，运行时由 `applyColorScheme` 就地切换）。 */
+export const colors: ColorTokens = { ...lightColors };
+
 /**
  * shadcn 语义令牌（唯一来源仍是上面的 `colors`）。
  *
  * 组件按「表面 + 前景」成对取色：`card` 配 `cardForeground`，
  * `primary` 配 `primaryForeground`，与 shadcn 的 token convention 一致。
- * 这里只做别名映射，没有引入任何新色值，也不会改变现有主题配色；
- * 需要换肤时只需改这一层，组件样式无需改动。
+ * 这里只做别名映射，没有引入任何新色值；切换主题时由 `applyColorScheme`
+ * 依据当前 `colors` 重新构建这一层，组件样式无需改动。
  */
-export const semantic = {
-  background: colors.canvas,
-  foreground: colors.text,
-  card: colors.paper,
-  cardForeground: colors.text,
-  popover: colors.paper,
-  popoverForeground: colors.text,
-  /** 选中 / 聚焦语义，沿用项目里「primary 只做描边与圆点」的约束。 */
-  primary: colors.primary,
-  primaryForeground: colors.onPrimary,
-  /** 实心操作按钮沿用项目既有的 primaryAction，避免改变按钮配色。 */
-  action: colors.primaryAction,
-  secondary: colors.surface,
-  secondaryForeground: colors.text,
-  muted: colors.surfaceSoft,
-  mutedForeground: colors.muted,
-  /** 更次要的文本（原本用 colors.faint 的地方）。 */
-  subtleForeground: colors.faint,
-  placeholder: colors.faint,
-  accent: colors.surface,
-  accentForeground: colors.text,
-  destructive: colors.danger,
-  destructiveForeground: colors.onPrimary,
-  border: colors.line,
-  input: colors.line,
-  /** 圆形图标按钮、头像圆钮、悬浮毛玻璃、胶囊、搜索条。 */
-  controlBorder: colors.controlLine,
-  ring: colors.primary,
-  sidebar: colors.sidebar,
-  sidebarForeground: colors.muted,
-  sidebarAccent: colors.surfaceSoft,
-  sidebarBorder: colors.line,
-  subtleBorder: colors.lineSoft,
-  overlay: colors.modalShade,
-} as const;
+function buildSemantic(c: ColorTokens) {
+  return {
+    background: c.canvas,
+    foreground: c.text,
+    card: c.paper,
+    cardForeground: c.text,
+    popover: c.paper,
+    popoverForeground: c.text,
+    /** 选中 / 聚焦语义，沿用项目里「primary 只做描边与圆点」的约束。 */
+    primary: c.primary,
+    primaryForeground: c.onPrimary,
+    /** 实心操作按钮沿用项目既有的 primaryAction，避免改变按钮配色。 */
+    action: c.primaryAction,
+    secondary: c.surface,
+    secondaryForeground: c.text,
+    muted: c.surfaceSoft,
+    mutedForeground: c.muted,
+    /** 更次要的文本（原本用 colors.faint 的地方）。 */
+    subtleForeground: c.faint,
+    placeholder: c.faint,
+    accent: c.surface,
+    accentForeground: c.text,
+    destructive: c.danger,
+    destructiveForeground: c.onPrimary,
+    border: c.line,
+    input: c.line,
+    /** 圆形图标按钮、头像圆钮、悬浮毛玻璃、胶囊、搜索条。 */
+    controlBorder: c.controlLine,
+    ring: c.primary,
+    sidebar: c.sidebar,
+    sidebarForeground: c.muted,
+    sidebarAccent: c.surfaceSoft,
+    sidebarBorder: c.line,
+    subtleBorder: c.lineSoft,
+    overlay: c.modalShade,
+  };
+}
+
+type SemanticTokens = ReturnType<typeof buildSemantic>;
+
+/** 当前生效语义令牌（默认亮色，随 `applyColorScheme` 就地重建）。 */
+export const semantic: SemanticTokens = buildSemantic(colors);
 
 /**
- * 状态语义（StatusBadge）。
+ * 状态语义（StatusBadge）。亮 / 暗各一套，随 `applyColorScheme` 切换。
  *
- * 四态统一中性底 `#EFEFEF`：只有 running 用蓝、waiting 用行动色（唯一需要用户动手的状态），
- * done / paused 压到 #666666（对 #EFEFEF 4.99:1，达 AA）。
+ * 亮色四态统一中性底 `#EFEFEF`：只有 running 用蓝、waiting 用行动色（唯一需要
+ * 用户动手的状态），done / paused 压到 #666666（对 #EFEFEF 4.99:1，达 AA）。
  */
-export const statusColors = {
+const lightStatusColors = {
   surface: "#EFEFEF",
   running: "#4369A2", // 4.83:1
   waiting: "#8C520E", // 行动色：等待审批/补充输入是唯一需要人工介入的状态
@@ -163,6 +245,63 @@ export const statusColors = {
   /** 计划步骤「已完成」图标的低饱和蓝灰（Demo .plan-step.done）。 */
   stepDone: "#8499B8",
 } as const;
+
+/** 暗色状态色：底抬到中灰，前景换成暗底高对比的浅色变体。 */
+const darkStatusColors = {
+  surface: "#2A2F36",
+  running: "#7FA8F2",
+  waiting: "#E0B266",
+  done: "#9AA1A9",
+  paused: "#9AA1A9",
+  stepDone: "#8499B8",
+} as const;
+
+type StatusTokens = { [K in keyof typeof lightStatusColors]: string };
+
+/** 当前生效状态色（默认亮色）。 */
+export const statusColors: StatusTokens = { ...lightStatusColors };
+
+/** 生效中的色彩方案。 */
+export type ColorScheme = "light" | "dark";
+let activeScheme: ColorScheme = "light";
+const schemeListeners = new Set<() => void>();
+
+/**
+ * 订阅色彩方案变化。
+ *
+ * `themed()`（静态样式重建）与主题 Provider（触发整树重渲染）都依赖它，
+ * 保证同一时刻所有消费令牌的地方看到的是同一套配色。
+ */
+export function subscribeColorScheme(listener: () => void): () => void {
+  schemeListeners.add(listener);
+  return () => {
+    schemeListeners.delete(listener);
+  };
+}
+
+/** 读取当前生效方案。 */
+export function getActiveColorScheme(): ColorScheme {
+  return activeScheme;
+}
+
+/**
+ * 切换色彩方案（纯运行时，无其它副作用）。
+ *
+ * 就地更新全部令牌对象 → 通知订阅者重建静态样式。调用方负责在之后
+ * 触发一次 React 重渲染，让内联样式读取到新值。
+ */
+export function applyColorScheme(scheme: ColorScheme): void {
+  if (scheme === activeScheme) return;
+  Object.assign(colors, scheme === "dark" ? darkColors : lightColors);
+  Object.assign(semantic, buildSemantic(colors));
+  Object.assign(statusColors, scheme === "dark" ? darkStatusColors : lightStatusColors);
+  Object.assign(shadow, scheme === "dark" ? darkShadow : lightShadow);
+  Object.assign(elevation, buildElevation(shadow));
+  feedback.hoverSurface = colors.overlay1;
+  feedback.pressedSurface = colors.overlay2;
+  activeScheme = scheme;
+  for (const listener of schemeListeners) listener();
+}
 
 /**
  * 频道「叠加头像」分层色（频道 = 多成员 Agent 群组，头像与 Agent 单符号形象区分）。
@@ -532,10 +671,9 @@ export const textScale = {
 /**
  * 阴影：只保留「浮在画布之上」这一层极淡的晕（shadcn 以 1px 描边为主）。
  *
- * 色值保持原样，只收紧扩散半径、位移与不透明度，让卡片与浮层更平整；
- * 同一元素只允许叠加一档阴影，避免多层阴影糊成灰边。
+ * 亮色沿用原色值；暗色改用纯黑并加强不透明度，否则在深底上完全不可见。
  */
-export const shadow = {
+const lightShadow = {
   /** 卡面（默认不用；需要浮起时用这一档）。 */
   card: {
     shadowColor: "#5A5A5A",
@@ -570,39 +708,79 @@ export const shadow = {
   },
 } as const satisfies Record<string, ViewStyle>;
 
+type ShadowTokens = { [K in keyof typeof lightShadow]: ViewStyle };
+
+/** 暗色阴影：纯黑 + 更高不透明度。 */
+const darkShadow: ShadowTokens = {
+  card: {
+    shadowColor: "#000000",
+    shadowOpacity: 0.3,
+    shadowRadius: 6,
+    shadowOffset: { width: 0, height: 1 },
+    elevation: 1,
+  },
+  composer: {
+    shadowColor: "#000000",
+    shadowOpacity: 0.35,
+    shadowRadius: 10,
+    shadowOffset: { width: 0, height: 2 },
+    elevation: 2,
+  },
+  drawer: {
+    shadowColor: "#000000",
+    shadowOpacity: 0.35,
+    shadowRadius: 8,
+    shadowOffset: { width: -2, height: 0 },
+    elevation: 4,
+  },
+  sheet: {
+    shadowColor: "#000000",
+    shadowOpacity: 0.45,
+    shadowRadius: 16,
+    shadowOffset: { width: 0, height: 6 },
+    elevation: 10,
+  },
+};
+
+/** 当前生效阴影色（默认亮色，随 `applyColorScheme` 就地切换）。 */
+export const shadow: ShadowTokens = { ...lightShadow };
+
 /**
  * 层级阴影（TDesign shadow-1 / shadow-2 / shadow-3 三级递进）。
  *
- * 阴影色一律复用上方 `shadow` 里已登记的色值，不引入任何新颜色；
+ * 阴影色一律复用当前 `shadow` 里已登记的色值，不引入任何新颜色；
  * 只把位移、扩散与不透明度排成「贴着画布 / 浮在画布 / 盖在画布上」三级，
  * 卡片默认仍靠 1px 描边建立层级，只有浮层消费 level2 / level3。
  */
-export const elevation = {
-  /** 贴着画布：需要强调的卡片、悬停态容器。 */
-  level1: {
-    shadowColor: shadow.card.shadowColor,
+function buildElevation(s: ShadowTokens) {
+  const level1: ViewStyle = {
+    shadowColor: s.card.shadowColor,
     shadowOpacity: 0.04,
     shadowRadius: 4,
     shadowOffset: { width: 0, height: 1 },
     elevation: 1,
-  },
-  /** 浮在画布：输入区、下拉菜单、抽屉。 */
-  level2: {
-    shadowColor: shadow.composer.shadowColor,
+  };
+  const level2: ViewStyle = {
+    shadowColor: s.composer.shadowColor,
     shadowOpacity: 0.07,
     shadowRadius: 12,
     shadowOffset: { width: 0, height: 3 },
     elevation: 4,
-  },
-  /** 盖在画布上：模态面板、全屏浮层。 */
-  level3: {
-    shadowColor: shadow.sheet.shadowColor,
+  };
+  const level3: ViewStyle = {
+    shadowColor: s.sheet.shadowColor,
     shadowOpacity: 0.1,
     shadowRadius: 24,
     shadowOffset: { width: 0, height: 8 },
     elevation: 10,
-  },
-} as const satisfies Record<string, ViewStyle>;
+  };
+  return { level1, level2, level3 };
+}
+
+type ElevationTokens = ReturnType<typeof buildElevation>;
+
+/** 当前生效层级阴影（随 `applyColorScheme` 就地重建）。 */
+export const elevation: ElevationTokens = buildElevation(shadow);
 
 /**
  * 断点。
@@ -645,7 +823,12 @@ export const motion = {
  * 全站只允许这三档：悬停用最浅的一层底、按压加深一档、禁用统一降透明度。
  * 组件不再各写 0.8 / 0.85 / 0.9 / 0.35 / 0.4，反馈强度因此保持一致。
  */
-export const feedback = {
+export const feedback: {
+  hoverSurface: string;
+  pressedSurface: string;
+  pressedOpacity: number;
+  disabledOpacity: number;
+} = {
   /** 悬停底色（等价于最浅的 overlay1）。 */
   hoverSurface: colors.overlay1,
   /** 按压底色，比悬停再深一档。 */
@@ -654,7 +837,7 @@ export const feedback = {
   pressedOpacity: 0.9,
   /** 禁用态透明度。 */
   disabledOpacity: 0.4,
-} as const;
+};
 
 /**
  * 图标线宽：常规与底栏统一 1.75，仅导航激活态用 2（Lucide 默认线宽）。

@@ -8,6 +8,7 @@ import {
   ScrollView,
   View,
 } from "react-native";
+import { CREDITS_EXHAUSTED_MARKER } from "../../../packages/domain/src";
 import type { AgentArtifact } from "../../../packages/domain/src/agent";
 import {
   type Channel,
@@ -57,6 +58,8 @@ import {
   pinnedTailNudge,
   restorePrependOffset,
 } from "./conversation-scroll";
+import { stripCreditsMarker } from "./conversation-stream";
+import { CreditsExhaustedActions } from "./credits-gate";
 import { ComposerAttachments, FilePickerSheet } from "./file-picker";
 import { pickAndUploadFile } from "./file-upload";
 import { FollowUpSuggestions, type FollowUpTurn } from "./follow-up-suggestions";
@@ -84,7 +87,7 @@ import { skillCatalog } from "./skill-catalog";
 import { TaskAnalysisCard } from "./task-analysis-card";
 import { TASK_ANALYSIS_ACTIVE, taskAnalysisView } from "./task-analysis-logic";
 import { ToolStep } from "./tool-step";
-import { Button, colors, fonts, radius, Sheet, s, shadow } from "./ui";
+import { Button, colors, ErrorNotice, fonts, radius, Sheet, s, shadow } from "./ui";
 import { UserMessageMeta } from "./user-message-meta";
 import { useWorkspace } from "./workspace";
 
@@ -158,6 +161,9 @@ export function ChannelChatScreen({
   const [busy, setBusy] = useState(false);
   // 暂停态：断流后 busy 会变假，用独立状态记住「这一轮还可以继续」。
   const [paused, setPaused] = useState(false);
+  // 内置模型积分不足：服务端整轮拦截时下发的提示（已剥离机器标记），
+  // 用于展示常驻提示条与「去充值 / 配置我的模型」两条出路，而不是一闪而过的 toast。
+  const [creditsNotice, setCreditsNotice] = useState("");
   const [streamingIds, setStreamingIds] = useState<ReadonlySet<string>>(() => new Set());
   const [awayFromLatest, setAwayFromLatest] = useState(false);
   const listRef = useRef<ScrollView>(null);
@@ -627,6 +633,8 @@ export function ChannelChatScreen({
   /** 打开一轮频道 SSE；发送与「继续分析」共用，只换流不重复插入用户气泡。 */
   const openStream = useCallback(
     (body: ChannelChatRequest) => {
+      // 新一轮开始即清掉上一轮的积分提示，避免旧提示残留。
+      setCreditsNotice("");
       try {
         streamRef.current = streamChannelChat(api, channel.id, body, {
           onEvent: (event, data) => {
@@ -728,7 +736,17 @@ export function ChannelChatScreen({
                 }),
               );
             } else if (event === "error") {
-              notify(String(data.message ?? t("channels.chatFailed")));
+              const message = String(data.message ?? "");
+              if (message.includes(CREDITS_EXHAUSTED_MARKER)) {
+                // 内置模型积分不足：整轮被拦截，展示常驻提示条与出路按钮，并停下本轮。
+                setCreditsNotice(stripCreditsMarker(message) || t("chat.creditsExhausted"));
+                setBusy(false);
+                setPaused(false);
+                pendingTurn.current = null;
+                setStreamingIds(new Set());
+              } else {
+                notify(message || t("channels.chatFailed"));
+              }
             }
           },
           onError: (message) => {
@@ -1073,7 +1091,7 @@ export function ChannelChatScreen({
           <View style={{ paddingVertical: 4 }}>
             <TaskAnalysisCard
               label={t(analysis.labelKey)}
-              title={analysis.task.title}
+              title={runtimeLabel(analysis.task.title)}
               waiting={analysis.waiting}
               question={analysis.question ? runtimeLabel(analysis.question) : undefined}
               progress={
@@ -1087,6 +1105,14 @@ export function ChannelChatScreen({
           <View style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingVertical: 4 }}>
             <Sparkles size={14} color={colors.primary} />
             <Text style={[s.small, { color: colors.primary }]}>{t("channels.sending")}</Text>
+          </View>
+        )}
+
+        {!!creditsNotice && (
+          // 内置模型积分不足：与单聊同款提示条 + 两条出路（去充值 / 配置我的模型）。
+          <View style={{ paddingVertical: 4, gap: 8 }}>
+            <ErrorNotice error={creditsNotice} />
+            <CreditsExhaustedActions />
           </View>
         )}
       </ScrollView>

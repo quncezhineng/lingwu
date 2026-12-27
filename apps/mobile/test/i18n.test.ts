@@ -207,12 +207,21 @@ test("runtimeLabel 把服务端固定英文文案翻译为当前语言，未登�
     );
     // 模型动态生成的内容不在映射表内，必须原样返回。
     assert.equal(runtimeLabel("随便一段模型生成的文字"), "随便一段模型生成的文字");
+    // 「每日市场简报 · 日期」标题按当前语言重建，中英两种原文都能回读日期。
+    assert.equal(runtimeLabel("每日市场简报 · 2026-12-27"), "每日市场简报 · 2026-12-27");
+    assert.equal(runtimeLabel("Daily market briefing · 2026-12-27"), "每日市场简报 · 2026-12-27");
     // 空值返回空串，便于在 `task.question || ...` 这类短路表达式中使用。
     assert.equal(runtimeLabel(""), "");
     assert.equal(runtimeLabel(undefined), "");
     setActiveLocale("en");
     assert.equal(runtimeLabel("Understand the outcome"), "Understand the outcome");
     assert.equal(runtimeLabel("Started working"), "Started working");
+    // 英文界面下简报标题也只显示英文（中文任务标题同样被重建）。
+    assert.equal(runtimeLabel("每日市场简报 · 2026-12-27"), "Daily market briefing · 2026-12-27");
+    assert.equal(
+      runtimeLabel("Daily market briefing · 2026-12-27"),
+      "Daily market briefing · 2026-12-27",
+    );
   } finally {
     setActiveLocale(original);
   }

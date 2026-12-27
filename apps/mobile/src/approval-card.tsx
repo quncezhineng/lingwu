@@ -14,6 +14,7 @@ import {
   Mail,
   ShieldAlert,
 } from "./icons";
+import { themed } from "./themed";
 import { Button, colors, ErrorNotice } from "./ui";
 
 interface PreviewRow {
@@ -411,129 +412,131 @@ export function ApprovalCard({
   );
 }
 
-const styles = StyleSheet.create({
-  wrap: { alignSelf: "flex-start", width: "100%", maxWidth: 600 },
-  /** 审批卡：白底 + 1px 描边 + 11px 圆角，靠边框分层而不是阴影。 */
-  card: {
-    width: "100%",
-    overflow: "hidden",
-    borderRadius: 11,
-    backgroundColor: colors.paper,
-    borderWidth: 1,
-    borderColor: colors.line,
-  },
-  sensitiveCard: { borderColor: colors.errorSoft },
-  header: {
-    flexDirection: "row",
-    alignItems: "flex-start",
-    gap: 12,
-    padding: 14,
-    paddingBottom: 10,
-  },
-  iconBox: {
-    width: 40,
-    height: 40,
-    flexShrink: 0,
-    alignItems: "center",
-    justifyContent: "center",
-    borderRadius: 10,
-    // 图标底座走中性面（surface），敏感操作才切到语义浅底。
-    backgroundColor: colors.surface,
-  },
-  sensitiveIconBox: { backgroundColor: colors.errorSoft },
-  headerText: { flex: 1, minWidth: 0, gap: 2 },
-  eyebrow: { color: colors.muted, fontSize: 12, lineHeight: 18, fontWeight: "500" },
-  summary: { color: colors.text, fontSize: 16, lineHeight: 22, fontWeight: "600" },
-  destination: { flexDirection: "row", alignItems: "center", gap: 5, marginTop: 3 },
-  destinationText: { flexShrink: 1, color: colors.muted, fontSize: 13, lineHeight: 18 },
-  purpose: { color: colors.muted, fontSize: 13, lineHeight: 18, marginTop: 3 },
-  warning: {
-    flexDirection: "row",
-    alignItems: "flex-start",
-    gap: 6,
-    paddingHorizontal: 14,
-    paddingBottom: 10,
-  },
-  warningText: { flex: 1, color: colors.danger, fontSize: 12, lineHeight: 17 },
-  previewOuter: { paddingHorizontal: 14, paddingBottom: 10 },
-  /** 明细区：次级面填充 + 10px 圆角，与主卡形成面阶梯。 */
-  preview: {
-    borderRadius: 10,
-    backgroundColor: colors.surface,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-  },
-  previewLabel: { color: colors.muted, fontSize: 11, fontWeight: "600", marginBottom: 5 },
-  previewCollapsed: { maxHeight: 180, overflow: "hidden" },
-  previewRow: { paddingVertical: 4, gap: 1 },
-  rowLabel: {
-    color: colors.muted,
-    fontSize: 10,
-    fontWeight: "600",
-    textTransform: "uppercase",
-    letterSpacing: 0.4,
-  },
-  // 明细值用等宽数字对齐（tabular-nums），避免逐行参差。
-  rowValue: {
-    color: colors.text,
-    fontSize: 12,
-    lineHeight: 18,
-    fontVariant: ["tabular-nums"] as const,
-  },
-  more: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 4,
-    alignSelf: "flex-start",
-    paddingVertical: 4,
-    paddingHorizontal: 6,
-    borderRadius: 10,
-  },
-  morePressed: { backgroundColor: colors.overlay1 },
-  moreText: { color: colors.text, fontSize: 12, fontWeight: "500" },
-  actions: { paddingHorizontal: 14, paddingTop: 8, paddingBottom: 14, gap: 8 },
-  fullButton: { width: "100%", minHeight: 38, borderRadius: 999 },
-  detailsButton: {
-    alignSelf: "center",
-    paddingVertical: 4,
-    paddingHorizontal: 8,
-    borderRadius: 10,
-  },
-  detailsPressed: { backgroundColor: colors.overlay1 },
-  // 链接型强调文字统一用品牌深紫（colors.primary）。
-  detailsText: { color: colors.primaryStrong, fontSize: 12, fontWeight: "500" },
-  onceNote: { color: colors.faint, fontSize: 12, lineHeight: 16, textAlign: "center" },
-  /** 决议后的一行结果：只保留标题、状态与时间。 */
-  resolvedCard: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-    borderRadius: 10,
-    borderWidth: 1,
-    borderColor: colors.line,
-    backgroundColor: colors.paper,
-  },
-  resolvedSummary: { flex: 1, color: colors.muted, fontSize: 13 },
-  /** 折叠态的「详情」文字链。 */
-  detailsLink: { color: colors.link, fontSize: 11, lineHeight: 16 },
-  statusRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 6,
-    borderTopWidth: 1,
-    borderTopColor: colors.line,
-    paddingHorizontal: 14,
-    paddingVertical: 11,
-  },
-  statusText: { color: colors.muted, fontSize: 13, fontWeight: "500" },
-  statusSucceeded: { color: colors.success },
-  time: {
-    marginLeft: "auto",
-    color: colors.muted,
-    fontSize: 12,
-    fontVariant: ["tabular-nums"] as const,
-  },
-  errorWrap: { paddingHorizontal: 14, paddingBottom: 12 },
-});
+const styles = themed(() =>
+  StyleSheet.create({
+    wrap: { alignSelf: "flex-start", width: "100%", maxWidth: 600 },
+    /** 审批卡：白底 + 1px 描边 + 11px 圆角，靠边框分层而不是阴影。 */
+    card: {
+      width: "100%",
+      overflow: "hidden",
+      borderRadius: 11,
+      backgroundColor: colors.paper,
+      borderWidth: 1,
+      borderColor: colors.line,
+    },
+    sensitiveCard: { borderColor: colors.errorSoft },
+    header: {
+      flexDirection: "row",
+      alignItems: "flex-start",
+      gap: 12,
+      padding: 14,
+      paddingBottom: 10,
+    },
+    iconBox: {
+      width: 40,
+      height: 40,
+      flexShrink: 0,
+      alignItems: "center",
+      justifyContent: "center",
+      borderRadius: 10,
+      // 图标底座走中性面（surface），敏感操作才切到语义浅底。
+      backgroundColor: colors.surface,
+    },
+    sensitiveIconBox: { backgroundColor: colors.errorSoft },
+    headerText: { flex: 1, minWidth: 0, gap: 2 },
+    eyebrow: { color: colors.muted, fontSize: 12, lineHeight: 18, fontWeight: "500" },
+    summary: { color: colors.text, fontSize: 16, lineHeight: 22, fontWeight: "600" },
+    destination: { flexDirection: "row", alignItems: "center", gap: 5, marginTop: 3 },
+    destinationText: { flexShrink: 1, color: colors.muted, fontSize: 13, lineHeight: 18 },
+    purpose: { color: colors.muted, fontSize: 13, lineHeight: 18, marginTop: 3 },
+    warning: {
+      flexDirection: "row",
+      alignItems: "flex-start",
+      gap: 6,
+      paddingHorizontal: 14,
+      paddingBottom: 10,
+    },
+    warningText: { flex: 1, color: colors.danger, fontSize: 12, lineHeight: 17 },
+    previewOuter: { paddingHorizontal: 14, paddingBottom: 10 },
+    /** 明细区：次级面填充 + 10px 圆角，与主卡形成面阶梯。 */
+    preview: {
+      borderRadius: 10,
+      backgroundColor: colors.surface,
+      paddingHorizontal: 12,
+      paddingVertical: 10,
+    },
+    previewLabel: { color: colors.muted, fontSize: 11, fontWeight: "600", marginBottom: 5 },
+    previewCollapsed: { maxHeight: 180, overflow: "hidden" },
+    previewRow: { paddingVertical: 4, gap: 1 },
+    rowLabel: {
+      color: colors.muted,
+      fontSize: 10,
+      fontWeight: "600",
+      textTransform: "uppercase",
+      letterSpacing: 0.4,
+    },
+    // 明细值用等宽数字对齐（tabular-nums），避免逐行参差。
+    rowValue: {
+      color: colors.text,
+      fontSize: 12,
+      lineHeight: 18,
+      fontVariant: ["tabular-nums"] as const,
+    },
+    more: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 4,
+      alignSelf: "flex-start",
+      paddingVertical: 4,
+      paddingHorizontal: 6,
+      borderRadius: 10,
+    },
+    morePressed: { backgroundColor: colors.overlay1 },
+    moreText: { color: colors.text, fontSize: 12, fontWeight: "500" },
+    actions: { paddingHorizontal: 14, paddingTop: 8, paddingBottom: 14, gap: 8 },
+    fullButton: { width: "100%", minHeight: 38, borderRadius: 999 },
+    detailsButton: {
+      alignSelf: "center",
+      paddingVertical: 4,
+      paddingHorizontal: 8,
+      borderRadius: 10,
+    },
+    detailsPressed: { backgroundColor: colors.overlay1 },
+    // 链接型强调文字统一用品牌深紫（colors.primary）。
+    detailsText: { color: colors.primaryStrong, fontSize: 12, fontWeight: "500" },
+    onceNote: { color: colors.faint, fontSize: 12, lineHeight: 16, textAlign: "center" },
+    /** 决议后的一行结果：只保留标题、状态与时间。 */
+    resolvedCard: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 8,
+      paddingHorizontal: 14,
+      paddingVertical: 10,
+      borderRadius: 10,
+      borderWidth: 1,
+      borderColor: colors.line,
+      backgroundColor: colors.paper,
+    },
+    resolvedSummary: { flex: 1, color: colors.muted, fontSize: 13 },
+    /** 折叠态的「详情」文字链。 */
+    detailsLink: { color: colors.link, fontSize: 11, lineHeight: 16 },
+    statusRow: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 6,
+      borderTopWidth: 1,
+      borderTopColor: colors.line,
+      paddingHorizontal: 14,
+      paddingVertical: 11,
+    },
+    statusText: { color: colors.muted, fontSize: 13, fontWeight: "500" },
+    statusSucceeded: { color: colors.success },
+    time: {
+      marginLeft: "auto",
+      color: colors.muted,
+      fontSize: 12,
+      fontVariant: ["tabular-nums"] as const,
+    },
+    errorWrap: { paddingHorizontal: 14, paddingBottom: 12 },
+  }),
+);

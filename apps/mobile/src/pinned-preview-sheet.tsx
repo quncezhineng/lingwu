@@ -6,15 +6,16 @@ import { formatSkillTokens } from "./agent-space-model";
 import { Text } from "./app-text";
 import { useTranslation } from "./i18n";
 import { colors, radius, semantic, space } from "./theme";
+import { themed } from "./themed";
 import { HoverPressable, Sheet, s } from "./ui";
 import { useWorkspace } from "./workspace";
 
 /** 分段着色：平台配置 / 频道 / 本 Agent 各一档、很淡的左侧色条。 */
-const ORIGIN_ACCENT: Record<SkillOrigin, string> = {
+const ORIGIN_ACCENT: Record<SkillOrigin, string> = themed(() => ({
   platform: colors.primaryStrong,
   channel: colors.success,
   agent: colors.faint,
-};
+}));
 
 /**
  * 预览正文用等宽字体：与「智能体电脑」控制台、工具步骤同一套字体栈，

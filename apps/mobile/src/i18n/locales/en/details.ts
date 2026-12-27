@@ -16,6 +16,9 @@ const details = {
     "Review your personal details, sign-in method and account status.",
   "details.settingsLanguageTitle": "Interface language",
   "details.settingsLanguageDetail": "Choose the language used across LingWu.",
+  "details.settingsAppearanceHeading": "Appearance",
+  "details.settingsThemeTitle": "Theme",
+  "details.settingsThemeDetail": "Switch between light and dark.",
   "details.settingsPrivacy":
     "These settings affect only this workspace and can be changed anytime.",
 

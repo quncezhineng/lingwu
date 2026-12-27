@@ -5,6 +5,7 @@ import { activeLocaleTag, type TranslationFn, useTranslation } from "./i18n";
 import { Bell, Clock3 } from "./icons";
 import type { ReminderItem, ReminderResult } from "./reminder-result";
 import { parseReminderResult } from "./reminder-result";
+import { themed } from "./themed";
 import { colors } from "./ui";
 
 function conditionLabel(reminder: ReminderItem, t: TranslationFn): string {
@@ -87,29 +88,31 @@ function ReminderList({ data, t }: { data: ReminderResult; t: TranslationFn }) {
   );
 }
 
-const styles = StyleSheet.create({
-  list: { gap: 11 },
-  item: { flexDirection: "row", alignItems: "flex-start", gap: 9 },
-  itemIcon: {
-    width: 28,
-    height: 28,
-    borderRadius: 9,
-    alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: colors.surface,
-  },
-  itemBody: { flex: 1, gap: 2 },
-  itemTitle: { color: colors.text, fontSize: 14, lineHeight: 19, fontWeight: "500" },
-  meta: { color: colors.muted, fontSize: 12, lineHeight: 17 },
-  sectionLabel: {
-    color: colors.muted,
-    fontSize: 10,
-    lineHeight: 15,
-    fontWeight: "700",
-    letterSpacing: 1,
-    textTransform: "uppercase",
-  },
-  alerts: { gap: 9, paddingTop: 3 },
-  loading: { flexDirection: "row", alignItems: "center", gap: 8 },
-  muted: { color: colors.muted, fontSize: 13, lineHeight: 19 },
-});
+const styles = themed(() =>
+  StyleSheet.create({
+    list: { gap: 11 },
+    item: { flexDirection: "row", alignItems: "flex-start", gap: 9 },
+    itemIcon: {
+      width: 28,
+      height: 28,
+      borderRadius: 9,
+      alignItems: "center",
+      justifyContent: "center",
+      backgroundColor: colors.surface,
+    },
+    itemBody: { flex: 1, gap: 2 },
+    itemTitle: { color: colors.text, fontSize: 14, lineHeight: 19, fontWeight: "500" },
+    meta: { color: colors.muted, fontSize: 12, lineHeight: 17 },
+    sectionLabel: {
+      color: colors.muted,
+      fontSize: 10,
+      lineHeight: 15,
+      fontWeight: "700",
+      letterSpacing: 1,
+      textTransform: "uppercase",
+    },
+    alerts: { gap: 9, paddingTop: 3 },
+    loading: { flexDirection: "row", alignItems: "center", gap: 8 },
+    muted: { color: colors.muted, fontSize: 13, lineHeight: 19 },
+  }),
+);

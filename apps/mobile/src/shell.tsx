@@ -50,6 +50,7 @@ import {
 import { relativeDate } from "./relative-date";
 import { toggleSidebar, useSidebarCollapsed } from "./sidebar-state";
 import { layout } from "./theme";
+import { themed } from "./themed";
 import { useLingWuThread } from "./threads";
 import {
   Button,
@@ -1149,7 +1150,7 @@ export function ChatsColumn() {
   );
 }
 
-const columnHeading = {
+const columnHeading = themed(() => ({
   fontSize: 11,
   lineHeight: 17,
   fontWeight: "600" as const,
@@ -1158,6 +1159,10 @@ const columnHeading = {
   paddingHorizontal: space.tight,
   paddingTop: space.tight,
   paddingBottom: space.hairline,
-};
+}));
 
-const columnHeadingCompact = { ...columnHeading, paddingHorizontal: 0, paddingTop: 0 };
+const columnHeadingCompact = themed(() => ({
+  ...columnHeading,
+  paddingHorizontal: 0,
+  paddingTop: 0,
+}));

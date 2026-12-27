@@ -4,14 +4,16 @@ import type { AgentAvatarId } from "./agent-space-model";
 import { Text } from "./app-text";
 import { Pencil } from "./icons";
 import { avatarStacks, colors, radius } from "./theme";
+import { themed } from "./themed";
 
-const palette: Record<AgentAvatarId, { background: string; foreground: string; glyph: string }> = {
-  orb: { background: colors.primary, foreground: colors.onPrimary, glyph: "" },
-  bloom: { background: "#E8EFFF", foreground: "#477BC9", glyph: "✦" },
-  moon: { background: "#E9EDF4", foreground: "#657488", glyph: "◕" },
-  planet: { background: "#E8F0FA", foreground: "#4F7CAE", glyph: "◎" },
-  cat: { background: "#F0EEF8", foreground: "#8C80A8", glyph: "⌁" },
-};
+const palette: Record<AgentAvatarId, { background: string; foreground: string; glyph: string }> =
+  themed(() => ({
+    orb: { background: colors.primary, foreground: colors.onPrimary, glyph: "" },
+    bloom: { background: "#E8EFFF", foreground: "#477BC9", glyph: "✦" },
+    moon: { background: "#E9EDF4", foreground: "#657488", glyph: "◕" },
+    planet: { background: "#E8F0FA", foreground: "#4F7CAE", glyph: "◎" },
+    cat: { background: "#F0EEF8", foreground: "#8C80A8", glyph: "⌁" },
+  }));
 
 /** 把叠层放到圆心附近：以圆心为基准偏移 dx/dy，并中分宽高。 */
 function place(center: number, width: number, height: number, dx: number, dy: number) {

@@ -16,6 +16,7 @@ const subscription = {
 
   // —— 套餐名称 ——
   "subscription.planFree": "免费版",
+  "subscription.planPlus": "Plus 版",
   "subscription.planPro": "专业版",
   "subscription.planMax": "旗舰版",
 
@@ -29,7 +30,13 @@ const subscription = {
   "subscription.bucketFree": "免费积分",
   "subscription.bucketBonus": "加量包积分",
   "subscription.noCredits": "暂无可用积分",
-  "subscription.freeExpires": "剩余积分将于 {date} 过期",
+  "subscription.expiresOn": "将于 {date} 过期",
+  "subscription.bucketDetailAvailable": "可用 {count}",
+  "subscription.bucketDetailEmpty": "该分类暂无可用积分明细。",
+  "subscription.lotGrantedOn": "获得于 {date}",
+  "subscription.lotNoExpiry": "长期有效",
+  "subscription.lotCountOne": "1 笔",
+  "subscription.lotCount": "{count} 笔",
   "subscription.creditsNote":
     "套餐积分仅展示当前周期可用额度。积分在各功能间共享使用，任务运行过程中即时消耗，数据更新可能有延迟。",
   "subscription.rangeToday": "今天",
@@ -79,10 +86,12 @@ const subscription = {
   "subscription.choosePlan": "选择套餐",
   "subscription.monthly": "按月",
   "subscription.yearly": "按年",
-  "subscription.yearlyHint": "按年付费立省 17%。",
+  "subscription.yearlyHint": "按年付费立省 15%。",
   "subscription.perMonth": "每月",
   "subscription.perYear": "每年",
   "subscription.planCredits": "每月 {count} 积分",
+  "subscription.planFreeCredits": "注册赠送 {count} 积分",
+  "subscription.freePrice": "免费",
   "subscription.currentBadge": "当前套餐",
   "subscription.payWith": "支付方式",
   "subscription.payAlipay": "支付宝",
@@ -95,7 +104,6 @@ const subscription = {
   "subscription.topupTitle": "加量包",
   "subscription.buy": "购买",
   "subscription.topupCredits": "{count} 积分",
-  "subscription.balanceAfter": "当前余额：{count}",
 
   // —— 邀请好友 ——
   "subscription.inviteRow": "邀请好友",

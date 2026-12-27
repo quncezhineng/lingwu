@@ -19,6 +19,7 @@ import {
   defaultPromptSystemBudget,
 } from "../config.ts";
 import { connectionGuidance, invokeConnection } from "../connectors/service.ts";
+import { CREDITS_EXHAUSTED_TASK_NOTICE, CreditsService } from "../credits.ts";
 import { logPromptReport } from "../log.ts";
 import { searchDescription, searchInputSchema, searchInstructions } from "../search.ts";
 import { recordSkillUsage } from "../usage.ts";
@@ -67,6 +68,12 @@ export async function executeModelTask(
       question:
         "A model is required for this open-ended task. Configure your model connection in My settings, then reply ‘continue’. The document, monitor and finance workflows can run without a model.",
     };
+  // 内置模型的积分硬拦截：余额不足时暂停任务，等用户充值或自配模型后回复「继续」。
+  // 只在「服务端内置模型且用户未自配连接」时计量；自配模型（自带 Key）一律放行。
+  if (model.source === "server" && !model.connection) {
+    const allowance = await new CreditsService(service.db).hasAllowance(owner);
+    if (!allowance) return { status: "waiting_input", question: CREDITS_EXHAUSTED_TASK_NOTICE };
+  }
   let task = initial;
   let outcome: Partial<AgentTask> | undefined;
   const operations =

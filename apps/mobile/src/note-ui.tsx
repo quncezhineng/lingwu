@@ -41,6 +41,7 @@ import {
   useNotesState,
 } from "./notes";
 import { localizedSymbolName } from "./symbol-names";
+import { themed } from "./themed";
 import {
   Button,
   Chip,
@@ -77,7 +78,7 @@ const STATUS_LABEL: Record<ThesisStatus, TranslationKey> = {
 };
 
 const STATUS_COLOR: Record<ThesisStatus, { text: string; background: string; icon: typeof Check }> =
-  {
+  themed<Record<ThesisStatus, { text: string; background: string; icon: typeof Check }>>(() => ({
     VALIDATED: { text: colors.success, background: colors.green, icon: Check },
     ACTIVE: {
       text: colors.alertVolumeText,
@@ -86,7 +87,7 @@ const STATUS_COLOR: Record<ThesisStatus, { text: string; background: string; ico
     },
     INVALIDATED: { text: colors.danger, background: colors.errorSoft, icon: CircleX },
     EXPIRED: { text: colors.faint, background: colors.surface, icon: Archive },
-  };
+  }));
 
 export function noteTypeLabelKey(type: NoteType) {
   return TYPE_LABEL[type];

@@ -7,6 +7,7 @@ import { ArrowDownToLine, Copy, Share2, ThumbsDown, ThumbsUp } from "./icons";
 import { copyText } from "./message-share";
 import { formatMessageTime } from "./message-time";
 import { colors, radius } from "./theme";
+import { themed } from "./themed";
 
 /** 操作完成后给用户一次性提示（复用工作区的 toast）。 */
 type Notify = (message: string) => void;
@@ -183,47 +184,49 @@ function ActionButton({
   );
 }
 
-const styles = StyleSheet.create({
-  row: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 4,
-    marginTop: 2,
-  },
-  rowCompact: {
-    gap: 2,
-  },
-  button: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 5,
-    paddingHorizontal: 8,
-    paddingVertical: 5,
-    borderRadius: radius.control,
-  },
-  buttonCompact: {
-    gap: 4,
-    paddingHorizontal: 6,
-    paddingVertical: 4,
-  },
-  label: {
-    fontSize: 12,
-    lineHeight: 18,
-    color: colors.muted,
-  },
-  labelCompact: {
-    fontSize: 11,
-    lineHeight: 16,
-  },
-  time: {
-    paddingRight: 8,
-    fontSize: 11,
-    lineHeight: 18,
-    color: colors.faint,
-  },
-  timeCompact: {
-    paddingRight: 0,
-    fontSize: 10,
-    lineHeight: 16,
-  },
-});
+const styles = themed(() =>
+  StyleSheet.create({
+    row: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 4,
+      marginTop: 2,
+    },
+    rowCompact: {
+      gap: 2,
+    },
+    button: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 5,
+      paddingHorizontal: 8,
+      paddingVertical: 5,
+      borderRadius: radius.control,
+    },
+    buttonCompact: {
+      gap: 4,
+      paddingHorizontal: 6,
+      paddingVertical: 4,
+    },
+    label: {
+      fontSize: 12,
+      lineHeight: 18,
+      color: colors.muted,
+    },
+    labelCompact: {
+      fontSize: 11,
+      lineHeight: 16,
+    },
+    time: {
+      paddingRight: 8,
+      fontSize: 11,
+      lineHeight: 18,
+      color: colors.faint,
+    },
+    timeCompact: {
+      paddingRight: 0,
+      fontSize: 10,
+      lineHeight: 16,
+    },
+  }),
+);

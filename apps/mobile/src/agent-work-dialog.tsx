@@ -5,7 +5,7 @@ import { useAgentWorkspace } from "./agent-workspace";
 import { Text } from "./app-text";
 import { groupRailWork, type RailWorkItem, railWorkItems } from "./automation-task-rail";
 import { selectBotResources } from "./bot-resources";
-import { activeLocaleTag, useTranslation } from "./i18n";
+import { activeLocaleTag, runtimeLabel, useTranslation } from "./i18n";
 import { Bell, ListChecks } from "./icons";
 import { colors, fonts, radius } from "./theme";
 import { useWorkspace } from "./workspace";
@@ -105,7 +105,7 @@ function WorkRow({ item }: { item: RailWorkItem }) {
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={t(automation ? "agent.openTrackingLabel" : "agent.openTaskLabel", {
-        title: item.title,
+        title: runtimeLabel(item.title),
       })}
       onPress={() => {
         const taskId = automation ? item.taskId : item.id;
@@ -133,7 +133,7 @@ function WorkRow({ item }: { item: RailWorkItem }) {
           color: colors.text,
         }}
       >
-        {item.title}
+        {runtimeLabel(item.title)}
       </Text>
     </Pressable>
   );

@@ -34,6 +34,7 @@ import {
   defaultPromptSystemBudget,
 } from "../config.ts";
 import { connectionGuidance, invokeConnection } from "../connectors/service.ts";
+import { CREDITS_EXHAUSTED_NOTICE, CreditsService } from "../credits.ts";
 import type { Store } from "../db.ts";
 import type { Files } from "../files.ts";
 import { createJevAdapter } from "../jev/adapter.ts";
@@ -1103,6 +1104,22 @@ export async function runChannelChat(
     .filter((agent): agent is NonNullable<typeof agent> => Boolean(agent));
   if (!members.length) {
     emit({ type: "error", message: "This channel has no members." });
+    return;
+  }
+  // 内置模型积分硬拦截（与单聊同一口径）：频道一轮会多次调用内置模型
+  // （点名 / 相关性 / 多成员回复 / 记忆沉淀），故在进入本轮之前先解析各成员的模型，
+  // 只要有一位会用「项目内置模型」（`source === "server"` 且未自配连接），就先核对一次余额；
+  // 余额不足则整轮不产生任何成员回复，直接提示用户去充值或配置自己的模型。
+  const resolutions = await Promise.all(
+    members.map(async (member) =>
+      deps.models.resolve(owner, await agentModelForThread(db, owner, member.threadId)),
+    ),
+  );
+  if (
+    resolutions.some((model) => model.source === "server" && !model.connection) &&
+    !(await new CreditsService(deps.db).hasAllowance(owner))
+  ) {
+    emit({ type: "error", message: CREDITS_EXHAUSTED_NOTICE });
     return;
   }
   // 继续分析：不上模型做点名 / 相关性 / 换组长这些判断（会额外烧 token 还可能

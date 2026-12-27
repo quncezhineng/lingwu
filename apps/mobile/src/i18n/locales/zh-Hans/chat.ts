@@ -51,6 +51,10 @@ const chat = {
   "chat.reconnectingLiveReply": "正在重新连接实时回复…",
   "chat.retryLiveReply": "重新连接实时回复",
   "chat.streamIntegrityWarning": "已保存的回复与实时文本不一致，当前显示已保存的版本。",
+  "chat.creditsExhausted":
+    "内置模型积分已用完。充值积分，或在「设置」里配置你自己的模型 API 后继续。",
+  "chat.creditsTopUp": "去充值",
+  "chat.creditsConfigureModel": "配置我的模型",
   "chat.latestMessages": "最新消息",
   "chat.queuedBrief": "已排队",
   "chat.taskDispatched": "任务已派发",

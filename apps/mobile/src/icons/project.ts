@@ -321,6 +321,10 @@ export const PROJECT_ICONS: Record<string, IconDefinition> = {
       { tag: "circle", cx: 19, cy: 12, r: 1 },
     ],
   },
+  moon: {
+    source: "project",
+    elements: [{ tag: "path", d: "M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z" }],
+  },
   "panel-left-close": {
     source: "project",
     elements: [
@@ -482,6 +486,20 @@ export const PROJECT_ICONS: Record<string, IconDefinition> = {
     elements: [
       { tag: "rect", x: 3, y: 3, width: 18, height: 18, rx: 3 },
       { tag: "path", d: "m8 12 3 3 5-6" },
+    ],
+  },
+  sun: {
+    source: "project",
+    elements: [
+      { tag: "circle", cx: 12, cy: 12, r: 4 },
+      { tag: "path", d: "M12 2v2" },
+      { tag: "path", d: "M12 20v2" },
+      { tag: "path", d: "m4.93 4.93 1.41 1.41" },
+      { tag: "path", d: "m17.66 17.66 1.41 1.41" },
+      { tag: "path", d: "M2 12h2" },
+      { tag: "path", d: "M20 12h2" },
+      { tag: "path", d: "m6.34 17.66-1.41 1.41" },
+      { tag: "path", d: "m19.07 4.93-1.41 1.41" },
     ],
   },
   target: {

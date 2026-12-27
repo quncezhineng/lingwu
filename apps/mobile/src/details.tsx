@@ -64,6 +64,7 @@ import {
   Mail as MailIcon,
   MessageCircleQuestion,
   Monitor,
+  Moon,
   Pencil,
   Plus,
   Reply,
@@ -73,6 +74,7 @@ import {
   ShieldCheck,
   Sparkles,
   Star,
+  Sun,
   Target,
   Trash2,
   X,
@@ -101,6 +103,8 @@ import {
   useCreditSummary,
 } from "./subscription";
 import { SymbolDetailSheet } from "./symbol-detail";
+import { useTheme } from "./theme-provider";
+import { ThemePicker } from "./theme-switcher";
 import {
   Button,
   Card,
@@ -227,6 +231,8 @@ export function SettingsScreen() {
   const { open, navigate, workspace, api } = useWorkspace();
   const credits = useCreditSummary(api);
   const [languageOpen, setLanguageOpen] = useState(false);
+  const [themeOpen, setThemeOpen] = useState(false);
+  const { theme } = useTheme();
   const currentLanguage = LOCALE_LABELS[locale];
   const activeModel = workspace.runtime.model
     ? (workspace.runtime.modelLabels?.[workspace.runtime.model] ??
@@ -376,6 +382,46 @@ export function SettingsScreen() {
         </Card>
       </View>
       <View style={{ gap: 8 }}>
+        <Text style={s.label}>{t("details.settingsAppearanceHeading")}</Text>
+        <Card style={{ padding: 0, overflow: "hidden" }}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={t("details.settingsThemeTitle")}
+            accessibilityHint={t("details.settingsThemeDetail")}
+            onPress={() => setThemeOpen(true)}
+            style={({ pressed }) => [
+              s.row,
+              {
+                width: "100%",
+                gap: 14,
+                paddingHorizontal: 16,
+                paddingVertical: 13,
+                borderRadius: radius.card,
+              },
+              pressed && { backgroundColor: colors.overlay1 },
+            ]}
+          >
+            <View style={[s.iconBox, { backgroundColor: colors.surface }]}>
+              {theme === "dark" ? (
+                <Moon size={19} color={colors.text} />
+              ) : (
+                <Sun size={19} color={colors.text} />
+              )}
+            </View>
+            <View style={{ flex: 1, gap: 3 }}>
+              <Text style={[s.text, { fontWeight: "500" }]}>{t("details.settingsThemeTitle")}</Text>
+              <Text style={s.small}>{t("details.settingsThemeDetail")}</Text>
+            </View>
+            <View style={[s.row, { gap: 6 }]}>
+              <Text style={{ fontSize: 12, fontWeight: "600", color: colors.text }}>
+                {theme === "dark" ? t("common.themeDark") : t("common.themeLight")}
+              </Text>
+              <ChevronRight size={15} color={colors.muted} />
+            </View>
+          </Pressable>
+        </Card>
+      </View>
+      <View style={{ gap: 8 }}>
         <Text style={s.label}>{t("support.settingsHeading")}</Text>
         <Card style={{ paddingVertical: 6 }}>
           <LinkRow
@@ -405,6 +451,7 @@ export function SettingsScreen() {
         </Card>
       </View>
       <LanguagePicker visible={languageOpen} onClose={() => setLanguageOpen(false)} centered />
+      <ThemePicker visible={themeOpen} onClose={() => setThemeOpen(false)} centered />
     </View>
   );
 }

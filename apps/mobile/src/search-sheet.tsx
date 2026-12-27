@@ -12,7 +12,7 @@ import {
   type SearchDocument,
 } from "./global-search";
 import { type TranslationKey, useTranslation } from "./i18n";
-import { artifactTitle, statusLabel } from "./i18n/translate";
+import { artifactTitle, runtimeLabel, statusLabel } from "./i18n/translate";
 import {
   Bell,
   CalendarDays,
@@ -89,8 +89,8 @@ function taskDocument(task: AgentTask): SearchDocument {
   return {
     id: task.id,
     kind: "task",
-    title: task.title,
-    detail: task.question || statusLabel(task.status),
+    title: runtimeLabel(task.title),
+    detail: runtimeLabel(task.question) || statusLabel(task.status),
     keywords: `${task.prompt} ${task.result ?? ""} ${task.evidence.map((item) => item.title).join(" ")}`,
     updatedAt: task.updatedAt,
   };

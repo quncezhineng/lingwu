@@ -9,7 +9,7 @@ import { ComposerAttachments, FilePickerSheet } from "./file-picker";
 import { pickAndUploadFile } from "./file-upload";
 import { greetingKeyForHour, userLocalHour } from "./greeting";
 import { activeLocaleTag, useTranslation } from "./i18n";
-import { statusLabel } from "./i18n/translate";
+import { runtimeLabel, statusLabel } from "./i18n/translate";
 import {
   Bell,
   Check,
@@ -262,10 +262,10 @@ function ApprovalCard() {
         numberOfLines={2}
         style={{ fontSize: 15, lineHeight: 22, fontWeight: "600", color: colors.text }}
       >
-        {task.title}
+        {runtimeLabel(task.title)}
       </Text>
       <Text numberOfLines={2} style={[s.small, { lineHeight: 18 }]}>
-        {task.question ||
+        {runtimeLabel(task.question) ||
           task.plan.find((step) => step.status === "waiting")?.detail ||
           t("workbench.waitingDetail")}
       </Text>
@@ -341,7 +341,7 @@ function TaskRow({ task }: { task: AgentTask }) {
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={t("workbench.openTask", { title: task.title })}
+      accessibilityLabel={t("workbench.openTask", { title: runtimeLabel(task.title) })}
       onPress={() => open({ type: "task", taskId: task.id })}
       style={({ pressed }) => ({
         minHeight: 64,
@@ -379,7 +379,7 @@ function TaskRow({ task }: { task: AgentTask }) {
           numberOfLines={1}
           style={{ fontSize: 15, lineHeight: 22, fontWeight: "600", color: colors.text }}
         >
-          {task.title}
+          {runtimeLabel(task.title)}
         </Text>
         <View style={s.between}>
           <Text numberOfLines={1} style={{ flex: 1, fontSize: 11, color: colors.muted }}>

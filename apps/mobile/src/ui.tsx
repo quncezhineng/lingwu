@@ -37,6 +37,7 @@ import {
   textScale,
   typography,
 } from "./theme";
+import { themed } from "./themed";
 
 const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
 
@@ -66,182 +67,194 @@ export {
   typography,
 } from "./theme";
 
-/** 共享样式表：只消费令牌，不写裸值。 */
-export const s = StyleSheet.create({
-  row: { flexDirection: "row", alignItems: "center" },
-  between: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
-  text: { color: colors.text, ...typography.body },
-  muted: { color: colors.muted, ...typography.prose },
-  small: { color: colors.muted, ...typography.caption },
-  label: { color: colors.muted, ...typography.eyebrow },
-  /** 浮层标题：与页面 H1 同一档字阶（22/32）。 */
-  title: { color: colors.heading, ...typography.h1 },
-  heading: { color: colors.heading, ...typography.heading },
-  /**
-   * 白纸卡片：1px 描边 + medium 圆角，靠描边与留白建立层级（无阴影）。
-   * 内距取 20：与正文行高、区块标题同处 4px 栅格，卡片读起来更透气。
-   */
-  card: {
-    backgroundColor: semantic.card,
-    borderRadius: radius.medium,
-    borderWidth: 1,
-    borderColor: semantic.border,
-    padding: space.lg,
-  },
-  /** 需要浮起时叠加的 TDesign level1 阴影（色值沿用既有令牌）。 */
-  cardElevated: { ...elevation.level1 },
-  divider: { height: 1, backgroundColor: semantic.border, marginVertical: space.sm },
-  input: {
-    borderWidth: 1,
-    borderColor: semantic.input,
-    borderRadius: radius.default,
-    paddingHorizontal: space.md,
-    paddingVertical: space.xs,
-    color: semantic.foreground,
-    ...textScale.bodyMedium,
-    backgroundColor: semantic.card,
-    minHeight: sizing.inputMd,
-    fontFamily: fonts.sans,
-  },
-  /** 字段之间留 16：标签 + 输入框自成一组，组与组之间才有呼吸。 */
-  field: { gap: space.compact, marginBottom: space.md },
-  /** 表单字段标签：TDesign markMedium 档 12/20 w500。 */
-  fieldLabel: {
-    ...textScale.markMedium,
-    color: semantic.foreground,
-  },
-  /** 按钮：TDesign small / medium / large 三级高度，左右内距随档位递进。 */
-  button: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: space.compact,
-    paddingHorizontal: space.sm,
-    minHeight: sizing.controlMd,
-    paddingVertical: space.compact,
-    borderRadius: radius.default,
-    borderWidth: 1,
-    borderColor: "transparent",
-  },
-  buttonSm: {
-    minHeight: sizing.controlSm,
-    paddingVertical: space.xxs,
-    paddingHorizontal: space.tight,
-  },
-  buttonLg: {
-    minHeight: sizing.controlLg,
-    paddingVertical: space.tight,
-    paddingHorizontal: space.md,
-  },
-  buttonIcon: {
-    width: sizing.controlMd,
-    height: sizing.controlMd,
-    minHeight: sizing.controlMd,
-    paddingHorizontal: 0,
-    paddingVertical: 0,
-  },
-  /** shadcn variant → 表面色，全部复用既有主题色。 */
-  buttonDefault: { backgroundColor: semantic.action, borderColor: semantic.action },
-  buttonSecondary: { backgroundColor: semantic.secondary, borderColor: semantic.secondary },
-  buttonOutline: { backgroundColor: semantic.card, borderColor: semantic.border },
-  buttonGhost: { backgroundColor: "transparent", borderColor: "transparent" },
-  buttonDestructive: { backgroundColor: colors.errorSoft, borderColor: colors.errorSoft },
-  buttonLink: { backgroundColor: "transparent", borderColor: "transparent", paddingHorizontal: 4 },
-  buttonHoverDefault: { backgroundColor: colors.primaryStrong, borderColor: colors.primaryStrong },
-  buttonHoverMuted: { backgroundColor: semantic.accent },
-  /** 非主按钮的按压态：比悬停再深一档，保证触摸端没有 hover 也有明确回馈。 */
-  buttonPressed: { backgroundColor: feedback.pressedSurface, borderColor: feedback.pressedSurface },
-  /** 兼容既有引用的旧样式名。 */
-  primary: { backgroundColor: colors.primaryAction, borderColor: colors.primaryAction },
-  secondary: { backgroundColor: colors.paper, borderColor: colors.line },
-  dangerSurface: { backgroundColor: colors.errorSoft, borderColor: colors.errorSoft },
-  /** 13/20：按钮文字固定行高，保证三档高度里都垂直居中。 */
-  buttonText: { fontSize: 13, lineHeight: 20, fontWeight: "500", fontFamily: fonts.sans },
-  buttonTextSm: { fontSize: 12, lineHeight: 18 },
-  buttonTextLg: { fontSize: 14, lineHeight: 22 },
-  /** RN 没有 outline，用 1px ring 色描边表达 focus / focus-visible。 */
-  focusRing: { borderColor: semantic.ring },
-  /** 徽标：small 圆角 + 2/6 紧凑内距。 */
-  chip: {
-    paddingHorizontal: space.compact,
-    paddingVertical: space.hairline,
-    borderRadius: radius.small,
-    borderWidth: 1,
-    borderColor: "transparent",
-    alignSelf: "flex-start",
-    backgroundColor: semantic.secondary,
-  },
-  chipOutline: { backgroundColor: "transparent", borderColor: semantic.border },
-  chipText: {
-    ...textScale.markSmall,
-    letterSpacing: 0,
-    color: semantic.mutedForeground,
-  },
-  /** 图标按钮：默认 ghost，仅在 hover / pressed 时出现一层极浅的底。 */
-  iconButton: {
-    alignItems: "center",
-    justifyContent: "center",
-    borderRadius: radius.control,
-    borderWidth: 1,
-    borderColor: "transparent",
-    backgroundColor: "transparent",
-  },
-  iconButtonHover: { backgroundColor: colors.overlay1 },
-  iconButtonPressed: { backgroundColor: colors.overlay2 },
-  iconButtonOutline: { backgroundColor: semantic.card, borderColor: semantic.controlBorder },
-  iconButtonSecondary: { backgroundColor: semantic.secondary },
-  /** 触控目标底座：与输入框同高（可配合 hitSlop 达到 44）。 */
-  iconBox: {
-    width: sizing.inputMd,
-    height: sizing.inputMd,
-    borderRadius: radius.default,
-    justifyContent: "center",
-    alignItems: "center",
-    backgroundColor: semantic.secondary,
-  },
-  /** 任务行 / 列表图标底座：与输入框同高、默认圆角。 */
-  glyph: {
-    width: sizing.inputMd,
-    height: sizing.inputMd,
-    borderRadius: radius.default,
-    justifyContent: "center",
-    alignItems: "center",
-    backgroundColor: semantic.secondary,
-  },
-  /** 错误提示：紧凑形态，图标 + 文本 + 左侧语义条。 */
-  error: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: space.xs,
-    paddingHorizontal: space.sm,
-    paddingVertical: space.tight,
-    borderRadius: radius.medium,
-    borderLeftWidth: 2,
-    borderLeftColor: semantic.destructive,
-    backgroundColor: colors.errorSoft,
-    marginVertical: space.xs,
-  },
-  modalShade: {
-    flex: 1,
-    justifyContent: "center",
-    alignItems: "center",
-    padding: space.lg,
-  },
-  /** 弹窗面板：白底 + 1px 描边 + large 圆角，阅读列上限统一取 grid.readingMax。 */
-  sheet: {
-    backgroundColor: semantic.popover,
-    borderRadius: radius.large,
-    width: "100%",
-    maxWidth: grid.readingMax,
-    maxHeight: "94%",
-    flexShrink: 1,
-    overflow: "hidden",
-    borderWidth: 1,
-    borderColor: semantic.border,
-  },
-  /** 数据/度量数字：等宽字体 + tabular 数字，对齐 TraeWork 数值展示规范。 */
-  metric: { fontVariant: ["tabular-nums"] as const, fontFamily: fonts.number },
-});
+/** 共享样式表：只消费令牌，不写裸值。用 `themed()` 包裹以便跟随明暗主题重建。 */
+export const s = themed(() =>
+  StyleSheet.create({
+    row: { flexDirection: "row", alignItems: "center" },
+    between: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
+    text: { color: colors.text, ...typography.body },
+    muted: { color: colors.muted, ...typography.prose },
+    small: { color: colors.muted, ...typography.caption },
+    label: { color: colors.muted, ...typography.eyebrow },
+    /** 浮层标题：与页面 H1 同一档字阶（22/32）。 */
+    title: { color: colors.heading, ...typography.h1 },
+    heading: { color: colors.heading, ...typography.heading },
+    /**
+     * 白纸卡片：1px 描边 + medium 圆角，靠描边与留白建立层级（无阴影）。
+     * 内距取 20：与正文行高、区块标题同处 4px 栅格，卡片读起来更透气。
+     */
+    card: {
+      backgroundColor: semantic.card,
+      borderRadius: radius.medium,
+      borderWidth: 1,
+      borderColor: semantic.border,
+      padding: space.lg,
+    },
+    /** 需要浮起时叠加的 TDesign level1 阴影（色值沿用既有令牌）。 */
+    cardElevated: { ...elevation.level1 },
+    divider: { height: 1, backgroundColor: semantic.border, marginVertical: space.sm },
+    input: {
+      borderWidth: 1,
+      borderColor: semantic.input,
+      borderRadius: radius.default,
+      paddingHorizontal: space.md,
+      paddingVertical: space.xs,
+      color: semantic.foreground,
+      ...textScale.bodyMedium,
+      backgroundColor: semantic.card,
+      minHeight: sizing.inputMd,
+      fontFamily: fonts.sans,
+    },
+    /** 字段之间留 16：标签 + 输入框自成一组，组与组之间才有呼吸。 */
+    field: { gap: space.compact, marginBottom: space.md },
+    /** 表单字段标签：TDesign markMedium 档 12/20 w500。 */
+    fieldLabel: {
+      ...textScale.markMedium,
+      color: semantic.foreground,
+    },
+    /** 按钮：TDesign small / medium / large 三级高度，左右内距随档位递进。 */
+    button: {
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "center",
+      gap: space.compact,
+      paddingHorizontal: space.sm,
+      minHeight: sizing.controlMd,
+      paddingVertical: space.compact,
+      borderRadius: radius.default,
+      borderWidth: 1,
+      borderColor: "transparent",
+    },
+    buttonSm: {
+      minHeight: sizing.controlSm,
+      paddingVertical: space.xxs,
+      paddingHorizontal: space.tight,
+    },
+    buttonLg: {
+      minHeight: sizing.controlLg,
+      paddingVertical: space.tight,
+      paddingHorizontal: space.md,
+    },
+    buttonIcon: {
+      width: sizing.controlMd,
+      height: sizing.controlMd,
+      minHeight: sizing.controlMd,
+      paddingHorizontal: 0,
+      paddingVertical: 0,
+    },
+    /** shadcn variant → 表面色，全部复用既有主题色。 */
+    buttonDefault: { backgroundColor: semantic.action, borderColor: semantic.action },
+    buttonSecondary: { backgroundColor: semantic.secondary, borderColor: semantic.secondary },
+    buttonOutline: { backgroundColor: semantic.card, borderColor: semantic.border },
+    buttonGhost: { backgroundColor: "transparent", borderColor: "transparent" },
+    buttonDestructive: { backgroundColor: colors.errorSoft, borderColor: colors.errorSoft },
+    buttonLink: {
+      backgroundColor: "transparent",
+      borderColor: "transparent",
+      paddingHorizontal: 4,
+    },
+    buttonHoverDefault: {
+      backgroundColor: colors.primaryStrong,
+      borderColor: colors.primaryStrong,
+    },
+    buttonHoverMuted: { backgroundColor: semantic.accent },
+    /** 非主按钮的按压态：比悬停再深一档，保证触摸端没有 hover 也有明确回馈。 */
+    buttonPressed: {
+      backgroundColor: feedback.pressedSurface,
+      borderColor: feedback.pressedSurface,
+    },
+    /** 兼容既有引用的旧样式名。 */
+    primary: { backgroundColor: colors.primaryAction, borderColor: colors.primaryAction },
+    secondary: { backgroundColor: colors.paper, borderColor: colors.line },
+    dangerSurface: { backgroundColor: colors.errorSoft, borderColor: colors.errorSoft },
+    /** 13/20：按钮文字固定行高，保证三档高度里都垂直居中。 */
+    buttonText: { fontSize: 13, lineHeight: 20, fontWeight: "500", fontFamily: fonts.sans },
+    buttonTextSm: { fontSize: 12, lineHeight: 18 },
+    buttonTextLg: { fontSize: 14, lineHeight: 22 },
+    /** RN 没有 outline，用 1px ring 色描边表达 focus / focus-visible。 */
+    focusRing: { borderColor: semantic.ring },
+    /** 徽标：small 圆角 + 2/6 紧凑内距。 */
+    chip: {
+      paddingHorizontal: space.compact,
+      paddingVertical: space.hairline,
+      borderRadius: radius.small,
+      borderWidth: 1,
+      borderColor: "transparent",
+      alignSelf: "flex-start",
+      backgroundColor: semantic.secondary,
+    },
+    chipOutline: { backgroundColor: "transparent", borderColor: semantic.border },
+    chipText: {
+      ...textScale.markSmall,
+      letterSpacing: 0,
+      color: semantic.mutedForeground,
+    },
+    /** 图标按钮：默认 ghost，仅在 hover / pressed 时出现一层极浅的底。 */
+    iconButton: {
+      alignItems: "center",
+      justifyContent: "center",
+      borderRadius: radius.control,
+      borderWidth: 1,
+      borderColor: "transparent",
+      backgroundColor: "transparent",
+    },
+    iconButtonHover: { backgroundColor: colors.overlay1 },
+    iconButtonPressed: { backgroundColor: colors.overlay2 },
+    iconButtonOutline: { backgroundColor: semantic.card, borderColor: semantic.controlBorder },
+    iconButtonSecondary: { backgroundColor: semantic.secondary },
+    /** 触控目标底座：与输入框同高（可配合 hitSlop 达到 44）。 */
+    iconBox: {
+      width: sizing.inputMd,
+      height: sizing.inputMd,
+      borderRadius: radius.default,
+      justifyContent: "center",
+      alignItems: "center",
+      backgroundColor: semantic.secondary,
+    },
+    /** 任务行 / 列表图标底座：与输入框同高、默认圆角。 */
+    glyph: {
+      width: sizing.inputMd,
+      height: sizing.inputMd,
+      borderRadius: radius.default,
+      justifyContent: "center",
+      alignItems: "center",
+      backgroundColor: semantic.secondary,
+    },
+    /** 错误提示：紧凑形态，图标 + 文本 + 左侧语义条。 */
+    error: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: space.xs,
+      paddingHorizontal: space.sm,
+      paddingVertical: space.tight,
+      borderRadius: radius.medium,
+      borderLeftWidth: 2,
+      borderLeftColor: semantic.destructive,
+      backgroundColor: colors.errorSoft,
+      marginVertical: space.xs,
+    },
+    modalShade: {
+      flex: 1,
+      justifyContent: "center",
+      alignItems: "center",
+      padding: space.lg,
+    },
+    /** 弹窗面板：白底 + 1px 描边 + large 圆角，阅读列上限统一取 grid.readingMax。 */
+    sheet: {
+      backgroundColor: semantic.popover,
+      borderRadius: radius.large,
+      width: "100%",
+      maxWidth: grid.readingMax,
+      maxHeight: "94%",
+      flexShrink: 1,
+      overflow: "hidden",
+      borderWidth: 1,
+      borderColor: semantic.border,
+    },
+    /** 数据/度量数字：等宽字体 + tabular 数字，对齐 TraeWork 数值展示规范。 */
+    metric: { fontVariant: ["tabular-nums"] as const, fontFamily: fonts.number },
+  }),
+);
 /** 悬停/按下/焦点状态：RN 的类型只声明了 pressed，这里显式补上 hovered 与 focused。 */
 export type HoverPressableState = { pressed: boolean; hovered: boolean; focused?: boolean };
 
@@ -297,14 +310,14 @@ export type ButtonVariant = "default" | "secondary" | "outline" | "ghost" | "des
 /** shadcn 风格按钮尺寸；旧 API（small）映射到 sm。 */
 export type ButtonSize = "default" | "sm" | "lg" | "icon";
 
-const buttonSurface: Record<ButtonVariant, ViewStyle> = {
+const buttonSurface = themed<Record<ButtonVariant, ViewStyle>>(() => ({
   default: s.buttonDefault,
   secondary: s.buttonSecondary,
   outline: s.buttonOutline,
   ghost: s.buttonGhost,
   destructive: s.buttonDestructive,
   link: s.buttonLink,
-};
+}));
 
 export function Button({
   children,
@@ -471,11 +484,14 @@ export function Chip({
   children,
   tint,
   variant = "default",
+  style,
 }: {
   children: ReactNode;
   /** 兼容旧调用：自定义底色。 */
   tint?: string;
   variant?: "default" | "secondary" | "outline";
+  /** 覆盖默认样式（如 `alignSelf: "center"` 让徽标在列内居中）。 */
+  style?: ViewStyle;
 }) {
   return (
     <View
@@ -484,6 +500,7 @@ export function Chip({
         variant === "secondary" && { backgroundColor: semantic.muted },
         variant === "outline" && s.chipOutline,
         tint ? { backgroundColor: tint } : null,
+        style,
       ]}
     >
       <Text style={s.chipText}>{children}</Text>

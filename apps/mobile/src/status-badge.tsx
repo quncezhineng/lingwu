@@ -2,6 +2,7 @@ import { type StyleProp, View, type ViewStyle } from "react-native";
 import type { TaskStatus } from "../../../packages/domain/src/agent";
 import { Text } from "./app-text";
 import { colors, radius, space, statusColors, textScale, typography } from "./theme";
+import { themed } from "./themed";
 
 /**
  * 状态语义。
@@ -11,13 +12,14 @@ import { colors, radius, space, statusColors, textScale, typography } from "./th
  */
 export type StatusTone = "running" | "waiting" | "done" | "failed" | "paused";
 
-export const statusToneColors: Record<StatusTone, { background: string; foreground: string }> = {
-  running: { background: statusColors.surface, foreground: statusColors.running },
-  waiting: { background: statusColors.surface, foreground: statusColors.waiting },
-  done: { background: statusColors.surface, foreground: statusColors.done },
-  failed: { background: statusColors.surface, foreground: colors.danger },
-  paused: { background: statusColors.surface, foreground: statusColors.paused },
-};
+export const statusToneColors: Record<StatusTone, { background: string; foreground: string }> =
+  themed(() => ({
+    running: { background: statusColors.surface, foreground: statusColors.running },
+    waiting: { background: statusColors.surface, foreground: statusColors.waiting },
+    done: { background: statusColors.surface, foreground: statusColors.done },
+    failed: { background: statusColors.surface, foreground: colors.danger },
+    paused: { background: statusColors.surface, foreground: statusColors.paused },
+  }));
 
 /** 任务状态 → 徽标语义。取消态按中性（paused）展示，不再强调为错误。 */
 export function taskStatusTone(status: TaskStatus): StatusTone {

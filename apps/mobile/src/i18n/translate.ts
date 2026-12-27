@@ -4,6 +4,7 @@
  * 这一层不依赖 React / React Native，因此可以被纯函数（如 relative-date）
  * 以及 Node 单元测试直接引用。
  */
+import { CREDITS_EXHAUSTED_MARKER } from "../../../../packages/domain/src";
 import { en } from "./locales/en";
 import { zhHans } from "./locales/zh-Hans";
 import {
@@ -184,25 +185,38 @@ const RUNTIME_LABEL_KEYS: Record<string, string> = {
   "Browser request failed": "agent.run.event.browserRequestFailed",
 };
 
-/** 把服务端运行时生成的固定英文文案转换为当前语言，未登记的原文返回；空值返回空串。 */
+/**
+ * 服务端「每日市场简报」标题里日期部分的正则。
+ *
+ * 服务端把简报标题按语言各自硬编码（中文任务标题 `每日市场简报 · 日期`、
+ * 英文产物标题 `Daily market briefing · 日期`），客户端两种原文都要能回读日期，
+ * 才能按当前界面语言重建标题。
+ */
+const BRIEFING_TITLE_DATE_PATTERN = /^(?:每日市场简报|Daily market briefing)\s*·\s*(.+)$/;
+
+/** 按当前界面语言重建「每日市场简报 · 日期」标题；不是简报标题时返回 null。 */
+function briefingTitle(raw: string): string | null {
+  const date = BRIEFING_TITLE_DATE_PATTERN.exec(raw.trim())?.[1]?.trim();
+  return date ? `${tr("agent.tplBriefingTitle")} · ${date}` : null;
+}
+
+/**
+ * 把服务端运行时生成的固定文案转换为当前界面语言。
+ *
+ * 覆盖两类：已登记的固定英文原文（见 `RUNTIME_LABEL_KEYS`）与「每日市场
+ * 简报 · 日期」标题；两者都只显示当前语言（中文界面显示中文、英文界面
+ * 显示英文），不再中英并排。未登记的动态内容（模型生成文字）原样返回，
+ * 空值返回空串，保证永远有内容可渲染。
+ */
 export function runtimeLabel(value?: string | null): string {
   if (!value) return "";
+  // 内置模型积分不足：服务端英文仅作兜底，客户端按当前语言渲染，
+  // 并去掉只用于机器识别的标记（否则会原样漏到界面）。
+  if (value.includes(CREDITS_EXHAUSTED_MARKER)) return tr("chat.creditsExhausted");
   const key = RUNTIME_LABEL_KEYS[value];
-  return key ? tr(key) : value;
+  if (key) return tr(key);
+  return briefingTitle(value) ?? value;
 }
-
-/** 通知标题固定显示中英文，便于用户快速识别运行态事件。 */
-export function runtimeLabelBilingual(value?: string | null): string {
-  if (!value) return "";
-  const key = RUNTIME_LABEL_KEYS[value];
-  if (!key) return value;
-  const zh = translate("zh-Hans", key);
-  const en = translate("en", key);
-  return zh === en ? en : `${zh} / ${en}`;
-}
-
-/** 服务端「每日市场简报」标题里日期部分的正则（用于从英文原文回读日期）。 */
-const BRIEFING_TITLE_DATE_PATTERN = /^Daily market briefing\s*·\s*(.+)$/;
 
 /**
  * 产物标题的本地化展示。

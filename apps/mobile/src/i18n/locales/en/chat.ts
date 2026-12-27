@@ -55,6 +55,10 @@ const chat = {
   "chat.retryLiveReply": "Reconnect live reply",
   "chat.streamIntegrityWarning":
     "The saved reply differed from the live text. Showing the saved version.",
+  "chat.creditsExhausted":
+    "Your built-in model credits are used up. Top up credits, or connect your own model API in Settings, to continue.",
+  "chat.creditsTopUp": "Top up credits",
+  "chat.creditsConfigureModel": "Connect my model",
   "chat.latestMessages": "Latest messages",
   "chat.queuedBrief": "Queued",
   "chat.taskDispatched": "Task dispatched",

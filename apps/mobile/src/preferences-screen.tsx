@@ -42,16 +42,17 @@ import {
   UNASSIGNED_MEMORY_OWNER,
 } from "./memory-view";
 import { colors, fonts } from "./theme";
+import { themed } from "./themed";
 import { Button, ErrorNotice, Field, Sheet, s } from "./ui";
 
-const memoryCardMarkdownTextStyle: TextStyle = {
+const memoryCardMarkdownTextStyle: TextStyle = themed<TextStyle>(() => ({
   color: colors.text,
   fontFamily: fonts.serif,
   fontSize: 16,
   lineHeight: 26,
-};
+}));
 
-const memoryCardMarkdownStyle: Partial<MarkdownStyles> = {
+const memoryCardMarkdownStyle: Partial<MarkdownStyles> = themed<Partial<MarkdownStyles>>(() => ({
   text: memoryCardMarkdownTextStyle,
   paragraph: { marginTop: 0, marginBottom: 6 },
   list: { marginBottom: 6 },
@@ -86,7 +87,7 @@ const memoryCardMarkdownStyle: Partial<MarkdownStyles> = {
     paddingHorizontal: 10,
     paddingVertical: 8,
   },
-};
+}));
 
 const memoryCardMarkdownRules: RenderRules = {
   textgroup: (node, children) => (

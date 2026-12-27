@@ -35,7 +35,7 @@ import {
   invokeConnection,
   selectedConnectorGuidance,
 } from "../connectors/service.ts";
-import { CreditsService } from "../credits.ts";
+import { CREDITS_EXHAUSTED_NOTICE, CreditsService } from "../credits.ts";
 import { createJevAdapter, type JevAdapter } from "../jev/adapter.ts";
 import { JevService } from "../jev/service.ts";
 import { presentChoicesTool } from "../jev/tools.ts";
@@ -243,18 +243,24 @@ export class ConversationAgent extends AbstractAgent {
               mergeMap((model) =>
                 this.stopped
                   ? this.stoppedRun(input)
-                  : from(this.compactHistory(input, model)).pipe(
-                      mergeMap(({ input: prepared, note }) =>
-                        this.runInternal(
-                          prepared,
-                          ctx,
-                          policy,
-                          false,
-                          model,
-                          connectionGuide,
-                          longformGuide,
-                          note,
-                        ),
+                  : from(this.modelAllowed(model)).pipe(
+                      mergeMap((allowed) =>
+                        allowed
+                          ? from(this.compactHistory(input, model)).pipe(
+                              mergeMap(({ input: prepared, note }) =>
+                                this.runInternal(
+                                  prepared,
+                                  ctx,
+                                  policy,
+                                  false,
+                                  model,
+                                  connectionGuide,
+                                  longformGuide,
+                                  note,
+                                ),
+                              ),
+                            )
+                          : this.blockedRun(input),
                       ),
                     ),
               ),
@@ -262,6 +268,35 @@ export class ConversationAgent extends AbstractAgent {
           : this.runInternal(input, ctx, policy, false, undefined, connectionGuide, longformGuide);
       }),
     );
+  }
+  /**
+   * 内置模型的积分硬拦截判断：余额不足时不再调用模型，避免继续透支。
+   *
+   * 只有「服务端内置模型」且用户未自配连接时才计量；自配模型（自带 Key）与示例后端
+   * 一律放行。余额读取失败时放行（`hasAllowance` 内部已记日志），积分不能成为
+   * 对话的单点故障。
+   */
+  private async modelAllowed(model: ResolvedModel): Promise<boolean> {
+    if (model.source !== "server" || model.connection) return true;
+    this.credits ??= new CreditsService(this.service.db);
+    return this.credits.hasAllowance(this.owner);
+  }
+  /**
+   * 积分不足：不调用内置模型，直接下发带标记的 `RUN_ERROR`。
+   *
+   * 前端识别标记后展示「去充值 / 配置自己的模型」入口，因此这里不产出任何模型回复。
+   * 与 choices 解析失败的下发方式一致：只发 `RUN_ERROR` 再 `complete`。
+   */
+  private blockedRun(input: RunAgentInput): Observable<BaseEvent> {
+    return new Observable((subscriber) => {
+      // 记一条后台日志方便运营排查；日志失败不得影响这次拦截。
+      backgroundFailure(
+        `credit gate blocked a run on thread ${input.threadId}`,
+        new Error("built-in model credits exhausted"),
+      );
+      subscriber.next({ type: EventType.RUN_ERROR, message: CREDITS_EXHAUSTED_NOTICE });
+      subscriber.complete();
+    });
   }
   /**
    * 单聊在真正调用模型前先做一次长对话压缩。

@@ -3,6 +3,7 @@ import { Pressable, StyleSheet, View } from "react-native";
 import { Text, TextInput } from "./app-text";
 import { AssistantResponse } from "./assistant-response";
 import { useTranslation } from "./i18n";
+import { themed } from "./themed";
 import { Button, colors, radius, s, space } from "./ui";
 
 type InstructionMode = "edit" | "preview";
@@ -107,58 +108,60 @@ export function InstructionsEditor({
   );
 }
 
-const styles = StyleSheet.create({
-  toolbar: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    gap: 12,
-    marginBottom: 10,
-  },
-  switcher: {
-    flexDirection: "row",
-    padding: 3,
-    borderWidth: 1,
-    borderColor: colors.line,
-    borderRadius: radius.control,
-    backgroundColor: colors.surface,
-  },
-  modeButton: {
-    minWidth: 60,
-    minHeight: 32,
-    paddingHorizontal: 12,
-    alignItems: "center",
-    justifyContent: "center",
-    borderRadius: radius.field,
-  },
-  modeButtonActive: {
-    backgroundColor: colors.paper,
-    borderWidth: 1,
-    borderColor: colors.primary,
-  },
-  modeLabel: {
-    color: colors.muted,
-    fontSize: 13,
-    lineHeight: 18,
-  },
-  editor: {
-    minHeight: 300,
-    fontSize: 15,
-    lineHeight: 23,
-    paddingHorizontal: 16,
-    paddingVertical: 14,
-  },
-  preview: {
-    minHeight: 300,
-    paddingHorizontal: 18,
-    paddingVertical: 16,
-    borderWidth: 1,
-    borderColor: colors.line,
-    borderRadius: radius.field,
-    backgroundColor: colors.paper,
-  },
-  previewEmpty: {
-    minHeight: 266,
-    textAlignVertical: "center",
-  },
-});
+const styles = themed(() =>
+  StyleSheet.create({
+    toolbar: {
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "space-between",
+      gap: 12,
+      marginBottom: 10,
+    },
+    switcher: {
+      flexDirection: "row",
+      padding: 3,
+      borderWidth: 1,
+      borderColor: colors.line,
+      borderRadius: radius.control,
+      backgroundColor: colors.surface,
+    },
+    modeButton: {
+      minWidth: 60,
+      minHeight: 32,
+      paddingHorizontal: 12,
+      alignItems: "center",
+      justifyContent: "center",
+      borderRadius: radius.field,
+    },
+    modeButtonActive: {
+      backgroundColor: colors.paper,
+      borderWidth: 1,
+      borderColor: colors.primary,
+    },
+    modeLabel: {
+      color: colors.muted,
+      fontSize: 13,
+      lineHeight: 18,
+    },
+    editor: {
+      minHeight: 300,
+      fontSize: 15,
+      lineHeight: 23,
+      paddingHorizontal: 16,
+      paddingVertical: 14,
+    },
+    preview: {
+      minHeight: 300,
+      paddingHorizontal: 18,
+      paddingVertical: 16,
+      borderWidth: 1,
+      borderColor: colors.line,
+      borderRadius: radius.field,
+      backgroundColor: colors.paper,
+    },
+    previewEmpty: {
+      minHeight: 266,
+      textAlignVertical: "center",
+    },
+  }),
+);

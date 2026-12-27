@@ -6,6 +6,7 @@ import { useTranslation } from "./i18n";
 import { runtimeLabel, statusLabel } from "./i18n/translate";
 import { Check, ChevronDown, ChevronUp, CircleX, Clock3 } from "./icons";
 import { colors, fonts, radius, space, statusColors, typography } from "./theme";
+import { themed } from "./themed";
 import { s } from "./ui";
 
 /** 步骤标记：完成对勾、进行中转圈、失败叉、等待时钟、未开始空心圆点（同一套图标语言）。 */
@@ -38,13 +39,13 @@ function StepMark({ step }: { step: TaskStep }) {
  * 「委派与任务」区域标题。侧栏、弹窗和任务卡标题共用这一套：
  * 15 / 22、衬线、加粗，避免卡片标题比栏目标题更大。
  */
-export const delegatedSectionTitle = {
+export const delegatedSectionTitle = themed(() => ({
   fontFamily: fonts.serif,
   fontSize: 15,
   lineHeight: 22,
   fontWeight: "600" as const,
   color: colors.text,
-};
+}));
 
 /** 步骤状态的文字色：进行中用加深蓝，失败用红，其余中性。 */
 function stepTextColor(status: TaskStep["status"]) {
@@ -167,7 +168,7 @@ export function PlanCard({
   );
 }
 
-const card: ViewStyle = {
+const card: ViewStyle = themed<ViewStyle>(() => ({
   backgroundColor: colors.paper,
   borderRadius: radius.card,
   borderWidth: 1,
@@ -175,4 +176,4 @@ const card: ViewStyle = {
   paddingVertical: space.md,
   paddingHorizontal: 18,
   gap: space.sm,
-};
+}));

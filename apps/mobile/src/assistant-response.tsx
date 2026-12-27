@@ -15,10 +15,16 @@ import { fileKind } from "./file-kind";
 import { tr } from "./i18n/translate";
 import { markdownCellTextStyle, markdownTableRules } from "./markdown-table";
 import { markdownPreviewDocument, openHtmlDocument } from "./open-html-document";
+import { themed } from "./themed";
 import { colors, ErrorNotice, fonts } from "./ui";
 
-const textStyle = { color: colors.text, fontFamily: fonts.sans, fontSize: 15, lineHeight: 25 };
-const style: Partial<MarkdownStyles> = {
+const textStyle = themed(() => ({
+  color: colors.text,
+  fontFamily: fonts.sans,
+  fontSize: 15,
+  lineHeight: 25,
+}));
+const style: Partial<MarkdownStyles> = themed<Partial<MarkdownStyles>>(() => ({
   text: textStyle,
   paragraph: { marginTop: 0, marginBottom: 10 },
   list: { marginBottom: 10 },
@@ -58,10 +64,10 @@ const style: Partial<MarkdownStyles> = {
     fontSize: 13,
   },
   codeBlock: { backgroundColor: colors.tertiary, color: colors.text },
-};
+}));
 
-const compactTextStyle = { ...textStyle, fontSize: 13, lineHeight: 20 };
-const compactStyle: Partial<MarkdownStyles> = {
+const compactTextStyle = themed(() => ({ ...textStyle, fontSize: 13, lineHeight: 20 }));
+const compactStyle: Partial<MarkdownStyles> = themed<Partial<MarkdownStyles>>(() => ({
   ...style,
   text: compactTextStyle,
   paragraph: { marginTop: 0, marginBottom: 2 },
@@ -86,16 +92,20 @@ const compactStyle: Partial<MarkdownStyles> = {
     fontSize: 11,
   },
   codeBlock: { backgroundColor: colors.tertiary, color: colors.text },
-};
+}));
 
-const codeText: TextStyle = {
+const codeText: TextStyle = themed<TextStyle>(() => ({
   fontFamily: Platform.select({ ios: "Menlo", android: "monospace", default: "monospace" }),
   fontSize: 13,
   lineHeight: 20,
   color: colors.text,
-};
+}));
 
-const compactCodeText: TextStyle = { ...codeText, fontSize: 11, lineHeight: 17 };
+const compactCodeText: TextStyle = themed<TextStyle>(() => ({
+  ...codeText,
+  fontSize: 11,
+  lineHeight: 17,
+}));
 
 function codeBlockRule(compact: boolean): RenderRules["fence"] {
   return (node, _children, _parent, _styles) => (

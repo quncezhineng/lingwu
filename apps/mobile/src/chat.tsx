@@ -108,6 +108,7 @@ import {
   useConversationStream,
   verifyDrafts,
 } from "./conversation-stream";
+import { CreditsExhaustedActions } from "./credits-gate";
 import { ComposerAttachments, FilePickerSheet } from "./file-picker";
 import { pickAndUploadFile } from "./file-upload";
 import { FollowUpSuggestions, type FollowUpTurn } from "./follow-up-suggestions";
@@ -151,6 +152,7 @@ import { TaskAnalysisCard } from "./task-analysis-card";
 import { TASK_ANALYSIS_ACTIVE, taskAnalysisView } from "./task-analysis-logic";
 import { serverToolOutcome } from "./task-presentation";
 import { breakpoints, typography } from "./theme";
+import { themed } from "./themed";
 import { FileThreadCard, TaskThreadCard } from "./thread-artifacts";
 import { type Selection, useLingWuThread } from "./threads";
 import { parseToolArguments, ToolStep, type ToolStepStatus } from "./tool-step";
@@ -175,13 +177,13 @@ const displayParameters = z.record(z.string(), z.unknown());
 
 // 用户消息气泡（品牌色底、反白文字）上的 Markdown 渲染：标题/加粗/链接跟随 onPrimary 白色系，
 // 行内代码与代码块保留浅蓝底做区隔，保证品牌底色气泡内的可读性。
-const userMarkdownTextStyle: TextStyle = {
+const userMarkdownTextStyle: TextStyle = themed<TextStyle>(() => ({
   color: colors.onPrimary,
   fontFamily: fonts.serif,
   fontSize: 16,
   lineHeight: 24,
-};
-const userMarkdownStyle: Partial<MarkdownStyles> = {
+}));
+const userMarkdownStyle: Partial<MarkdownStyles> = themed<Partial<MarkdownStyles>>(() => ({
   text: userMarkdownTextStyle,
   paragraph: { marginTop: 0, marginBottom: 4 },
   list: { marginBottom: 4 },
@@ -203,7 +205,7 @@ const userMarkdownStyle: Partial<MarkdownStyles> = {
     fontSize: 13,
   },
   codeBlock: { borderRadius: 7, backgroundColor: colors.tertiary, color: colors.text },
-};
+}));
 // 与助手消息一致，文本节点显式 selectable，保证长文本可复制。
 const userMarkdownRules: RenderRules = {
   textgroup: (node, children) => (
@@ -1739,7 +1741,10 @@ export function ChatScreen({
     streamDrafts.some((draft) => !draft.done && draft.text.length > 0) ||
     (replying && latestVisible?.role === "assistant" && latestVisibleText.length > 0);
   const liveError = stream.state.phase === "error" ? stream.state.error || "" : "";
+  const creditsExhausted = stream.state.phase === "error" && stream.state.creditsExhausted;
   const primaryError = error || liveError;
+  // 内置模型积分不足：服务端下发的英文仅作兜底，App 内统一按当前语言渲染提示。
+  const displayError = creditsExhausted ? t("chat.creditsExhausted") : primaryError;
   const integrityWarning = savedFallback ? t("chat.streamIntegrityWarning") : "";
   const streamActive =
     streamDrafts.some((draft) => !draft.done && draft.text.length > 0) ||
@@ -1760,7 +1765,7 @@ export function ChatScreen({
             ? "working"
             : "ready";
   const headerStatus = primaryError
-    ? primaryError
+    ? displayError
     : // 正文没读出来时不要再报「正在加载对话」：加载已经结束（只是失败了），
       // 顶栏必须如实说明失败原因，否则用户会一直以为还在加载（见 hydrate 的 catch）。
       historyError
@@ -2407,7 +2412,7 @@ export function ChatScreen({
             <View key="task-analysis-card" style={{ width: "100%" }}>
               <TaskAnalysisCard
                 label={t(analysis.labelKey)}
-                title={analysis.task.title}
+                title={runtimeLabel(analysis.task.title)}
                 waiting={analysis.waiting}
                 question={analysis.question ? runtimeLabel(analysis.question) : undefined}
                 progress={
@@ -2539,8 +2544,11 @@ export function ChatScreen({
               ))}
             </View>
           )}
-          <ErrorNotice error={primaryError} />
-          {!!primaryError && (
+          <ErrorNotice error={displayError} />
+          {creditsExhausted ? (
+            // 内置模型积分不足：不给「重试」（重试仍会被拦），而是给两条出路。
+            <CreditsExhaustedActions />
+          ) : primaryError ? (
             <Button
               style={{ alignSelf: "flex-start" }}
               icon={RotateCcw}
@@ -2561,7 +2569,7 @@ export function ChatScreen({
             >
               {error ? t("chat.retryResponse") : t("chat.retryLiveReply")}
             </Button>
-          )}
+          ) : null}
           {floatingComposer && (
             <View
               testID="chat-composer-clearance"

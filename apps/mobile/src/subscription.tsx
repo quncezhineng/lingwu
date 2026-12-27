@@ -4,18 +4,19 @@
  * 会员体系的两条主线都收敛在这里：
  * - 积分：灵悟内置模型按 token 用量消耗积分（1 积分 = 2,000 tokens），
  *   新用户注册即赠 1,000 免费积分；自配模型密钥不扣分。
- * - 套餐：Free / Pro / Max 三档 + 加量包，付费后由支付回调发放积分。
+ * - 套餐：Free / Plus / Pro / Max 四档 + 加量包，付费后由支付回调发放积分。
  *
  * 所有目录（套餐、加量包、已开通渠道）与余额都由服务端下发，前端只负责渲染，
  * 运营调价时无需改动这里。两个浮层都遵循同一套 `busy / error / notice` 状态机
  * （与「通知连接」保持一致），进行中的操作直接忽略重复触发。
  */
 import { useCallback, useEffect, useState } from "react";
-import { Linking, View } from "react-native";
+import { Linking, Pressable, View } from "react-native";
 import type { LingWuApi } from "./api";
 import { Text } from "./app-text";
 import type { TranslationKey } from "./i18n";
-import { activeLocaleTag, useTranslation } from "./i18n";
+import { activeLocaleTag, type TranslationFn, useTranslation } from "./i18n";
+import { tr, translate } from "./i18n/translate";
 import {
   ChevronRight,
   CircleDollarSign,
@@ -30,10 +31,35 @@ import { useWorkspace } from "./workspace";
 
 /** —— 与服务端 `credits.ts` 对齐的前端视图 —— */
 
-export type PlanId = "free" | "pro" | "max";
+export type PlanId = "free" | "plus" | "pro" | "max";
 export type CreditBucket = "plan" | "free" | "bonus";
 export type OrderStatus = "pending" | "paid" | "failed" | "closed";
 export type PaymentChannel = "alipay" | "wechat";
+
+/** 积分批次来源，与服务端 `CreditLotSource` 对齐。 */
+export type CreditLotSource = "signup" | "invite" | "plan_grant" | "topup";
+
+/** 一批积分：同一来源、同一到期时间。`remaining` 为该批剩余可用额。 */
+export type CreditLot = {
+  id: string;
+  bucket: CreditBucket;
+  source: CreditLotSource;
+  amount: number;
+  remaining: number;
+  grantedAt: string;
+  expiresAt?: string;
+};
+
+/**
+ * 批次来源 → 文案 key：复用流水里的类型标签（注册赠送 / 邀请奖励 / 套餐发放 / 加量包），
+ * 让「余额明细」和「流水」用同一套措辞。
+ */
+const LOT_SOURCE_LABELS: Record<CreditLotSource, TranslationKey> = {
+  signup: "subscription.ledgerSignup",
+  invite: "subscription.ledgerInvite",
+  plan_grant: "subscription.ledgerPlanGrant",
+  topup: "subscription.ledgerTopup",
+};
 
 /** 积分账户：一个用户仅一条。 */
 export type CreditAccount = {
@@ -44,6 +70,9 @@ export type CreditAccount = {
   planId: PlanId;
   planExpiresAt?: string;
   freeExpiresAt?: string;
+  bonusExpiresAt?: string;
+  /** 各来源批次（含剩余与到期），用于在积分页展示每批明细。 */
+  lots?: CreditLot[];
   rev: number;
   updatedAt: string;
 };
@@ -104,6 +133,8 @@ type SubscriptionResponse = {
   topups: TopupDefinition[];
   orders: Order[];
   channels: PaymentChannel[];
+  /** 新用户注册赠送额度，用于免费版卡片文案。 */
+  signupCredits: number;
 };
 
 /** 流水条目的时间范围：今天 / 近 7 天 / 近 30 天。 */
@@ -115,8 +146,9 @@ const LEDGER_RANGES: readonly { id: LedgerRange; labelKey: TranslationKey; days:
   { id: "30d", labelKey: "subscription.range30", days: 30 },
 ];
 
-/** 套餐名（Free / Pro / Max）的文案 key。 */
+/** 套餐名（Free / Plus / Pro / Max）的文案 key。 */
 export function planLabelKey(planId: PlanId): TranslationKey {
+  if (planId === "plus") return "subscription.planPlus";
   if (planId === "pro") return "subscription.planPro";
   if (planId === "max") return "subscription.planMax";
   return "subscription.planFree";
@@ -215,6 +247,8 @@ export function CreditsSheet() {
   const [entries, setEntries] = useState<CreditLedgerEntry[]>([]);
   const [range, setRange] = useState<LedgerRange>("30d");
   const [error, setError] = useState("");
+  /** 当前打开明细的分桶；undefined 表示未打开任一积分明细浮层。 */
+  const [bucketDetail, setBucketDetail] = useState<CreditBucket>();
 
   const refresh = useCallback(
     async (next: LedgerRange) => {
@@ -246,178 +280,263 @@ export function CreditsSheet() {
     { id: "bonus", labelKey: "subscription.bucketBonus" },
   ];
 
+  // 详情浮层用的数据：命中分桶 + 该桶内仍有剩余的各批积分（按到期时间升序，最近的排最前）。
+  const detailBucket = buckets.find((item) => item.id === bucketDetail);
+  const detailLots = (account?.lots ?? [])
+    .filter((lot) => lot.bucket === bucketDetail && lot.remaining > 0)
+    .sort((a, b) => (a.expiresAt ?? "9999").localeCompare(b.expiresAt ?? "9999"));
+
   return (
-    <Sheet
-      title={t("subscription.creditsTitle")}
-      subtitle={t("subscription.creditsSubtitle")}
-      onClose={close}
-    >
-      <View style={{ gap: 16 }}>
-        <ErrorNotice error={error} />
+    <>
+      <Sheet
+        title={t("subscription.creditsTitle")}
+        subtitle={t("subscription.creditsSubtitle")}
+        onClose={close}
+      >
+        <View style={{ gap: 16 }}>
+          <ErrorNotice error={error} />
 
-        {/* 余额主卡：大号数字 + 充值 + 更新时间 */}
-        <Card style={{ gap: 10 }}>
-          <View style={[s.between, { gap: 12, alignItems: "flex-start" }]}>
-            <View style={{ gap: 4 }}>
-              <Text style={s.label}>{t("subscription.balanceLabel")}</Text>
-              <View style={[s.row, { gap: 8 }]}>
-                <CircleDollarSign size={20} color={colors.link} />
-                <Text
-                  style={[s.metric, { fontSize: 26, fontWeight: "600", color: colors.heading }]}
-                >
-                  {account ? formatCredits(account.balance) : "—"}
-                </Text>
-              </View>
-            </View>
-            <Button onPress={() => open({ type: "subscription" })}>
-              {t("subscription.topupAction")}
-            </Button>
-          </View>
-          {!!account?.updatedAt && (
-            <Text style={s.small}>
-              {t("subscription.updatedAt", { time: formatDateTime(account.updatedAt) })}
-            </Text>
-          )}
-        </Card>
-
-        {/* 三个积分分桶：套餐 / 免费 / 加量包 */}
-        <Card style={{ gap: 14 }}>
-          {buckets.map((bucket) => {
-            const amount = account?.buckets[bucket.id] ?? 0;
-            return (
-              <View key={bucket.id} style={[s.between, { gap: 12, alignItems: "flex-start" }]}>
-                <View style={{ gap: 2, flexShrink: 1 }}>
-                  <Text style={[s.text, { fontWeight: "500" }]}>{t(bucket.labelKey)}</Text>
-                  <Text style={s.small}>
-                    {bucket.id === "free" && account?.freeExpiresAt
-                      ? t("subscription.freeExpires", { date: formatDate(account.freeExpiresAt) })
-                      : amount <= 0
-                        ? t("subscription.noCredits")
-                        : ""}
+          {/* 余额主卡：大号数字 + 充值 + 更新时间 */}
+          <Card style={{ gap: 10 }}>
+            <View style={[s.between, { gap: 12, alignItems: "flex-start" }]}>
+              <View style={{ gap: 4 }}>
+                <Text style={s.label}>{t("subscription.balanceLabel")}</Text>
+                <View style={[s.row, { gap: 8 }]}>
+                  <CircleDollarSign size={20} color={colors.link} />
+                  <Text
+                    style={[s.metric, { fontSize: 26, fontWeight: "600", color: colors.heading }]}
+                  >
+                    {account ? formatCredits(account.balance) : "—"}
                   </Text>
                 </View>
-                <Text style={[s.metric, s.text, { fontSize: 16, fontWeight: "600" }]}>
-                  {formatCredits(amount)}
-                </Text>
               </View>
-            );
-          })}
-        </Card>
+              <Button variant="default" onPress={() => open({ type: "subscription" })}>
+                {t("subscription.topupAction")}
+              </Button>
+            </View>
+            {!!account?.updatedAt && (
+              <Text style={s.small}>
+                {t("subscription.updatedAt", { time: formatDateTime(account.updatedAt) })}
+              </Text>
+            )}
+          </Card>
 
-        <Text style={s.small}>{t("subscription.creditsNote")}</Text>
-
-        {/* 时间筛选 + 当前区间 */}
-        <View style={[s.between, { gap: 12, flexWrap: "wrap" }]}>
-          <View style={[s.row, { gap: 16 }]}>
-            {LEDGER_RANGES.map((item) => {
-              const active = item.id === range;
+          {/* 三个积分分桶：套餐 / 免费 / 加量包；每桶下列出各来源批次明细 */}
+          <Card style={{ gap: 14 }}>
+            {buckets.map((bucket) => {
+              const amount = account?.buckets[bucket.id] ?? 0;
+              const lots = (account?.lots ?? []).filter(
+                (lot) => lot.bucket === bucket.id && lot.remaining > 0,
+              );
               return (
-                <Text
-                  key={item.id}
+                <Pressable
+                  key={bucket.id}
                   accessibilityRole="button"
-                  onPress={() => setRange(item.id)}
-                  style={[
-                    s.text,
-                    {
-                      fontSize: 13,
-                      color: active ? colors.text : colors.muted,
-                      fontWeight: active ? "600" : "400",
-                    },
-                  ]}
+                  onPress={() => setBucketDetail(bucket.id)}
+                  style={{ gap: 4 }}
                 >
-                  {t(item.labelKey)}
-                </Text>
+                  <View style={[s.between, { gap: 12 }]}>
+                    <Text style={[s.text, { fontWeight: "500" }]}>{t(bucket.labelKey)}</Text>
+                    <View style={[s.row, { gap: 4 }]}>
+                      <Text style={[s.metric, s.text, { fontSize: 16, fontWeight: "600" }]}>
+                        {formatCredits(amount)}
+                      </Text>
+                      <ChevronRight size={14} color={colors.muted} />
+                    </View>
+                  </View>
+                  {amount <= 0 ? (
+                    <Text style={s.small}>{t("subscription.noCredits")}</Text>
+                  ) : (
+                    // 副标题只展示该分桶的来源构成（来源 + 笔数），逐批明细点进详情浮层再看。
+                    <Text style={s.small}>{bucketSourceBreakdown(lots, t)}</Text>
+                  )}
+                </Pressable>
               );
             })}
-          </View>
-          {(() => {
-            const bounds = rangeBounds(range);
-            return (
-              <Text style={s.small}>
-                {t("subscription.showingRange", {
-                  from: formatDate(bounds.from),
-                  to: formatDate(bounds.to),
-                })}
-              </Text>
-            );
-          })()}
-        </View>
+          </Card>
 
-        {/* 明细表 */}
-        <View
-          style={{
-            borderWidth: 1,
-            borderColor: semantic.border,
-            borderRadius: 10,
-            overflow: "hidden",
-          }}
-        >
-          <View
-            style={[
-              s.row,
-              {
-                gap: 8,
-                paddingHorizontal: 12,
-                paddingVertical: 10,
-                backgroundColor: semantic.muted,
-              },
-            ]}
-          >
-            <Text style={[s.small, { flex: 7 }]}>{t("subscription.ledgerDetail")}</Text>
-            <Text style={[s.small, { flex: 2 }]}>{t("subscription.ledgerType")}</Text>
-            <Text style={[s.small, { flex: 2 }]}>{t("subscription.ledgerDate")}</Text>
-            <Text style={[s.small, { flex: 2, textAlign: "right" }]}>
-              {t("subscription.ledgerAmount")}
-            </Text>
-          </View>
-          {entries.length === 0 ? (
-            <Empty
-              icon={FileText}
-              title={t("subscription.ledgerEmptyTitle")}
-              detail={t("subscription.ledgerEmptyDetail")}
-            />
-          ) : (
-            entries.map((entry) => (
-              <View
-                key={entry.id}
-                style={[
-                  s.row,
-                  {
-                    gap: 8,
-                    paddingHorizontal: 12,
-                    paddingVertical: 10,
-                    borderTopWidth: 1,
-                    borderTopColor: semantic.border,
-                  },
-                ]}
-              >
-                <Text style={[s.text, { flex: 7 }]} numberOfLines={1}>
-                  {entry.description}
+          <Text style={s.small}>{t("subscription.creditsNote")}</Text>
+
+          {/* 时间筛选 + 当前区间 */}
+          <View style={[s.between, { gap: 12, flexWrap: "wrap" }]}>
+            <View style={[s.row, { gap: 16 }]}>
+              {LEDGER_RANGES.map((item) => {
+                const active = item.id === range;
+                return (
+                  <Text
+                    key={item.id}
+                    accessibilityRole="button"
+                    onPress={() => setRange(item.id)}
+                    style={[
+                      s.text,
+                      {
+                        fontSize: 13,
+                        color: active ? colors.text : colors.muted,
+                        fontWeight: active ? "600" : "400",
+                      },
+                    ]}
+                  >
+                    {t(item.labelKey)}
+                  </Text>
+                );
+              })}
+            </View>
+            {(() => {
+              const bounds = rangeBounds(range);
+              return (
+                <Text style={s.small}>
+                  {t("subscription.showingRange", {
+                    from: formatDate(bounds.from),
+                    to: formatDate(bounds.to),
+                  })}
                 </Text>
-                <View style={{ flex: 2 }}>
-                  <Chip variant="outline">{t(ledgerTypeKey(entry.type))}</Chip>
-                </View>
-                <Text style={[s.small, { flex: 2 }]}>{formatDate(entry.createdAt)}</Text>
-                <Text
+              );
+            })()}
+          </View>
+
+          {/* 明细表 */}
+          <View
+            style={{
+              borderWidth: 1,
+              borderColor: semantic.border,
+              borderRadius: 10,
+              overflow: "hidden",
+            }}
+          >
+            <View
+              style={[
+                s.row,
+                {
+                  gap: 8,
+                  paddingHorizontal: 12,
+                  paddingVertical: 10,
+                  backgroundColor: semantic.muted,
+                },
+              ]}
+            >
+              <Text style={[s.small, { flex: 7 }]}>{t("subscription.ledgerDetail")}</Text>
+              <Text style={[s.small, { flex: 2, textAlign: "center", paddingRight: 32 }]}>
+                {t("subscription.ledgerType")}
+              </Text>
+              <Text style={[s.small, { flex: 2, textAlign: "center" }]}>
+                {t("subscription.ledgerDate")}
+              </Text>
+              <Text style={[s.small, { flex: 2, textAlign: "right" }]}>
+                {t("subscription.ledgerAmount")}
+              </Text>
+            </View>
+            {entries.length === 0 ? (
+              <Empty
+                icon={FileText}
+                title={t("subscription.ledgerEmptyTitle")}
+                detail={t("subscription.ledgerEmptyDetail")}
+              />
+            ) : (
+              entries.map((entry) => (
+                <View
+                  key={entry.id}
                   style={[
-                    s.metric,
-                    s.text,
+                    s.row,
                     {
-                      flex: 2,
-                      textAlign: "right",
-                      color: entry.amount < 0 ? colors.danger : colors.success,
+                      gap: 8,
+                      paddingHorizontal: 12,
+                      paddingVertical: 10,
+                      borderTopWidth: 1,
+                      borderTopColor: semantic.border,
                     },
                   ]}
                 >
-                  {`${entry.amount > 0 ? "+" : ""}${formatCredits(entry.amount)}`}
-                </Text>
-              </View>
-            ))
-          )}
+                  <Text style={[s.text, { flex: 7 }]} numberOfLines={1}>
+                    {ledgerDescription(entry)}
+                  </Text>
+                  <View style={{ flex: 2, alignItems: "center", paddingRight: 32 }}>
+                    <Chip variant="outline" style={{ alignSelf: "center" }}>
+                      {t(ledgerTypeKey(entry.type))}
+                    </Chip>
+                  </View>
+                  <Text style={[s.small, { flex: 2, textAlign: "center" }]}>
+                    {formatDate(entry.createdAt)}
+                  </Text>
+                  <Text
+                    style={[
+                      s.metric,
+                      s.text,
+                      {
+                        flex: 2,
+                        textAlign: "right",
+                        color: entry.amount < 0 ? colors.danger : colors.success,
+                      },
+                    ]}
+                  >
+                    {`${entry.amount > 0 ? "+" : ""}${formatCredits(entry.amount)}`}
+                  </Text>
+                </View>
+              ))
+            )}
+          </View>
         </View>
-      </View>
-    </Sheet>
+      </Sheet>
+
+      {/* 分桶明细浮层：点击某个分桶行后打开，逐批列出该桶内每批积分的剩余数量与到期时间 */}
+      {detailBucket && (
+        <Sheet
+          title={t(detailBucket.labelKey)}
+          subtitle={t("subscription.bucketDetailAvailable", {
+            count: formatCredits(account?.buckets[detailBucket.id] ?? 0),
+          })}
+          onClose={() => setBucketDetail(undefined)}
+          small
+        >
+          {detailLots.length === 0 ? (
+            <Text style={s.small}>{t("subscription.bucketDetailEmpty")}</Text>
+          ) : (
+            <Card style={{ gap: 14 }}>
+              {detailLots.map((lot) => (
+                <View key={lot.id} style={{ gap: 2 }}>
+                  <View style={[s.between, { gap: 12 }]}>
+                    <Text style={[s.text, { fontWeight: "500" }]}>
+                      {t(LOT_SOURCE_LABELS[lot.source])}
+                    </Text>
+                    <Text style={[s.metric, s.text, { fontSize: 14, fontWeight: "600" }]}>
+                      {formatCredits(lot.remaining)}
+                    </Text>
+                  </View>
+                  <Text style={s.small}>
+                    {t("subscription.lotGrantedOn", { date: formatDate(lot.grantedAt) })}
+                    {lot.expiresAt
+                      ? ` · ${t("subscription.expiresOn", { date: formatDate(lot.expiresAt) })}`
+                      : ` · ${t("subscription.lotNoExpiry")}`}
+                  </Text>
+                </View>
+              ))}
+            </Card>
+          )}
+        </Sheet>
+      )}
+    </>
   );
+}
+
+/** 来源展示顺序：与 `LOT_SOURCE_LABELS` 的声明顺序一致（注册 → 邀请 → 套餐 → 加量包）。 */
+const LOT_SOURCE_ORDER: readonly CreditLotSource[] = ["signup", "invite", "plan_grant", "topup"];
+
+/**
+ * 分桶行的一行副标题：只给出该分桶内积分的**来源构成**（如「注册赠送 1 笔 · 邀请奖励 2 笔」）。
+ *
+ * 逐批的数量、获得与到期时间都在「点击分桶打开的详情浮层」里看，这里只做来源归类，
+ * 避免三个分桶在卡片里堆叠出十几行。按固定来源顺序输出，保证同一分桶每次渲染顺序稳定。
+ */
+function bucketSourceBreakdown(lots: CreditLot[], t: TranslationFn): string {
+  const counts = new Map<CreditLotSource, number>();
+  for (const lot of lots) counts.set(lot.source, (counts.get(lot.source) ?? 0) + 1);
+  return LOT_SOURCE_ORDER.filter((source) => counts.has(source))
+    .map((source) => {
+      const count = counts.get(source) ?? 0;
+      const amount =
+        count === 1 ? t("subscription.lotCountOne") : t("subscription.lotCount", { count });
+      return `${t(LOT_SOURCE_LABELS[source])} ${amount}`;
+    })
+    .join(" · ");
 }
 
 /** 流水类型 → 文案 key。 */
@@ -430,6 +549,25 @@ function ledgerTypeKey(type: CreditLedgerEntry["type"]): TranslationKey {
   return "subscription.ledgerConsume";
 }
 
+/**
+ * 明细列描述：跟随界面语言，只显示中文或只显示英文。
+ *
+ * 服务端写入的 `description` 固定为英文（如 `Sign-up bonus`、`Model usage · deepseek-flash`），
+ * 不随界面语言切换。这里把开头的英文类型标签替换为当前语言标签，保留其后的细节
+ * （模型名、倍数、数量等）：英文界面下替换结果与原描述一致，中文界面下即为中文。
+ * 无法识别前缀时（如套餐发放的 `Plan pro · …`）原样返回，保证永远有内容可渲染。
+ */
+function ledgerDescription(entry: CreditLedgerEntry): string {
+  const label = tr(ledgerTypeKey(entry.type));
+  const enLabel = translate("en", ledgerTypeKey(entry.type));
+  const description = entry.description?.trim();
+  if (!description || description === enLabel) return label;
+  if (description.startsWith(`${enLabel} · `)) {
+    return `${label} · ${description.slice(enLabel.length + 3)}`;
+  }
+  return description;
+}
+
 /** —— 套餐订阅 —— */
 
 type PendingItem = { itemId: string; itemKind: "plan" | "topup"; yearly: boolean };
@@ -437,7 +575,6 @@ type PendingItem = { itemId: string; itemKind: "plan" | "topup"; yearly: boolean
 export function SubscriptionSheet() {
   const { t } = useTranslation();
   const { api, close, notify } = useWorkspace();
-  const summary = useCreditSummary(api);
   const [data, setData] = useState<SubscriptionResponse>();
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -477,7 +614,9 @@ export function SubscriptionSheet() {
   };
 
   const subscription = data?.subscription;
-  const paidPlans = (data?.plans ?? []).filter((plan) => plan.priceFen > 0);
+  // 全量档位（含免费版），顺序由服务端 PLANS 决定；免费版只展示、不可下单。
+  const plans = data?.plans ?? [];
+  const signupCredits = data?.signupCredits ?? 0;
   const channels = data?.channels ?? [];
   const canPay = channels.length > 0;
 
@@ -658,98 +797,100 @@ export function SubscriptionSheet() {
               ))}
             </View>
             <Text style={s.small}>{t("subscription.yearlyHint")}</Text>
-            {paidPlans.map((plan) => {
-              const yearly = cycle === "yearly";
-              const priceFen = yearly ? plan.yearlyPriceFen : plan.priceFen;
-              const current = plan.id === subscription?.planId;
-              return (
-                <Card key={plan.id} style={{ gap: 10 }}>
-                  <View style={[s.between, { gap: 12 }]}>
-                    <View style={{ gap: 2 }}>
-                      <View style={[s.row, { gap: 8 }]}>
-                        <Crown size={16} color={colors.link} />
-                        <Text style={[s.text, { fontWeight: "600" }]}>
-                          {t(planLabelKey(plan.id))}
-                        </Text>
-                        {current && (
-                          <Chip variant="secondary">{t("subscription.currentBadge")}</Chip>
-                        )}
-                      </View>
-                      <Text style={s.small}>
-                        {t("subscription.planCredits", {
-                          count: formatCredits(plan.periodCredits),
-                        })}
+            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 10 }}>
+              {plans.map((plan) => {
+                const yearly = cycle === "yearly";
+                const isFree = plan.priceFen === 0;
+                const priceFen = yearly ? plan.yearlyPriceFen : plan.priceFen;
+                const current = plan.id === subscription?.planId;
+                return (
+                  <Card key={plan.id} style={{ flexBasis: "48%", flexGrow: 0, gap: 8 }}>
+                    <View style={[s.row, { gap: 8, flexWrap: "wrap" }]}>
+                      <Crown size={16} color={colors.link} />
+                      <Text style={[s.text, { fontWeight: "600" }]}>
+                        {t(planLabelKey(plan.id))}
                       </Text>
+                      {current && <Chip variant="secondary">{t("subscription.currentBadge")}</Chip>}
                     </View>
-                    <View style={{ alignItems: "flex-end", gap: 2 }}>
+                    <Text style={s.small}>
+                      {isFree
+                        ? t("subscription.planFreeCredits", {
+                            count: formatCredits(signupCredits),
+                          })
+                        : t("subscription.planCredits", {
+                            count: formatCredits(plan.periodCredits),
+                          })}
+                    </Text>
+                    <View style={[s.row, { gap: 6, alignItems: "baseline" }]}>
                       <Text style={[s.metric, s.text, { fontWeight: "600" }]}>
-                        {formatMoney(priceFen)}
+                        {isFree ? t("subscription.freePrice") : formatMoney(priceFen)}
                       </Text>
-                      <Text style={s.small}>
-                        {t(yearly ? "subscription.perYear" : "subscription.perMonth")}
-                      </Text>
+                      {!isFree && (
+                        <Text style={s.small}>
+                          {t(yearly ? "subscription.perYear" : "subscription.perMonth")}
+                        </Text>
+                      )}
                     </View>
-                  </View>
+                    {isFree ? (
+                      // 免费版无需下单：当前套餐显示「当前套餐」，否则显示档位名（禁用）。
+                      <Button disabled onPress={() => {}}>
+                        {t(current ? "subscription.currentBadge" : "subscription.planFree")}
+                      </Button>
+                    ) : (
+                      <Button
+                        disabled={busy !== ""}
+                        onPress={() => {
+                          setPending({ itemId: plan.id, itemKind: "plan", yearly });
+                          setTicket(undefined);
+                          setNotice("");
+                        }}
+                      >
+                        {t("subscription.upgrade")}
+                      </Button>
+                    )}
+                  </Card>
+                );
+              })}
+            </View>
+          </View>
+        )}
+
+        {/* 加量包：仅在套餐订阅主页面展示，进入「升级」流程（展开套餐选择）时隐藏 */}
+        {!showPlans && (
+          <View style={{ gap: 10 }}>
+            <Text style={s.label}>{t("subscription.topupTitle")}</Text>
+            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 10 }}>
+              {(data?.topups ?? []).map((topup) => (
+                <Card
+                  key={topup.id}
+                  style={{
+                    flexBasis: "48%",
+                    flexGrow: 0,
+                    gap: 8,
+                  }}
+                >
+                  <Text style={[s.text, { fontWeight: "500" }]}>
+                    {t("subscription.topupCredits", { count: formatCredits(topup.credits) })}
+                  </Text>
+                  <Text style={[s.metric, s.text, { fontWeight: "600" }]}>
+                    {formatMoney(topup.priceFen)}
+                  </Text>
                   <Button
+                    size="sm"
                     disabled={busy !== ""}
                     onPress={() => {
-                      setPending({ itemId: plan.id, itemKind: "plan", yearly });
+                      setPending({ itemId: topup.id, itemKind: "topup", yearly: false });
                       setTicket(undefined);
                       setNotice("");
                     }}
                   >
-                    {t("subscription.upgrade")}
+                    {t("subscription.buy")}
                   </Button>
                 </Card>
-              );
-            })}
+              ))}
+            </View>
           </View>
         )}
-
-        {/* 加量包 */}
-        <View style={{ gap: 10 }}>
-          <Text style={s.label}>{t("subscription.topupTitle")}</Text>
-          {(data?.topups ?? []).map((topup) => (
-            <Card
-              key={topup.id}
-              style={{
-                flexDirection: "row",
-                alignItems: "center",
-                justifyContent: "space-between",
-                gap: 12,
-              }}
-            >
-              <View style={{ gap: 2 }}>
-                <Text style={[s.text, { fontWeight: "500" }]}>
-                  {t("subscription.topupCredits", { count: formatCredits(topup.credits) })}
-                </Text>
-                {!!summary && (
-                  <Text style={s.small}>
-                    {t("subscription.balanceAfter", {
-                      count: formatCredits(summary.balance + topup.credits),
-                    })}
-                  </Text>
-                )}
-              </View>
-              <View style={{ alignItems: "flex-end", gap: 6 }}>
-                <Text style={[s.metric, s.text, { fontWeight: "600" }]}>
-                  {formatMoney(topup.priceFen)}
-                </Text>
-                <Button
-                  size="sm"
-                  disabled={busy !== ""}
-                  onPress={() => {
-                    setPending({ itemId: topup.id, itemKind: "topup", yearly: false });
-                    setTicket(undefined);
-                    setNotice("");
-                  }}
-                >
-                  {t("subscription.buy")}
-                </Button>
-              </View>
-            </Card>
-          ))}
-        </View>
 
         {/* 我的订单 */}
         <View style={{ gap: 10 }}>

@@ -5,6 +5,576 @@
 
 ## 变更记录
 
+### 2026-12-28 · 内置模型积分不足硬拦截（单聊 + 后台任务 + 频道）
+
+**背景**
+
+此前积分不足时的口径是「如实记录负余额」并照常返回回复，前端仅在积分页给告警——也就是说，
+即便用户一分钱积分都没有，仍能继续消耗**项目内置大模型**做分析。用户要求：积分不够时**停止**使用内置模型
+分析，并提示「去充值积分」或「配置自己的大模型 API」。经确认，拦截范围覆盖**单聊 + 后台任务 + 频道群聊**，
+提示形态统一为**提示条 + 两个按钮**。
+
+**决策**
+
+- 拦截判据只针对**内置模型**：`ResolvedModel.source === "server"` 且无用户自配连接（`!connection`）；
+  **自配模型（自带 Key）一律放行，不计量、不拦截**——与本项目既有「自配模型不扣分」的口径一致。
+- 后端做**硬拦截**（而非仅提示），单聊 / 后台任务 / 频道群聊三个入口都要拦。
+- 服务端下发的英文文案前置一个机器标记 `[CREDITS_EXHAUSTED]`，客户端识别后按当前界面语言渲染并剔除标记；
+  这样文案可随语言变化、且不写死在前端。
+- 单聊不给「重试」（重试仍会被拦），改给两条出路：**去充值** / **配置我的模型**。
+
+**处理**
+
+后端：
+
+- 领域常量 [index.ts](../packages/domain/src/index.ts)：新增 `CREDITS_EXHAUSTED_MARKER`（服务端 / 前端共用）。
+- [credits.ts](../apps/server/src/credits.ts)：新增 `hasAllowance(owner)`（余额 > 0 放行；`summary` 异常时
+  **保守放行**并记后台日志，避免记账故障误伤对话）；新增 `CREDITS_EXHAUSTED_NOTICE`（单聊）与
+  `CREDITS_EXHAUSTED_TASK_NOTICE`（后台任务，措辞避开 `task-presentation.ts` 的内部文案过滤正则）。
+- 单聊 [conversation.ts](../apps/server/src/engine/conversation.ts)：`run()` 内在解析模型后先过 `modelAllowed()`，
+  放行才 `compactHistory` + `runInternal`；拦截则走 `blockedRun()` 下发带标记的 `RUN_ERROR`，并记后台日志。
+- 后台任务 [model.ts](../apps/server/src/engine/model.ts)：`executeModelTask()` 在「内置模型 + 余额不足」时
+  直接返回 `{ status: "waiting_input", question: CREDITS_EXHAUSTED_TASK_NOTICE }`，暂停任务；用户充值或自配模型后
+  回复「继续」即可恢复。此处 `AgentService` 未暴露 credits，故惰性 `new CreditsService(service.db)`。
+- 频道群聊 [channel-chat.ts](../apps/server/src/engine/channel-chat.ts)：`runChannelChat()` 走独立链路
+  （不经过单聊闸门），一轮会多次调用内置模型（点名 / 相关性 / 换组长 / 多成员回复 / 记忆沉淀）。
+  在成员校验后、进入本轮之前，先 `Promise.all` 解析各成员模型；只要有一位会用内置模型且余额不足，
+  即 `emit({ type: "error", message: CREDITS_EXHAUSTED_NOTICE })` 并 `return`，**整轮不产生任何成员回复**。
+
+前端：
+
+- [conversation-stream.ts](../apps/mobile/src/conversation-stream.ts)：`ConversationStreamState` 新增 `creditsExhausted`
+  标志；`RUN_ERROR` 命中标记时置位并剥离标记（`stripCreditsMarker`）。
+- 新建 [credits-gate.tsx](../apps/mobile/src/credits-gate.tsx)：抽出共享组件 `CreditsExhaustedActions`
+  （「去充值」→ `open({ type: "subscription" })`；「配置我的模型」→ `open({ type: "model-settings" })`）。
+- [chat.tsx](../apps/mobile/src/chat.tsx)：错误条用本地化文案，并在其下渲染 `CreditsExhaustedActions`（替代原「重试」按钮）。
+- [question-card.tsx](../apps/mobile/src/question-card.tsx) / [agent-ui.tsx](../apps/mobile/src/agent-ui.tsx)：
+  后台任务 `waiting_input` 提问卡与任务详情输入卡命中标记时渲染 `CreditsExhaustedActions`。
+- 频道群聊 [channel-chat.tsx](../apps/mobile/src/channel-chat.tsx)：频道 SSE 的 `error` 事件命中标记时，
+  置 `creditsNotice`（`stripCreditsMarker` 剥离标记，兜底 `chat.creditsExhausted`）并停下本轮，
+  在消息列表底部渲染同款 `ErrorNotice` + `CreditsExhaustedActions`；新一轮开始即清空该提示。
+- [translate.ts](../apps/mobile/src/i18n/translate.ts)：`runtimeLabel()` 集中识别标记 → 本地化并剔除，覆盖所有展示点；
+  另修补 [workbench.tsx](../apps/mobile/src/workbench.tsx)、[search-sheet.tsx](../apps/mobile/src/search-sheet.tsx)、
+  [agent-ui.tsx](../apps/mobile/src/agent-ui.tsx) 三处直接读 `task.question` 的漏点。
+- i18n（[en](../apps/mobile/src/i18n/locales/en/chat.ts) / [zh-Hans](../apps/mobile/src/i18n/locales/zh-Hans/chat.ts)）：
+  新增 `chat.creditsExhausted`、`chat.creditsTopUp`（`Top up credits` / `去充值`）、
+  `chat.creditsConfigureModel`（`Connect my model` / `配置我的模型`）。
+
+**验证**
+
+- `pnpm --dir apps/mobile typecheck` 退出码 0；频道页 [channel-chat.tsx](../apps/mobile/src/channel-chat.tsx)
+  与后端 [channel-chat.ts](../apps/server/src/engine/channel-chat.ts) 一并纳入。
+- `pnpm biome check`（16 个相关文件，含 `tests/credits.test.ts`）通过，无修复。
+- `tests/credits.test.ts`：**26/26** 通过。新增两条 `hasAllowance` 用例：
+  「余额充足放行、用尽 / 透支后拦截」与「读取余额异常时保守放行（返回 true）」；
+  `tsc --noEmit` 对该文件无新增类型错误。
+- 前端相关测试（i18n / task-presentation / conversation-stream / conversation-run 等）：46 通过 / 1 失败
+  （`icons.test.ts` 的 `Sun` 用例，为暂存区无关改动引入，**与本次改动无关**，`git stash` 后通过）。
+
+**注意事项**
+
+- 只有在**内置模型**下才拦截；自配模型不受影响。
+- `hasAllowance` 在读取余额异常时**保守放行**（宁可放行也不误伤正常对话），故障仅记后台日志。
+- 后台任务是**暂停**而非终止：用户处理积分 / 模型后回复「继续」即可从 `waiting_input` 恢复。
+- 频道群聊是**整轮拦截**：只要有一位成员会用内置模型且余额不足，本轮不做任何成员回复（避免一轮里
+  部分成员发声、部分静默）；频道内派生的**后台任务**走 `executeModelTask()`，按上一条以暂停处理。
+- 「重试」按钮在积分不足场景被**刻意移除**，避免用户反复触发无效重试。
+
+### 2026-12-27 · 积分分类行副标题改为「来源构成」
+
+**背景**
+
+积分卡片里「免费积分 / 套餐积分 / 加量包积分」三行，原本在该行下方逐条列出每个积分批次
+（`来源 + 剩余 + 到期`，如 `注册赠送 925.00 · 将于 2027/03/26 过期`）。一个分桶有多笔批次时，
+这一处会堆出三五行。用户点选免费积分下的多条批次后要求：这里不必展开这么多，改简短；逐批明细交给点击弹出的详情浮层。
+
+**决策**
+
+- 先按「只留最近到期时间」收敛为一行摘要。
+- 用户随后明确：**到期时间也不需要展示**（详情浮层里已有），改为展示该分桶的**来源构成**（来源 + 笔数）。
+- 来源顺序固定为 注册 → 邀请 → 套餐 → 加量包，保证同一分桶每次渲染顺序稳定。
+
+**处理**
+
+- [subscription.tsx](../apps/mobile/src/subscription.tsx)：分桶行副标题改为 `bucketSourceBreakdown(lots, t)`，
+  按来源聚合批次笔数，输出如 `注册赠送 1 笔 · 邀请奖励 2 笔`；新增 `LOT_SOURCE_ORDER` 常量。
+  详情浮层的逐批明细（来源 / 剩余 / 获得 / 到期）保持不变。
+- i18n（[en](../apps/mobile/src/i18n/locales/en/subscription.ts) / [zh-Hans](../apps/mobile/src/i18n/locales/zh-Hans/subscription.ts)）：
+  新增 `subscription.lotCountOne`（`1 batch` / `1 笔`）与 `subscription.lotCount`（`{count} batches` / `{count} 笔`），英文区分单复数。
+
+**验证**
+
+- `pnpm --dir apps/mobile typecheck` 退出码 0。
+- `biome check apps/mobile/src/subscription.tsx apps/mobile/src/i18n/locales` 通过，无修复。
+- `pnpm test`：**1751/1751** 通过（含 `apps/mobile/test/i18n.test.ts` 的双语 key 一致性校验）。
+
+**注意事项**
+
+- 副标题只统计**批次笔数**，不显示各来源的积分数量；数量与到期时间均在点击弹出的详情浮层查看。
+- 若某分桶 `amount <= 0`，仍显示「暂无可用积分」，不进入来源构成分支。
+
+### 2026-12-27 · 任务标题跟随界面语言
+
+**背景**
+
+上一轮已让「通知收件箱」的标题跟随界面语言，但**任务标题**仍走原样渲染。用户在浏览器点选任务详情浮层
+（`Sheet`）标题，内容为 `每日市场简报 · 2026-12-26`（衬线 18px、2 行截断）：服务端对周期性简报任务写入
+中文硬编码 `每日市场简报 · ${日期}`，即使切到英文界面，任务卡、任务详情、搜索、追踪等所有渲染点仍显示中文。
+
+**决策**
+
+- 在**展示层**统一用语言敏感的 `runtimeLabel()` 包裹任务标题渲染点：命中简报标题正则时按当前界面语言重建
+  （中文 `每日市场简报 · 日期` / 英文 `Daily market briefing · 日期`），命中固定英文原文时走 `tr(key)`，
+  未登记的模型动态内容原样返回。
+- 不改服务端标题、不改纯函数 `presentTask()`（其 `title` 仍是持久化「事实」），只在外科手术式的渲染点包裹，
+  避免影响既有测试与数据语义。
+
+**处理**
+
+对任务标题的渲染/无障碍标签逐点包裹 `runtimeLabel(...)`，共 8 个文件 14 处：
+
+- [agent-ui.tsx](../apps/mobile/src/agent-ui.tsx)：行 348 `TaskCard` 标题、行 397 无障碍标签、
+  行 919 **用户点选的任务详情 `Sheet` 标题**。
+- [workbench.tsx](../apps/mobile/src/workbench.tsx)：行 265 等待确认卡、行 344 无障碍标签、行 382 任务行标题。
+- [thread-artifacts.tsx](../apps/mobile/src/thread-artifacts.tsx)：行 183 `PlanCard` 标题。
+- [channel-chat.tsx](../apps/mobile/src/channel-chat.tsx)：行 1076 `TaskAnalysisCard` 标题。
+- [chat.tsx](../apps/mobile/src/chat.tsx)：行 2410 `TaskAnalysisCard` 标题。
+- [search-sheet.tsx](../apps/mobile/src/search-sheet.tsx)：行 92 全局搜索任务标题。
+- [agent-work-dialog.tsx](../apps/mobile/src/agent-work-dialog.tsx)：行 108 无障碍标签、行 136 标题
+  （`RailWorkGroups` 也被 `channel-rail.tsx` 复用，频道侧栏一并覆盖）。
+- [tracking-screen.tsx](../apps/mobile/src/tracking-screen.tsx)：行 387 目标卡「下一步」标题。
+
+**验证**
+
+- `pnpm --dir apps/mobile typecheck` 退出码 0。
+- `pnpm exec biome check` 上述 9 个文件：全部通过，无修复。
+- `pnpm exec tsx --import ./tests/setup.ts --test apps/mobile/test/*.test.ts`：473/473 通过。
+- 静态核对：任务标题各渲染点均已包裹 `runtimeLabel`；`tracking-view.ts` 的 `AttentionItem.title` /
+  `RecentActivity.title`（`notification.title`）在 `GoalTrackCard` 仅用于计数，唯一展示点 `nextAction.title`
+  已覆盖；`GoalTrack.recentActivities` 完整时间线只在目标详情内以计数呈现，无未包裹的任务标题直出。
+
+**注意事项**
+
+- 服务端仍是中文硬编码标题，故文件名检索、记忆文本等**存储层**保持原文，仅展示层本地化。
+- 目标/提醒（`goal.title` / `monitor.title`）标题由用户或模型生成，不属于固定文案，未包裹（`runtimeLabel`
+  对它们也只会原样返回）。
+- 本地浏览器（8081）需登录才能进入任务详情，未做登录后点击回归；改动为纯前端渲染、无状态与接口变更，风险低。
+
+### 2026-12-27 · 通知卡片标题跟随界面语言（去掉中英并排）
+
+**背景**
+
+通知收件箱浮层（`NotificationsSheet`）的标题与正文此前用 `runtimeLabelBilingual()` 渲染，
+固定文案一律输出「中文 / English」并排（如 `需要你补充信息 / Your details are needed`、
+`数据源刷新需要关注 / Source refresh needs attention`）。用户点选这三个标题反馈：
+**不要中英文并排，应按网站语言分别只显示中文或只显示英文**。其中第三个标题
+「每日市场简报 · 2026-12-27」是服务端任务标题的中文硬编码，即便切到英文界面也仍是中文。
+
+**决策**
+
+- 通知标题/正文一律只显示**当前界面语言**：已登记的固定英文原文（`RUNTIME_LABEL_KEYS`）走 `tr(key)`；
+  未登记的动态内容（模型自由撰写的正文）原样返回。
+- 「每日市场简报 · 日期」服务端按语言各自硬编码（中文任务标题 `每日市场简报 · 日期`、
+  英文产物标题 `Daily market briefing · 日期`），客户端两种原文都要能回读日期，再按当前语言重建标题
+  （复用已有 `agent.tplBriefingTitle` 模板，与 `artifactTitle` 同一思路）。
+- 因此废弃 `runtimeLabelBilingual()`，统一改用语言敏感的 `runtimeLabel()`（扩展其职责）。
+
+**处理**
+
+- [translate.ts](../apps/mobile/src/i18n/translate.ts)：
+  - 删除 `runtimeLabelBilingual()`。
+  - `BRIEFING_TITLE_DATE_PATTERN` 由「仅英文」放宽为匹配中英两种简报标题；新增私有
+    `briefingTitle(raw)` 按当前语言重建标题；`runtimeLabel()` 在查表未命中时先尝试简报标题重建，
+    仍不匹配才原样返回。
+- [agent-ui.tsx](../apps/mobile/src/agent-ui.tsx)：通知卡片三处 `runtimeLabelBilingual(...)`
+  （`accessibilityLabel`、标题、正文摘录）改为 `runtimeLabel(...)`；同步更新 import 与行内注释。
+- [i18n.test.ts](../apps/mobile/test/i18n.test.ts)：`runtimeLabel` 用例补充简报标题断言
+  （中/英界面下，中英两种原文都重建为当前语言的单语标题）。
+- 文档：[PRD-灵悟-个人投研智能体-8P进化.md](PRD-灵悟-个人投研智能体-8P进化.md) R5「设备推送」约定
+  由「走双语文案（沿用 runtimeLabelBilingual）」更新为「跟随界面语言（经 runtimeLabel 本地化，单语）」。
+
+**验证**
+
+- `pnpm --dir apps/mobile typecheck` 退出码 0。
+- `pnpm exec biome check apps/mobile/src/i18n/translate.ts apps/mobile/src/agent-ui.tsx apps/mobile/test/i18n.test.ts`：
+  3 个文件通过，无修复。
+- `pnpm exec tsx --import ./tests/setup.ts --test apps/mobile/test/*.test.ts`：473/473 通过。
+- 依字典逐条核对三处标题渲染结果：
+  - 中文界面：`需要你补充信息`、`数据源刷新需要关注`、`每日市场简报 · 2026-12-27`；
+  - 英文界面：`Your details are needed`、`Source refresh needs attention`、
+    `Daily market briefing · 2026-12-27`。
+
+**注意事项**
+
+- 本地浏览器（8081）需邮箱 OTP 登录才能进入通知收件箱，无可用账号，未做登录后点击回归；
+  改动为纯前端渲染、无状态与接口变更，风险低。
+- 服务端标题保持现状不改造（通知/任务标题是持久化的「事实」）；本地化只在展示层进行，因此
+  文件名检索、记忆文本等仍以原文存储。
+- 未登记的模型动态正文不翻译，保持原文，避免把用户内容误当作固定文案。
+
+### 2026-12-27 · 存量账户免费积分按流水还原注册礼 / 邀请奖
+
+**背景**
+
+积分页「免费积分」分类此前把注册礼与邀请奖混成一条展示，例如只显示
+「注册赠送 2,425.00 · 将于 2031/12/25 过期」，两类来源各自的到期时间无法体现。
+根因：旧版把免费桶记成一个整体（`FREE_BONUS_DAYS = 365 * 5`，只有一个笼统到期时间），
+而新版 `synthesizeLots` 首读存量账户时又把整个免费桶合成单条 `source: "signup"` 批次。
+
+**决策**
+
+- 存量账户（旧数据无 `lots`）首次读取时，按**积分流水**把免费桶还原为逐来源批次：
+  每条 `signup` / `invite` 发放流水各生成一批，到期时间按现行口径从**发放时间**起算
+  （注册 90 天、邀请 180 天）。
+- 已消耗量 = 「累计发放 − 当前免费桶余额」，按「先扣早到期」从注册礼起扣（与消耗口径一致）。
+- 还原结果**落库且只做一次**；套餐 / 加量包桶仍沿用按余额现场合成。并发下用 `rev` 乐观锁，
+  输给同时进行的发放 / 消耗时不覆盖对方写入。
+
+**处理**
+
+- [credits.ts](../apps/server/src/credits.ts)：
+  - `ensureAccount` 命中存量账户时改为调用新增的 `backfillLots`（缺 `lots` 才补齐并落库）。
+  - 新增 `reconstructFreeLots`：由 `credit-ledger` 还原免费桶的注册礼 / 邀请奖批次。
+- [credits.test.ts](../tests/credits.test.ts)：新增 2 条存量账户还原回归测试
+  （逐来源拆分 + 到期时间；消耗从注册礼先扣）。
+
+**验证**
+
+- `pnpm exec tsx --import ./tests/setup.ts --test tests/credits.test.ts`：24/24 通过。
+- `pnpm exec biome check .`：821 个文件通过，无修复。
+- 前端无需改动：`subscription.tsx` 本就按 `account.lots` 逐批渲染。
+
+### 2026-12-27 · 积分页分类行可点击查看积分详情
+
+**背景**
+
+积分页的三个分类（套餐 / 免费 / 加量包）此前只能「行内」看到各来源批次的一行摘要，无法单独查看
+某一分类的完整批次明细。用户希望点击某个分类行后，能弹层查看该分类下**每一项积分的数量与到期时间**。
+
+**决策**
+
+- 每个分类行改为可点击（`Pressable`，行尾加 `›` 指示），点击后打开该分类的**积分详情浮层**。
+- 详情浮层复用 `ui.tsx` 的 `Sheet`（`small` 窄版），以本地 `useState` 控制显隐（代码库既有多浮层模式）。
+- 详情正文**逐批列出该桶内每批积分**：来源标签 + 本批剩余 + 获得时间 + 到期时间，按到期时间升序；
+  仅展示仍有剩余（`remaining > 0`）的批次；整桶无可用批次时显示空态文案。
+
+**处理**
+
+- [subscription.tsx](../apps/mobile/src/subscription.tsx)：
+  - `CreditsSheet` 新增 `bucketDetail` 状态（当前展开的分桶）与派生数据 `detailBucket` / `detailLots`。
+  - 分类行由 `View` 改为 `Pressable`（`onPress={() => setBucketDetail(bucket.id)}`），行尾补 `ChevronRight`。
+  - 返回值改为 Fragment，追加详情浮层 `Sheet`（标题=分类名、副标题=可用总额、正文=逐批明细）。
+- i18n（中英同步，`satisfies Dictionary` 保证 key 一致）：新增
+  `subscription.bucketDetailAvailable` / `bucketDetailEmpty` / `lotGrantedOn` / `lotNoExpiry`。
+- 文档：[PRD-灵悟-会员与积分体系.md](PRD-灵悟-会员与积分体系.md) §4.2 补充「点击分类行打开积分详情浮层」的交互说明。
+
+**验证**
+
+- `pnpm --dir apps/mobile typecheck` 退出码 0。
+- `pnpm exec tsx --import ./tests/setup.ts --test apps/mobile/test/*.test.ts`：473/473 通过。
+- `pnpm exec biome check .`：821 个文件通过，无修复。
+
+### 2026-12-27 · 积分流水明细描述跟随界面语言（中/英单独显示）
+
+**背景**
+
+积分「流水」表的明细列直接渲染服务端写入的 `description`，而该字段由服务端以英文硬编码
+（如 `Invite reward`、`Model usage · deepseek/deepseek-flash`、`Sign-up bonus`），不随界面语言切换。
+先尝试做「中文 · 英文」并排拼接，用户反馈**不要中英并排**，应**按网站语言分别只显示中文或只显示英文**。
+
+**决策**
+
+- 服务端 `description` 保持不变（它已被持久化为「事实」，且携带模型名等英文细节，改造面大、收益低）。
+- 在前端渲染层按**当前界面语言**本地化：把描述开头的英文类型标签替换为当前语言标签，并保留其后的
+  细节（模型名、倍数、数量等）。英文界面下替换结果与原描述一致，中文界面下即为中文。
+- 复用 `i18n/translate.ts` 的 `tr(key)`（当前语言取词）与 `translate("en", key)`（英文标签，用于前缀识别）。
+
+**处理**
+
+- [subscription.tsx](../apps/mobile/src/subscription.tsx)：明细列渲染由 `{entry.description}` 改为
+  `{ledgerDescription(entry)}`；`import` 增加 `tr`；`ledgerDescription(entry)` 改为——英文标签等于
+  当前语言标签（英文界面）或与描述相同时直接返回标签；描述以「英文标签 + ` · `」开头时替换前缀；
+  其余（如套餐发放的 `Plan pro · …`）原样返回。
+
+**验证**
+
+- `pnpm --dir apps/mobile typecheck` 退出码 0；`pnpm exec biome check apps/mobile/src/subscription.tsx`
+  「Checked 1 file, No fixes applied」。
+- 依字典逐条核对渲染结果：
+  - 中文界面：`邀请奖励`、`模型消耗 · deepseek/deepseek-flash`、`注册赠送`；
+  - 英文界面：`Invite reward`、`Model usage · deepseek/deepseek-flash`、`Sign-up bonus`（与改前一致）。
+- 本地浏览器（8081）需邮箱 OTP 登录才能进入积分浮层，无可用账号，未做登录后点击回归；改动为
+  纯前端渲染、无状态与接口变更，风险低。
+
+**注意事项**
+
+- 明细列文本随语言切换实时更新：`tr()` 读取随 I18nProvider 同步的当前语言，语言切换触发重渲染后即生效。
+- 描述中若含「模型名 / 数量」等英文片段（如 `deepseek/deepseek-flash`），属专有名词与数值，保持原样，
+  不与类型标签一起翻译。
+
+### 2026-12-27 · 积分页：逐批展示积分明细（来源 + 剩余 + 到期）
+
+**背景**
+
+积分到期机制（批次 + 惰性清扫）落地后，账户只下发了「各桶最近将到期」的单值字段，前端也只在
+「免费积分」行展示到期时间。用户要求：① 加量包 / 套餐的到期信息也要展示；② 更进一步，要像
+「邀请奖 500（8/30 到期）+ 注册礼 1000（11/15 到期）」那样**看到每一批积分的明细**。
+
+**处理**
+
+- [credits.ts](../apps/server/src/credits.ts)：`CreditAccount` 新增派生字段 `bonusExpiresAt`；
+  `normalize()` 改为**始终**由批次实时派生三个「各桶最近将到期」字段（`plan/free/bonusExpiresAt`），
+  顺带修好「存量账户已带 `lots` 但缺 `bonusExpiresAt`」的兼容问题；`computeSweep` / `grant` /
+  `consume` / `applyChange` 同步补写该字段。`lots` 本就随 `GET /api/credits` 下发，无需改路由。
+- [subscription.tsx](../apps/mobile/src/subscription.tsx)：`CreditAccount` 类型补 `lots`（新增
+  `CreditLot` / `CreditLotSource` 类型）；积分页每个分桶显示本桶总额，并在下方**逐条列出该桶内
+  剩余 > 0 的批次**——「来源文案 + 本批剩余 + 将于 {date} 过期」；整桶无余额显示「暂无可用积分」。
+- i18n：批次来源文案复用流水标签（注册赠送 / 邀请奖励 / 套餐发放 / 加量包）；桶专属文案
+  `subscription.freeExpires` 改为通用 `subscription.expiresOn`（中英同步）。
+
+**验证**
+
+- [credits.test.ts](../tests/credits.test.ts) 在原「发放批次」用例补充断言：`freeExpiresAt` /
+  `bonusExpiresAt` 均有值、加量包到期 ≈ 365 天；`credits.test.ts` **22/22** 通过。
+- `pnpm --dir apps/mobile typecheck` 通过（i18n key 类型对齐）；`apps/mobile` 测试 **473/473** 通过。
+- `npx biome check` 对改动文件无告警。
+
+**注意事项**
+
+- 逐批展示只列「剩余 > 0」的批次；已用完 / 已过期的批次不展示，避免噪音。
+- 单值派生字段（`plan/free/bonusExpiresAt`）仍保留并随账户下发，供需要「只显示一个日期」的场景；
+  `normalize()` 每次读取都会重算它们（纯内存运算，无额外 IO），确保与批次一致。
+
+### 2026-12-27 · 积分到期机制：批次（Lot）+ 惰性清扫
+
+**背景**
+
+原积分结构只有「分桶余额」，没有到期概念：注册赠送、邀请奖励可无限期留存，套餐积分也不随
+周期失效。用户要求：① 注册奖励设到期；② 邀请奖励设到期；③ 套餐积分只在当期有效。
+由于一个分桶可能有多个到期时间（免费桶里同时有注册礼与邀请奖），单一 `freeExpiresAt`
+字段装不下，故改为「批次（lot）」模型。用户最终拍板：**加量包有效期由原设计 5 年改为 1 年**。
+
+**处理**
+
+- [credits.ts](../apps/server/src/credits.ts)：新增来源与有效期常量——注册 `SIGNUP_BONUS_DAYS=90`、
+  邀请 `INVITE_BONUS_DAYS=180`、套餐 `PLAN_PERIOD_DAYS=30` / 年付 `PLAN_YEARLY_DAYS=365`、
+  加量包 `TOPUP_DAYS=365`，集中映射在 `LOT_EXPIRY_DAYS`。
+- 账户新增 `lots: CreditLot[]`（来源 / 总量 / 余量 / 到期时间），`buckets` 仍为可用余额的事实来源；
+  `planExpiresAt` / `freeExpiresAt` 语义改为「桶内最近将到期」，由批次派生，前端无需改动。
+- `grant()` 每次追加一个独立批次、按来源推导到期；`consume()` 除扣分桶外，同步按「桶序
+  plan→free→bonus、桶内先扣快到期批次」扣减 `lots`（纯函数 `consumeLots`）。
+- 新增**惰性清扫**：项目无调度器，故在 `summary` / `grant` / `consume` 前先 `computeSweep`
+  （纯函数）——过期批次 `remaining` 清零、同步扣桶余额、写 `expire` 负额流水；无过期只做内存
+  归一不落库，幂等且并发安全。
+- `applyChange` 改为「`apply` 返回 `{ account, ledgers[] }`」：流水随最新账户一并重算，
+  保证并发重算时流水与最终余额一致、清扫不重复记账；账户先落库、流水后追加。
+- 存量账户（无 `lots`）在首读时由桶余额**现场合成批次**（免费桶沿用 `freeExpiresAt`、套餐桶
+  沿用 `planExpiresAt`、加量包按永不过期），**无需迁移脚本**。
+- [invite.ts](../apps/server/src/invite.ts) 无需改动：`grant` 内已按 `type: "invite"` 默认 180 天。
+
+**验证**
+
+- [credits.test.ts](../tests/credits.test.ts) 新增 3 个用例：① 各来源批次有效期（注册 90 /
+  邀请 180 / 加量包 365 天）；② 到期清扫计数与 `expire` 流水、重复读取不重复记账；
+  ③ 桶内先扣快过期批次（邀请 500 先于注册礼）。全套 `credits.test.ts` **22/22** 通过。
+- `pnpm test` 全量绿；`npx biome check` 对改动文件无告警（已 `--write` 修正 import 排序）。
+- 说明：`pnpm typecheck` 存在**与本改动无关的既有报错**（`tests/*` 与 `apps/worker` 中的
+  `import("url").URL` 类型不兼容），未新增 credits 相关错误。
+
+**注意事项**
+
+- 清扫是「惰性」的，仅在读总览 / 发放 / 消耗时触发，非实时到点失效；若后续引入调度器，
+  可把 `sweep()` 挂到定时任务上，逻辑无需改。
+- `lots` 只增不清理：长期运行会累积已清零的历史批次，量级可控（每次发放一批）；
+  如需瘦身可在清扫时丢弃 `remaining===0` 的旧批次。
+- 加量包有效期为 1 年（用户指定），到期即失效、续订不延长；该口径已同步 PRD §3.2/§3.3。
+
+### 2026-12-27 · 套餐订阅页：加量包恢复展示，进入「升级」流程时自动隐藏
+
+**背景**
+
+上一轮按用户要求把订阅页「加量包」整块用注释隐藏。本轮用户明确新规则：主页面需要正常展示
+加量包，但点击「升级」进入套餐升级流程时要隐藏加量包，返回主页面后自动恢复。
+
+**处理**
+
+- [subscription.tsx](../apps/mobile/src/subscription.tsx)：把加量包区块的 JSX 注释撤销，
+  改为条件渲染 `{!showPlans && (…)}`。`showPlans` 正是当前套餐卡上「升级 / 收起」按钮
+  （`setShowPlans`）控制的「升级流程」开关——展开套餐选择时加量包隐藏，收起时恢复。
+- 结算页（`pending` 非空时整页早返回）本就不含加量包；从结算页返回后 `showPlans` 仍为
+  `true`，加量包保持隐藏，与「升级流程中隐藏」的语义一致，无需额外分支。
+- 未新增路由 / 全局状态：本页是浮层内 `useState` 驱动的流程切换，无路由概念，条件渲染
+  即满足「随状态切换显示与恢复」。
+
+**验证**
+
+- `pnpm --dir apps/mobile typecheck` 通过；`npx biome check apps/mobile/src/subscription.tsx`
+  无告警。
+- `pnpm test` 全量 **1746/1746** 全绿。
+- 浏览器冒烟：`localhost:8081`（Expo Web）整包加载、`subscription.tsx` 随宿主模块一并打包
+  成功，页面正常渲染登录页，控制台无除未登录 401 之外的新报错。
+- 限制：本地 API 为 `WORKSPACE_MODE=live` 且 `authMode=supabase`（仅邮箱 OTP），
+  无法用临时账号登录做「点升级→隐藏→返回→恢复」的完整点击回归，需用真实账号在
+  已登录会话中人工过一遍。
+
+**注意事项**
+
+- 判断条件绑定 `showPlans`（升级面板展开态），而非 `pending`（结算态）。若后续把「升级」
+  拆成独立页面/路由，需把该条件同步迁移到对应路由判断上。
+- 加量包属于「主页面」内容，未来若新增其他「流程页」，同样需要在流程态下隐藏加量包。
+
+### 2026-12-27 · 竞品订阅积分对比结论 + 按模型积分扣分系数（V4-Pro 2.5×）
+
+**背景**
+
+用户提供了两家竞品的订阅与积分口径，要求比较「灵悟套餐在价格上是否划算」，并追问
+结论存档。对比后暴露一个毛利风险：内置的 DeepSeek V4-Pro 与默认的 V4.1-Flash 每 token
+扣分相同，但 API 单价相差约 4 倍，用户切到贵模型会把平台毛利吃穿。据此新增「按模型的
+积分扣分系数」机制。
+
+**处理（一）竞品对比结论**
+
+统一口径为「每百万 token 的订阅价格」（越低越划算）后排序：
+
+| 平台 | 月费 | 积分/月 | 每积分 token | 折合 token/月 | 每百万 token 价格 |
+| --- | --- | --- | --- | --- | --- |
+| **灵悟 Max** | ¥199 | 30,000 | 2,000 | 6,000 万 | **¥3.32** |
+| **灵悟 Pro** | ¥79 | 10,000 | 2,000 | 2,000 万 | **¥3.95** |
+| 腾讯 WorkBuddy | ¥70 | 4,000 | ≈4,100 | 1,640 万 | ¥4.27 |
+| **灵悟 Plus** | ¥39 | 4,000 | 2,000 | 800 万 | ¥4.88 |
+| 阿里千问办公 | ¥78 | 8,000 | ≈1,600 | 1,280 万 | ¥6.09 |
+
+- **结论**：灵悟 Pro / Max 每元可调动 token 量在五者中最多，价格上最划算；Plus 居中
+  （略优于千问、略逊 WorkBuddy）。竞品的「积分」单位与灵悟不同（其 1 积分 ≈ 4,100 /
+  1,600 token），不能只看积分数字，必须换算成 token 再比。
+- **补贴倍数维度**：竞品的补贴倍数（API 价值 ÷ 售价）来自其跑的高价模型（Kimi K3 /
+  Qwen3.8-Max）。灵悟默认跑便宜的 DeepSeek Flash，同样口径下补贴倍数仅约 **0.5–0.7×**
+  （接近平价、微利）；若用户切到 V4-Pro 则升到约 **1.9–2.8×**，与千问同级。
+- **风险**：贵模型的补贴倍数上来了，但扣分口径不变，等于平台替用户多承担约 4 倍成本。
+
+**处理（二）按模型扣分系数**
+
+- [credits.ts](../apps/server/src/credits.ts)：新增 `MODEL_CREDIT_MULTIPLIER`（`{"deepseek-v4-pro": 2.5}`）
+  与 `creditMultiplierFor(model)`；`tokensToCredits(tokens, multiplier=1)` 增加系数入参；
+  `consume()` 内按 `params.model` 解析系数后再换算，流水 `description` 对贵模型追加 `×2.5` 标注。
+  - 匹配规则：键取模型短名，`provider/` 前缀可省略（`deepseek/deepseek-v4-pro` 与
+    `deepseek-v4-pro` 均命中）；未命中的模型（含默认 `deepseek-flash`）一律 1×，既有体验不变。
+  - 取值依据：V4-Pro 取 2.5×，使 Plus / Pro / Max 三档在混用贵模型时的成本大致打平。
+- [tests/credits.test.ts](../tests/credits.test.ts)：新增 4 条用例（`tokensToCredits` 系数放大、
+  `creditMultiplierFor` 短名匹配 / 缺省 1×、`consume` 贵模型 2.5× 放大并标注流水），
+  单文件由 15 → **19 tests 全绿**。
+- 文档：[PRD-灵悟-会员与积分体系.md](PRD-灵悟-会员与积分体系.md) §2 概念表、§4.5 扣分口径、
+  §10 验收标准同步；并修正 PRD 中 `ceil(tokens/1000)` 的旧口径为 `ceil(tokens/2000)`（与实际
+  常量 `TOKENS_PER_CREDIT = 2000` 对齐）。
+
+**验证**
+
+- `npx tsx --import ./tests/setup.ts --test tests/credits.test.ts` → **19/19 通过**
+  （`# pass 19 # fail 0`）；`pnpm test` 全量 **1746/1746** 全绿。
+- `pnpm --dir apps/mobile typecheck` 通过；`npx biome check` 两个改动文件无告警（含 import 排序）。
+- 调用点无需改动：[conversation.ts](../apps/server/src/engine/conversation.ts) 的 `complete()`
+  回调本就以 `model.model`（如 `deepseek/deepseek-v4-pro`）作为 `consume()` 的入参，正是系数匹配所需。
+
+**注意事项**
+
+- 系数只影响「贵模型」的扣分，默认模型（Flash）与自配模型完全不受影响，无历史数据迁移。
+- 运营调价只改 `MODEL_CREDIT_MULTIPLIER` 一处；若后续新增更贵的模型，为它补一条键值即可。
+- 换算基准 `1 积分 = 2,000 tokens` 未变，因此前端积分展示与既有流水语义不变。
+
+### 2026-12-27 · 订阅页套餐卡片改双列网格
+
+**背景**
+
+用户要求把套餐订阅页的套餐卡片由「单列纵向堆叠」改为**双列布局**。
+
+**处理**
+
+- [subscription.tsx](../apps/mobile/src/subscription.tsx)：套餐列表外层加 `flexDirection: "row" + flexWrap: "wrap" + gap: 10` 包裹，每张 `Card` 加 `flexBasis: "48%" / flexGrow: 0`，与既有加量包双列做法一致；因卡片变窄，卡内内容同步由「左名称 + 右价格」的左右排列改为**上下排列**（标题行 → 额度行 → 价格行 → 按钮），避免窄列内文字挤压换行。四档在双列下自然排成 2×2。
+
+**验证**
+
+- `pnpm --dir apps/mobile typecheck` 通过；`npx biome check` 该文件无告警。纯布局改动，无逻辑变更，测试不受影响。
+
+**注意事项**
+
+- 沿用加量包同款 `flexBasis: 48%` + 固定 `gap` 的写法，奇数档位时尾卡不会被拉伸；若后续档位改回奇数个，最后一张卡会按半宽左对齐、右侧留空。
+
+### 2026-12-27 · 套餐提价提额：Plus / Pro / Max 三档整体上调（约翻倍）
+
+**背景**
+
+用户要求把 Plus 版、专业版、旗舰版的**价格与所获积分同步提高**（免费版维持 ¥0 / 注册赠送 1,000 积分不变），年付随之按既定 85 折口径重算。经确认采用「明显提价（约翻倍）」方案。
+
+**处理**
+
+- [credits.ts](../apps/server/src/credits.ts)：`PLANS` 三档付费套餐同时上调价格与额度：
+  - Plus：¥19 / 2,000 → **¥39 / 4,000 积分**
+  - Pro：¥39 / 5,000 → **¥79 / 10,000 积分**
+  - Max：¥99 / 15,000 → **¥199 / 30,000 积分**
+  - 年付仍由 `yearlyPriceOf()` 自动按「月付 × 12 × 0.85」推导，实算年付价：Plus **¥397.80**、Pro **¥805.80**、Max **¥2,029.80**。前端只渲染下发值，无需改动。
+- [subscription.tsx](../apps/mobile/src/subscription.tsx)：仅更新文件头注释口径（Free / Pro / Max 三档 → Free / Plus / Pro / Max 四档）；页面价格与额度一律来自服务端，渲染逻辑无需改。
+- 文档：[PRD-灵悟-会员与积分体系.md](PRD-灵悟-会员与积分体系.md) §2 概念表、§3.1 档位表（价格 / 年付 / 积分 / 折合 token）与 §4.4 流程说明同步为 Plus 档与新价格。
+
+**验证**
+
+- `pnpm --dir apps/mobile typecheck` 通过；`npx biome check` 相关文件无告警；`pnpm test` **1743/1743** 全绿。
+- 测试对套餐价格 / 额度**无硬编码**（`tests/credits.test.ts` 用 `pro?.priceFen` / `pro?.periodCredits` 等动态读取目录，年付断言为通用 85 折公式），故提价无需改测试；`sampleOrder` 中的 `3_900` 是支付渠道用例的独立样例金额，与套餐目录无关。
+
+**注意事项**
+
+- 提价后加量包单价（¥0.01 / ¥0.0083 每积分）仍高于 Plus 订阅（¥0.00975 / 积分），未出现「加量包比订阅更便宜」的倒挂，但价差已收窄；若后续要进一步补贴加量包需重新核算。
+- 价格与额度是唯一数据源 `PLANS`，运营再调价只需改这一处；历史已支付订单金额落库不变，不受影响。
+
+### 2026-12-27 · 套餐档位新增免费版 / Plus 版，年付改 15% 折扣（85 折）
+
+**背景**
+
+用户要求在套餐订阅页新增两档：**免费版**与 **Plus 版**，并把「按年付费」的优惠从原来的口径统一改为 **15% 折扣（即 85 折）**，展示文案与结算金额都需一致。
+
+**处理**
+
+- [credits.ts](../apps/server/src/credits.ts)：`PlanId` 由 `"free" | "pro" | "max"` 扩为 `"free" | "plus" | "pro" | "max"`；新增 `YEARLY_DISCOUNT = 0.15` 常量与 `yearlyPriceOf()` 推导函数（`monthly × 12 × 0.85`，`Math.round` 保留到分）；`PLANS` 插入 Plus 档（¥19 / 月 · 2,000 积分），三档付费套餐年付价统一改用 `yearlyPriceOf()` 由月付价推导，避免前端硬编码折扣导致展示与结算不一致。
+  - 实算年付价：Plus ¥193.80、Pro ¥397.80、Max ¥1,009.80。
+  - `/api/subscription` 响应新增 `signupCredits` 字段（来自 `SIGNUP_BONUS_CREDITS`），供免费版卡片展示「注册赠送 1,000 积分」。
+- [subscription.tsx](../apps/mobile/src/subscription.tsx)：`PlanId`、`SubscriptionResponse`（加 `signupCredits`）、`planLabelKey()`（加 `plus` 分支）同步；套餐列表由原 `paidPlans`（过滤付费档）改为渲染服务端下发的**全量 `plans`**（含免费版）；新增免费版分支——额度行显示「注册赠送 {count} 积分」、价格位显示「免费」、按钮禁用且按当前套餐动态显示「当前套餐」或档位名（免费版不产生订单）。
+- 语言包：[zh-Hans/subscription.ts](../apps/mobile/src/i18n/locales/zh-Hans/subscription.ts) 与 [en/subscription.ts](../apps/mobile/src/i18n/locales/en/subscription.ts) 同步新增 `planPlus`（Plus 版 / Plus）、`planFreeCredits`（注册赠送 {count} 积分 / Includes {count} credits at sign-up）、`freePrice`（免费 / Free）；`yearlyHint` 由原口径改为「按年付费立省 15%。/ Save 15% with yearly billing.」。
+- [tests/credits.test.ts](../tests/credits.test.ts)：档位断言更新为 `["free", "plus", "pro", "max"]`；新增年付 85 折断言，锁定 `yearlyPriceFen === Math.round(priceFen × 12 × (1 - YEARLY_DISCOUNT))`。
+- 文档：[PRD-灵悟-会员与积分体系.md](PRD-灵悟-会员与积分体系.md) §3.1 档位表加入 Plus 行、三档年付金额改为 85 折，并补「年付口径」说明。
+
+**验证**
+
+- `pnpm --dir apps/mobile typecheck` 通过；`pnpm test` **1743/1743** 全绿；`biome check` 相关文件无告警。
+
+**注意事项**
+
+- 年付折扣遵循「服务端唯一推导」原则：`YEARLY_DISCOUNT` + `yearlyPriceOf()` 是唯一来源，前端只渲染下发值；运营调折扣只改常量即可，测试断言同步兜底。
+- 免费版是「展示锚点」，不进入下单链路：按钮禁用，`findPlan("free")` 等仍可用于读取定义，但前端不会为其创建订单。
+
+### 2026-12-27 · 订阅页 UI 调整：加量包扩档 + 卡片改双列 + 明细表列居中
+
+**背景**
+
+用户反馈订阅页「加量包」区只有 ¥10 / ¥50 两个档位，希望多增加一到两个档位；同时指出每张加量包卡片里「当前余额：xxx」这行文案多余，不需要显示；卡片布局改为双列、内容上下排列；积分明细表的「类型」「日期」两列表头与数据改为居中。
+
+**处理**
+
+- [credits.ts](../apps/server/src/credits.ts)：`TOPUPS` 由 2 档扩为 4 档，新增 `topup-3k`（¥30 / 3,000）与 `topup-12k`（¥100 / 12,000），保留原 `topup-1k`（¥10 / 1,000）与 `topup-6k`（¥50 / 6,000）。前端只渲染服务端下发值，无需改动即可自动多出两档。
+- [subscription.tsx](../apps/mobile/src/subscription.tsx)：加量包区改为**双列网格**（`flexWrap` + `flexBasis: 48%`，四档自然 2×2 排布，奇数尾卡不拉伸），卡片内改为**上下排列**（积分数 → 价格 → 购买按钮，按钮撑满卡宽）；删除加量包卡片内的「当前余额」`Text` 及其依赖的局部 `summary` 变量（`useCreditSummary` 仍被设置页 / 详情页复用，保留）。
+- 语言包：[zh-Hans/subscription.ts](../apps/mobile/src/i18n/locales/zh-Hans/subscription.ts) 与 [en/subscription.ts](../apps/mobile/src/i18n/locales/en/subscription.ts) 同步删除不再引用的 `subscription.balanceAfter`。
+- 文档：[PRD-灵悟-会员与积分体系.md](PRD-灵悟-会员与积分体系.md) §3.2 加量包表同步为 4 档。
+- [subscription.tsx](../apps/mobile/src/subscription.tsx) 积分明细表：表头「类型」「日期」加 `textAlign: "center"`，对应数据行的日期文本加 `textAlign: "center"`（「明细」左对齐、「变动」仍右对齐）。
+- [ui.tsx](../apps/mobile/src/ui.tsx)：`Chip` 新增可选 `style` 覆写（`s.chip` 自带 `alignSelf: "flex-start"`，会盖掉父容器 `alignItems`，故类型列的徽标需显式传 `alignSelf: "center"` 才能在列内居中）。
+- [subscription.tsx](../apps/mobile/src/subscription.tsx)：按用户要求**隐藏**订阅页「加量包」整块（用 JSX 块注释包裹，**保留代码不删除**，便于日后恢复）；服务端 `TOPUPS` 与下单/结算链路不受影响，历史 pending 加量包订单仍可正常支付。
+
+**验证**
+
+- `pnpm --dir apps/mobile typecheck` 通过；`pnpm test` 仍 **1743/1743** 全绿（`tests/credits.test.ts` 的档位断言通用遍历 `TOPUPS`，无需改动）。
+
+**注意事项**
+
+- 新增档位沿用小包 ¥0.01 / 积分、大包 ¥0.0083 / 积分的单价梯度，仍略高于 Pro 订阅（¥0.0078 / 积分），未出现「加量包比订阅还便宜」的倒挂。
+- 加量包 ID 为统计与对账主键，已支付历史订单不受影响；仅在删除某个 ID 时，其对应未结算旧 pending 订单会核销失败，本次为新增 ID，无此风险。
+
 ### 2026-12-27 · 新增本地支付测试通道（`PAYMENT_TEST_MODE`）
 
 **背景**

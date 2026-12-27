@@ -12,6 +12,7 @@ import { assistantMarkdown, isSafeAssistantUrl } from "./assistant-markdown";
 import { useTranslation } from "./i18n";
 import { Brain } from "./icons";
 import { parseMemoryRecallResult, type RecalledMemory } from "./memory-recall-result";
+import { themed } from "./themed";
 import { colors, fonts } from "./ui";
 
 // 记忆卡片上的 Markdown 渲染：与正文沿用同一字号/行高，标题逐级缩小，
@@ -107,20 +108,22 @@ function MemoryRow({ memory }: { memory: RecalledMemory }) {
   );
 }
 
-const styles = StyleSheet.create({
-  wrap: { gap: 10 },
-  loading: { flexDirection: "row", alignItems: "center", gap: 8 },
-  query: { color: colors.muted, fontSize: 12, lineHeight: 17 },
-  memory: { flexDirection: "row", alignItems: "flex-start", gap: 9 },
-  icon: {
-    width: 28,
-    height: 28,
-    borderRadius: 9,
-    alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: colors.surface,
-  },
-  body: { flex: 1, gap: 2 },
-  source: { color: colors.muted, fontSize: 12, lineHeight: 17 },
-  muted: { color: colors.muted, fontSize: 13, lineHeight: 19 },
-});
+const styles = themed(() =>
+  StyleSheet.create({
+    wrap: { gap: 10 },
+    loading: { flexDirection: "row", alignItems: "center", gap: 8 },
+    query: { color: colors.muted, fontSize: 12, lineHeight: 17 },
+    memory: { flexDirection: "row", alignItems: "flex-start", gap: 9 },
+    icon: {
+      width: 28,
+      height: 28,
+      borderRadius: 9,
+      alignItems: "center",
+      justifyContent: "center",
+      backgroundColor: colors.surface,
+    },
+    body: { flex: 1, gap: 2 },
+    source: { color: colors.muted, fontSize: 12, lineHeight: 17 },
+    muted: { color: colors.muted, fontSize: 13, lineHeight: 19 },
+  }),
+);

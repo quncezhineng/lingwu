@@ -11,6 +11,7 @@ import { Text } from "./app-text";
 import { useTranslation } from "./i18n";
 import type { TranslationKey } from "./i18n/locales/en";
 import { Box, ChevronDown, ChevronLeft, ChevronRight, Cpu, Pencil, Plus, Trash2 } from "./icons";
+import { useTheme } from "./theme-provider";
 import { Button, CheckRow, colors, Field, IconButton, radius, Sheet, s, space } from "./ui";
 import { useWorkspace } from "./workspace";
 
@@ -74,6 +75,16 @@ const PROVIDER_PRESETS = [
 ] as const;
 
 type ProviderPreset = (typeof PROVIDER_PRESETS)[number];
+
+/**
+ * 暗色下的标记替代色：OpenAI / xAI 的品牌色接近纯黑（#111827），
+ * 落在暗色卡片纸面（colors.paper）上几乎不可见，暗色下改用浅中性色；
+ * 其余品牌色在暗底上依然可辨，保持原值。
+ */
+const DARK_MARK_TINTS: Partial<Record<string, string>> = {
+  openai: "#E6E8EA",
+  xai: "#E6E8EA",
+};
 
 /** 表格列宽：表头与数据行共用同一组常量，避免「服务商 / 操作」两列错位。 */
 const PROVIDER_COLUMN = 160;
@@ -384,6 +395,12 @@ function CustomModelForm({
 }
 
 function ProviderMark({ preset }: { preset?: ProviderPreset }) {
+  const { theme } = useTheme();
+  const tint = preset
+    ? theme === "dark"
+      ? (DARK_MARK_TINTS[preset.id] ?? preset.tint)
+      : preset.tint
+    : colors.muted;
   return (
     <View
       style={{
@@ -398,7 +415,7 @@ function ProviderMark({ preset }: { preset?: ProviderPreset }) {
       }}
     >
       {preset ? (
-        <Text style={{ fontSize: 13, fontWeight: "700", color: preset.tint }}>{preset.mark}</Text>
+        <Text style={{ fontSize: 13, fontWeight: "700", color: tint }}>{preset.mark}</Text>
       ) : (
         <Box size={14} color={colors.muted} />
       )}

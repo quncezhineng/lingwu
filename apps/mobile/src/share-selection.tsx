@@ -14,6 +14,7 @@ import { Check, Copy, ExternalLink, type IconComponent, Image, Share2, X } from 
 import { captureAndShare } from "./message-share-image";
 import type { ShareBlock } from "./share-page";
 import { colors, radius, semantic } from "./theme";
+import { themed } from "./themed";
 
 /** 勾选框的边长。 */
 const checkboxSize = 18;
@@ -242,114 +243,116 @@ async function waitForRef<T>(ref: { current: T | null }): Promise<void> {
   }
 }
 
-const styles = StyleSheet.create({
-  wrap: {
-    marginBottom: 12,
-  },
-  bar: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 10,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderRadius: radius.composer,
-    borderWidth: 1,
-    borderColor: colors.line,
-    backgroundColor: colors.paper,
-    // 让出左侧勾选框那一栏，使操作栏的左右边缘与上方的内容块完全对齐。
-    marginLeft: checkboxGutter,
-  },
-  pressed: {
-    opacity: 0.75,
-  },
-  disabled: {
-    opacity: 0.4,
-  },
-  checkbox: {
-    width: checkboxSize,
-    height: checkboxSize,
-    borderRadius: radius.badge,
-    borderWidth: 1.5,
-    borderColor: colors.lineStrong,
-    backgroundColor: colors.paper,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  checkboxOn: {
-    borderColor: colors.primary,
-    backgroundColor: colors.primary,
-  },
-  selectAll: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-    paddingHorizontal: 4,
-    paddingVertical: 4,
-  },
-  selectAllLabel: {
-    fontSize: 13,
-    lineHeight: 18,
-    color: colors.text,
-  },
-  actions: {
-    flex: 1,
-    flexDirection: "row",
-    justifyContent: "center",
-    gap: 6,
-  },
-  action: {
-    alignItems: "center",
-    gap: 4,
-    minWidth: 64,
-    paddingHorizontal: 8,
-    paddingVertical: 6,
-    borderRadius: radius.control,
-  },
-  actionLabel: {
-    fontSize: 11,
-    lineHeight: 15,
-    color: colors.muted,
-  },
-  close: {
-    padding: 6,
-    borderRadius: radius.control,
-  },
-  captureCard: {
-    // Web 用 fixed 让离屏卡片脱离聊天滚动容器的 overflow 裁剪，
-    // 否则 html2canvas 克隆 DOM 时会把卡片裁掉，截出空白图。
-    // RN 的 ViewStyle 类型未收录 "fixed"，但 react-native-web 运行时支持。
-    ...(Platform.OS === "web"
-      ? { position: "fixed" as "absolute" }
-      : { position: "absolute" as const }),
-    left: -10000,
-    top: 0,
-    width: 600,
-  },
-  captureInner: {
-    paddingHorizontal: 16,
-    paddingVertical: 14,
-    gap: 14,
-    borderRadius: radius.card,
-    borderWidth: 1,
-    borderColor: colors.line,
-    backgroundColor: colors.paper,
-  },
-  captureBlock: {
-    gap: 6,
-  },
-  captureKind: {
-    fontSize: 11,
-    lineHeight: 16,
-    letterSpacing: 0.3,
-    color: colors.muted,
-  },
-  captureQuestion: {
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    borderRadius: radius.field,
-    backgroundColor: colors.surfaceSoft,
-    fontSize: 14,
-    lineHeight: 22,
-    color: colors.text,
-  },
-});
+const styles = themed(() =>
+  StyleSheet.create({
+    wrap: {
+      marginBottom: 12,
+    },
+    bar: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 10,
+      paddingHorizontal: 12,
+      paddingVertical: 8,
+      borderRadius: radius.composer,
+      borderWidth: 1,
+      borderColor: colors.line,
+      backgroundColor: colors.paper,
+      // 让出左侧勾选框那一栏，使操作栏的左右边缘与上方的内容块完全对齐。
+      marginLeft: checkboxGutter,
+    },
+    pressed: {
+      opacity: 0.75,
+    },
+    disabled: {
+      opacity: 0.4,
+    },
+    checkbox: {
+      width: checkboxSize,
+      height: checkboxSize,
+      borderRadius: radius.badge,
+      borderWidth: 1.5,
+      borderColor: colors.lineStrong,
+      backgroundColor: colors.paper,
+      alignItems: "center",
+      justifyContent: "center",
+    },
+    checkboxOn: {
+      borderColor: colors.primary,
+      backgroundColor: colors.primary,
+    },
+    selectAll: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 8,
+      paddingHorizontal: 4,
+      paddingVertical: 4,
+    },
+    selectAllLabel: {
+      fontSize: 13,
+      lineHeight: 18,
+      color: colors.text,
+    },
+    actions: {
+      flex: 1,
+      flexDirection: "row",
+      justifyContent: "center",
+      gap: 6,
+    },
+    action: {
+      alignItems: "center",
+      gap: 4,
+      minWidth: 64,
+      paddingHorizontal: 8,
+      paddingVertical: 6,
+      borderRadius: radius.control,
+    },
+    actionLabel: {
+      fontSize: 11,
+      lineHeight: 15,
+      color: colors.muted,
+    },
+    close: {
+      padding: 6,
+      borderRadius: radius.control,
+    },
+    captureCard: {
+      // Web 用 fixed 让离屏卡片脱离聊天滚动容器的 overflow 裁剪，
+      // 否则 html2canvas 克隆 DOM 时会把卡片裁掉，截出空白图。
+      // RN 的 ViewStyle 类型未收录 "fixed"，但 react-native-web 运行时支持。
+      ...(Platform.OS === "web"
+        ? { position: "fixed" as "absolute" }
+        : { position: "absolute" as const }),
+      left: -10000,
+      top: 0,
+      width: 600,
+    },
+    captureInner: {
+      paddingHorizontal: 16,
+      paddingVertical: 14,
+      gap: 14,
+      borderRadius: radius.card,
+      borderWidth: 1,
+      borderColor: colors.line,
+      backgroundColor: colors.paper,
+    },
+    captureBlock: {
+      gap: 6,
+    },
+    captureKind: {
+      fontSize: 11,
+      lineHeight: 16,
+      letterSpacing: 0.3,
+      color: colors.muted,
+    },
+    captureQuestion: {
+      paddingHorizontal: 12,
+      paddingVertical: 10,
+      borderRadius: radius.field,
+      backgroundColor: colors.surfaceSoft,
+      fontSize: 14,
+      lineHeight: 22,
+      color: colors.text,
+    },
+  }),
+);

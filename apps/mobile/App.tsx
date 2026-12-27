@@ -55,6 +55,7 @@ import SharePageView from "./src/share-page-view";
 import { ACCOUNT_NAV, BrandMark, ChatsColumn, MOBILE_NAV, Rail } from "./src/shell";
 import { TaskHubScreen } from "./src/task-hub";
 import { breakpoints, layout } from "./src/theme";
+import { ThemeProvider, useTheme } from "./src/theme-provider";
 import { ThreadsProvider, ThreadsSheet, useLingWuThread } from "./src/threads";
 import { Toast, type ToastState } from "./src/toast";
 import {
@@ -146,21 +147,27 @@ export default function App() {
   // 分享页同样挂语言上下文：正文里的表格、图片占位等组件按当前语言取文案。
   if (sharePath.kind === "share")
     return (
-      <I18nProvider>
-        <SharePageView id={sharePath.id} />
-      </I18nProvider>
+      <ThemeProvider>
+        <I18nProvider>
+          <SharePageView id={sharePath.id} />
+        </I18nProvider>
+      </ThemeProvider>
     );
   // 链接被复制坏了：给一句明确提示，而不是退回工作区/登录页让人以为「链接点不开」。
   if (sharePath.kind === "broken")
     return (
-      <I18nProvider>
-        <SharePageView id="" broken />
-      </I18nProvider>
+      <ThemeProvider>
+        <I18nProvider>
+          <SharePageView id="" broken />
+        </I18nProvider>
+      </ThemeProvider>
     );
   return (
-    <I18nProvider>
-      <Root />
-    </I18nProvider>
+    <ThemeProvider>
+      <I18nProvider>
+        <Root />
+      </I18nProvider>
+    </ThemeProvider>
   );
 }
 
@@ -277,6 +284,7 @@ function AuthWelcome({ compact = false }: { compact?: boolean }) {
  */
 function Root() {
   const { t } = useTranslation();
+  const { theme } = useTheme();
   const { width } = useWindowDimensions();
   const [token, setToken] = useState(() => readStorage(SESSION_KEY) ?? "");
   const [authMode, setAuthMode] = useState<AuthMode | null>(null);
@@ -430,7 +438,7 @@ function Root() {
   const wideAuth = width >= 900;
   return (
     <SafeAreaProvider>
-      <StatusBar style="dark" />
+      <StatusBar style={theme === "dark" ? "light" : "dark"} />
       {token ? (
         <CopilotKitProvider
           runtimeUrl={`${API_URL}/api/copilotkit`}

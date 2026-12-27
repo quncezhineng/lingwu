@@ -11,14 +11,18 @@ import {
   type ViewStyle,
 } from "react-native";
 import { colors, motion } from "./theme";
+import { themed } from "./themed";
 import { useReducedMotion } from "./use-reduced-motion";
 
 /** 背板只做一层轻微虚化，层级由面板的 1px 描边承担（shadcn Dialog 的做法）。 */
-const webBackdrop = {
-  backdropFilter: "blur(4px)",
-  WebkitBackdropFilter: "blur(4px)",
-  backgroundColor: colors.modalShade,
-} as ViewStyle;
+const webBackdrop = themed(
+  () =>
+    ({
+      backdropFilter: "blur(4px)",
+      WebkitBackdropFilter: "blur(4px)",
+      backgroundColor: colors.modalShade,
+    }) as ViewStyle,
+);
 
 /** A stationary backdrop, deliberately outside the animated content layer. */
 export function ModalBackdrop({ subtle = false }: { subtle?: boolean }) {

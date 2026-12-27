@@ -19,6 +19,7 @@ const subscription = {
 
   // —— 套餐名称 ——
   "subscription.planFree": "Free",
+  "subscription.planPlus": "Plus",
   "subscription.planPro": "Pro",
   "subscription.planMax": "Max",
 
@@ -33,7 +34,13 @@ const subscription = {
   "subscription.bucketFree": "Free credits",
   "subscription.bucketBonus": "Top-up credits",
   "subscription.noCredits": "No credits available",
-  "subscription.freeExpires": "Balance expires on {date}",
+  "subscription.expiresOn": "Expires on {date}",
+  "subscription.bucketDetailAvailable": "{count} available",
+  "subscription.bucketDetailEmpty": "No available credits in this category yet.",
+  "subscription.lotGrantedOn": "Granted {date}",
+  "subscription.lotNoExpiry": "No expiry",
+  "subscription.lotCountOne": "1 batch",
+  "subscription.lotCount": "{count} batches",
   "subscription.creditsNote":
     "Plan credits only show for the current period. Credits are shared across features and used as tasks run, so updates may lag slightly.",
   "subscription.rangeToday": "Today",
@@ -83,10 +90,12 @@ const subscription = {
   "subscription.choosePlan": "Choose a plan",
   "subscription.monthly": "Monthly",
   "subscription.yearly": "Yearly",
-  "subscription.yearlyHint": "Save 17% with yearly billing.",
+  "subscription.yearlyHint": "Save 15% with yearly billing.",
   "subscription.perMonth": "per month",
   "subscription.perYear": "per year",
   "subscription.planCredits": "{count} credits / month",
+  "subscription.planFreeCredits": "Includes {count} credits at sign-up",
+  "subscription.freePrice": "Free",
   "subscription.currentBadge": "Current",
   "subscription.payWith": "Pay with",
   "subscription.payAlipay": "Alipay",
@@ -99,7 +108,6 @@ const subscription = {
   "subscription.topupTitle": "Top-up packs",
   "subscription.buy": "Buy",
   "subscription.topupCredits": "{count} credits",
-  "subscription.balanceAfter": "Balance: {count}",
 
   // —— 邀请好友 ——
   "subscription.inviteRow": "Invite friends",

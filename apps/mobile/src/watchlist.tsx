@@ -67,6 +67,7 @@ import { availabilityFromQuote, type QuoteAvailability, useQuotes } from "./quot
 import { useSidebarCollapsed } from "./sidebar-state";
 import { localizedSymbolName } from "./symbol-names";
 import { breakpoints, layout, space } from "./theme";
+import { themed } from "./themed";
 import {
   Button,
   Card,
@@ -246,12 +247,15 @@ function AlertBadge({ alert }: { alert: SymbolAlert }) {
   );
 }
 
-const dotStyle = {
-  width: 8,
-  height: 8,
-  borderRadius: 999,
-  backgroundColor: colors.danger,
-} as const;
+const dotStyle = themed(
+  () =>
+    ({
+      width: 8,
+      height: 8,
+      borderRadius: 999,
+      backgroundColor: colors.danger,
+    }) as const,
+);
 
 function SymbolCard({
   item,
@@ -633,14 +637,14 @@ function SymbolMenu({
   );
 }
 
-const headerRow: ViewStyle = {
+const headerRow: ViewStyle = themed<ViewStyle>(() => ({
   paddingHorizontal: TABLE_PAD,
   minHeight: 38,
   gap: TABLE_GAP,
   backgroundColor: colors.surface,
   borderBottomWidth: 1,
   borderBottomColor: colors.line,
-};
+}));
 
 const rowStyle: ViewStyle = {
   paddingHorizontal: TABLE_PAD,

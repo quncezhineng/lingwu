@@ -16,6 +16,7 @@ import { Text } from "./app-text";
 import { useTranslation } from "./i18n";
 import { CornerDownRight } from "./icons";
 import { colors, radius, space } from "./theme";
+import { themed } from "./themed";
 
 /** 一轮对话内容，与服务端 `/api/suggestions` 的入参保持一致。 */
 export interface FollowUpTurn {
@@ -101,30 +102,32 @@ export function FollowUpSuggestions({
   );
 }
 
-const styles = StyleSheet.create({
-  list: {
-    marginTop: space.compact,
-    gap: space.hairline,
-  },
-  row: {
-    flexDirection: "row",
-    alignItems: "flex-start",
-    gap: space.compact,
-    paddingVertical: space.xxs,
-    paddingHorizontal: space.xxs,
-    borderRadius: radius.control,
-  },
-  rowPressed: {
-    backgroundColor: colors.overlay1,
-  },
-  icon: {
-    // 与文字首行基线对齐：图标 15px、正文行高 25px，向上留一点即可。
-    paddingTop: 3,
-  },
-  text: {
-    flex: 1,
-    fontSize: 15,
-    lineHeight: 25,
-    color: colors.link,
-  },
-});
+const styles = themed(() =>
+  StyleSheet.create({
+    list: {
+      marginTop: space.compact,
+      gap: space.hairline,
+    },
+    row: {
+      flexDirection: "row",
+      alignItems: "flex-start",
+      gap: space.compact,
+      paddingVertical: space.xxs,
+      paddingHorizontal: space.xxs,
+      borderRadius: radius.control,
+    },
+    rowPressed: {
+      backgroundColor: colors.overlay1,
+    },
+    icon: {
+      // 与文字首行基线对齐：图标 15px、正文行高 25px，向上留一点即可。
+      paddingTop: 3,
+    },
+    text: {
+      flex: 1,
+      fontSize: 15,
+      lineHeight: 25,
+      color: colors.link,
+    },
+  }),
+);

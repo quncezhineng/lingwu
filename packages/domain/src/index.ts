@@ -24,6 +24,17 @@ export type Section =
   | "channels"
   | "agent-mail"
   | "account";
+
+/**
+ * 内置模型「积分不足」的约定标记。
+ *
+ * 服务端在余额不足、拒绝调用内置模型时，把该标记前置到下发给用户的错误文案
+ * （单聊的 RUN_ERROR）或任务提问文案（后台任务的 waiting_input）里。前端识别到
+ * 该标记后，展示「去充值 / 配置自己的模型」入口，并把标记从展示文案中剔除。
+ * 服务端与前端共用同一常量，避免两端各自硬编码字符串导致口径漂移。
+ */
+export const CREDITS_EXHAUSTED_MARKER = "[CREDITS_EXHAUSTED]";
+
 export interface Mail {
   id: string;
   threadId: string;

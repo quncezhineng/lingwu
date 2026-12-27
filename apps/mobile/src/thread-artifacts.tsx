@@ -9,6 +9,7 @@ import { BrowserThreadCard } from "./computer";
 import { saveRemoteFile, shareRemoteFile } from "./file-export";
 import { fileKind, fileTypeName } from "./file-kind";
 import { useTranslation } from "./i18n";
+import { runtimeLabel } from "./i18n/translate";
 import { ArrowDownToLine, ChevronRight, FileText, Share2 } from "./icons";
 import { PlanCard } from "./plan-card";
 import { QuestionCard, taskHasQuestion } from "./question-card";
@@ -179,7 +180,7 @@ export function TaskThreadCard({
         (task.plan.length ? (
           <PlanCard
             steps={task.plan}
-            title={task.title}
+            title={runtimeLabel(task.title)}
             defaultCollapsed={quiet}
             quietTitle={quiet}
           />

@@ -14,16 +14,24 @@ import { Hono } from "hono";
 import type { Config } from "../apps/server/src/config.ts";
 import {
   BillingService,
+  CREDIT_ACCOUNT_KIND,
+  CREDIT_LEDGER_KIND,
   CreditsService,
+  creditMultiplierFor,
   findPlan,
   findTopup,
+  INVITE_BONUS_DAYS,
+  MODEL_CREDIT_MULTIPLIER,
   type Order,
   PLANS,
   SIGNUP_BONUS_CREDITS,
+  SIGNUP_BONUS_DAYS,
+  TOPUP_DAYS,
   TOPUPS,
   tokensToCredits,
+  YEARLY_DISCOUNT,
 } from "../apps/server/src/credits.ts";
-import { createStore } from "../apps/server/src/db.ts";
+import { createStore, type Store } from "../apps/server/src/db.ts";
 import {
   AlipayProvider,
   createPaymentProviders,
@@ -115,6 +123,12 @@ const emptyConfig = {
   webUrl: "https://lingwu.example.com",
 } as Config;
 
+/** 距某个 ISO 时间的天数（四舍五入到整日），用于校验各来源的到期口径。 */
+function daysUntil(iso?: string): number {
+  assert.ok(iso, "应有到期时间");
+  return Math.round((Date.parse(iso) - Date.now()) / (24 * 60 * 60 * 1000));
+}
+
 test("tokensToCredits：向上取整，2,000 tokens = 1 积分", () => {
   assert.equal(tokensToCredits(0), 0);
   assert.equal(tokensToCredits(-10), 0);
@@ -123,6 +137,26 @@ test("tokensToCredits：向上取整，2,000 tokens = 1 积分", () => {
   assert.equal(tokensToCredits(2_000), 1);
   assert.equal(tokensToCredits(2_001), 2);
   assert.equal(tokensToCredits(5_000), 3);
+});
+
+test("tokensToCredits：按模型系数放大扣分（V4-Pro 2.5×）", () => {
+  // 基准 2,000 tokens = 1 积分；系数 2.5 时 1 积分 ≈ 800 tokens（同为 token 扣分 ×2.5）。
+  assert.equal(tokensToCredits(2_000, 2.5), 3);
+  assert.equal(tokensToCredits(5_000, 2.5), 7);
+  assert.equal(tokensToCredits(5_000, 1), 3);
+  assert.equal(tokensToCredits(800, 2.5), 1);
+  // 0 / 负数仍为 0，不受系数影响。
+  assert.equal(tokensToCredits(0, 2.5), 0);
+});
+
+test("creditMultiplierFor：按模型短名匹配，未知 / 缺省一律 1×", () => {
+  assert.equal(creditMultiplierFor("deepseek/deepseek-v4-pro"), 2.5);
+  assert.equal(creditMultiplierFor("deepseek-v4-pro"), 2.5);
+  assert.equal(creditMultiplierFor("deepseek/deepseek-flash"), 1);
+  assert.equal(creditMultiplierFor("custom/my-model"), 1);
+  assert.equal(creditMultiplierFor(undefined), 1);
+  // 目录里的系数均为正数。
+  for (const value of Object.values(MODEL_CREDIT_MULTIPLIER)) assert.ok(value > 0);
 });
 
 test("ensureAccount：首次访问发放注册赠送，重复调用幂等", async () => {
@@ -170,6 +204,201 @@ test("ensureAccount：并发首次访问只发放一次注册赠送", async () =
   }
 });
 
+test("发放批次：各来源带对应有效期（注册 90 / 邀请 180 / 加量包 365）", async () => {
+  const db = await createStore();
+  try {
+    const credits = new CreditsService(db);
+    const signup = await credits.ensureAccount("alice");
+    const signupLot = signup.lots?.find((lot) => lot.source === "signup");
+    assert.equal(daysUntil(signupLot?.expiresAt), SIGNUP_BONUS_DAYS);
+    assert.equal(signupLot?.remaining, SIGNUP_BONUS_CREDITS);
+
+    await credits.grant("alice", {
+      type: "invite",
+      bucket: "free",
+      amount: 500,
+      description: "invite",
+    });
+    const inviteLot = (await credits.summary("alice")).lots?.find((lot) => lot.source === "invite");
+    assert.equal(daysUntil(inviteLot?.expiresAt), INVITE_BONUS_DAYS);
+
+    await credits.grant("alice", {
+      type: "topup",
+      bucket: "bonus",
+      amount: 1_000,
+      description: "topup",
+    });
+    const topupLot = (await credits.summary("alice")).lots?.find((lot) => lot.source === "topup");
+    assert.equal(daysUntil(topupLot?.expiresAt), TOPUP_DAYS);
+
+    // 展示用派生字段：各分桶「最近将到期」应暴露给前端。
+    const derived = await credits.summary("alice");
+    assert.ok(derived.freeExpiresAt, "免费桶应有展示用到期时间");
+    assert.ok(derived.bonusExpiresAt, "加量包桶应有展示用到期时间");
+    assert.equal(daysUntil(derived.bonusExpiresAt), TOPUP_DAYS);
+  } finally {
+    await db.close();
+  }
+});
+
+test("存量账户：免费桶按流水还原为注册礼 / 邀请奖各自独立批次", async () => {
+  const db = await createStore();
+  try {
+    const credits = new CreditsService(db);
+    const now = Date.now();
+    // 旧版账户：无 `lots`、免费桶一个笼统的到期时间（5 年）。
+    await db.put("legacy", CREDIT_ACCOUNT_KIND, {
+      id: "default",
+      user_id: "legacy",
+      balance: 2_000,
+      buckets: { plan: 0, free: 2_000, bonus: 0 },
+      planId: "free",
+      freeExpiresAt: new Date(now + 365 * 5 * 24 * 60 * 60 * 1000).toISOString(),
+      rev: 1,
+      updatedAt: new Date(now).toISOString(),
+    });
+    // 只有流水记录了「注册礼 + 两笔邀请奖」的来源与发放时间。
+    const ledgers = [
+      { id: "l1", type: "signup", amount: 1_000, days: 10 },
+      { id: "l2", type: "invite", amount: 500, days: 5 },
+      { id: "l3", type: "invite", amount: 500, days: 2 },
+    ] as const;
+    for (const entry of ledgers) {
+      await db.put("legacy", CREDIT_LEDGER_KIND, {
+        id: entry.id,
+        user_id: "legacy",
+        type: entry.type,
+        amount: entry.amount,
+        bucket: "free",
+        description: entry.type === "invite" ? "Invite reward" : "Sign-up bonus",
+        createdAt: new Date(now - entry.days * 24 * 60 * 60 * 1000).toISOString(),
+      });
+    }
+
+    const account = await credits.summary("legacy");
+    const lots = account.lots ?? [];
+    const signup = lots.filter((lot) => lot.source === "signup");
+    const invite = lots.filter((lot) => lot.source === "invite");
+    assert.equal(signup.length, 1, "注册礼应独立成一条批次");
+    assert.equal(signup[0]?.remaining, 1_000);
+    assert.equal(invite.length, 2, "两笔邀请奖应各自成一条批次");
+    assert.equal(
+      invite.reduce((sum, lot) => sum + lot.remaining, 0),
+      1_000,
+    );
+    // 到期时间按各自发放时间起算：注册 90 天、邀请 180 天。
+    assert.equal(daysUntil(signup[0]?.expiresAt), 80);
+    assert.equal(Math.max(...invite.map((lot) => daysUntil(lot.expiresAt))), 178);
+    assert.equal(account.buckets.free, 2_000);
+    // 幂等：再次读取不应重复还原（已落库）。
+    assert.equal((await credits.summary("legacy")).lots?.length, 3);
+  } finally {
+    await db.close();
+  }
+});
+
+test("存量账户：还原时按「先扣早到期」把已消耗量从注册礼扣起", async () => {
+  const db = await createStore();
+  try {
+    const credits = new CreditsService(db);
+    const now = Date.now();
+    // 免费桶只剩 1,200（累计发放 1,500 → 已消耗 300）。
+    await db.put("legacy", CREDIT_ACCOUNT_KIND, {
+      id: "default",
+      user_id: "legacy",
+      balance: 1_200,
+      buckets: { plan: 0, free: 1_200, bonus: 0 },
+      planId: "free",
+      freeExpiresAt: new Date(now + 365 * 5 * 24 * 60 * 60 * 1000).toISOString(),
+      rev: 1,
+      updatedAt: new Date(now).toISOString(),
+    });
+    await db.put("legacy", CREDIT_LEDGER_KIND, {
+      id: "l1",
+      user_id: "legacy",
+      type: "signup",
+      amount: 1_000,
+      bucket: "free",
+      description: "Sign-up bonus",
+      createdAt: new Date(now - 10 * 24 * 60 * 60 * 1000).toISOString(),
+    });
+    await db.put("legacy", CREDIT_LEDGER_KIND, {
+      id: "l2",
+      user_id: "legacy",
+      type: "invite",
+      amount: 500,
+      bucket: "free",
+      description: "Invite reward",
+      createdAt: new Date(now - 5 * 24 * 60 * 60 * 1000).toISOString(),
+    });
+
+    const lots = (await credits.summary("legacy")).lots ?? [];
+    // 注册礼先到期，300 的消耗全部从它身上扣；邀请奖原封不动。
+    assert.equal(lots.find((lot) => lot.source === "signup")?.remaining, 700);
+    assert.equal(lots.find((lot) => lot.source === "invite")?.remaining, 500);
+  } finally {
+    await db.close();
+  }
+});
+
+test("到期清扫：过期批次清零并记 expire 流水，重复读取不再记账", async () => {
+  const db = await createStore();
+  try {
+    const credits = new CreditsService(db);
+    const account = await credits.ensureAccount("alice");
+    // 手动把注册礼批次改为「已过期」，同步展示字段后触发惰性清扫。
+    const past = new Date(Date.now() - 1_000).toISOString();
+    await db.put("alice", CREDIT_ACCOUNT_KIND, {
+      ...account,
+      lots: (account.lots ?? []).map((lot) => ({ ...lot, expiresAt: past })),
+      freeExpiresAt: past,
+    });
+
+    const after = await credits.summary("alice");
+    assert.equal(after.buckets.free, 0);
+    assert.equal(after.balance, 0);
+
+    const expires = (await credits.listLedger("alice")).filter((entry) => entry.type === "expire");
+    assert.equal(expires.length, 1);
+    assert.equal(expires[0]?.amount, -SIGNUP_BONUS_CREDITS);
+    assert.equal(expires[0]?.bucket, "free");
+
+    // 幂等：已清扫过，再次读取不重复记流水。
+    assert.equal((await credits.summary("alice")).balance, 0);
+    assert.equal(
+      (await credits.listLedger("alice")).filter((entry) => entry.type === "expire").length,
+      1,
+    );
+  } finally {
+    await db.close();
+  }
+});
+
+test("消耗批次：免费桶内先扣快过期的积分（邀请 500 先于注册礼）", async () => {
+  const db = await createStore();
+  try {
+    const credits = new CreditsService(db);
+    await credits.ensureAccount("alice");
+    // 追加一个「30 天后到期」的邀请批次，比注册礼（90 天）更早到期。
+    await credits.grant("alice", {
+      type: "invite",
+      bucket: "free",
+      amount: 500,
+      description: "invite",
+      expiresAt: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString(),
+    });
+
+    // 消耗 200 积分（400,000 tokens）：应从邀请批次扣，注册礼原封不动。
+    await credits.consume("alice", { tokens: 400_000 });
+    const lots = (await credits.summary("alice")).lots ?? [];
+    assert.equal(lots.find((lot) => lot.source === "invite")?.remaining, 300);
+    assert.equal(lots.find((lot) => lot.source === "signup")?.remaining, SIGNUP_BONUS_CREDITS);
+    assert.equal((await credits.summary("alice")).buckets.free, SIGNUP_BONUS_CREDITS + 300);
+  } finally {
+    await db.close();
+  }
+});
+
 test("consume：按「套餐 → 免费 → 加量包」顺序扣减", async () => {
   const db = await createStore();
   try {
@@ -205,6 +434,64 @@ test("consume：按「套餐 → 免费 → 加量包」顺序扣减", async () 
   } finally {
     await db.close();
   }
+});
+
+test("consume：贵模型（V4-Pro）按 2.5× 放大扣分，流水标注系数", async () => {
+  const db = await createStore();
+  try {
+    const credits = new CreditsService(db);
+    // 同一 2,000 tokens：Flash 扣 1 积分，V4-Pro 扣 ceil(2.5) = 3 积分。
+    const flash = await credits.consume("alice", {
+      tokens: 2_000,
+      model: "deepseek/deepseek-flash",
+    });
+    assert.equal(flash.charged, 1);
+    const pro = await credits.consume("alice", {
+      tokens: 2_000,
+      model: "deepseek/deepseek-v4-pro",
+    });
+    assert.equal(pro.charged, 3);
+
+    const after = await credits.summary("alice");
+    assert.equal(after.buckets.free, SIGNUP_BONUS_CREDITS - 4);
+    const entries = (await credits.listLedger("alice")).filter((e) => e.type === "consume");
+    const proEntry = entries.find((e) => e.model === "deepseek/deepseek-v4-pro");
+    assert.ok(proEntry?.description.includes("×2.5"), "贵模型流水应标注系数");
+  } finally {
+    await db.close();
+  }
+});
+
+test("hasAllowance：余额充足放行，用尽或透支后拦截", async () => {
+  const db = await createStore();
+  try {
+    const credits = new CreditsService(db);
+    // 新账号带注册赠送，余额充足，放行。
+    assert.equal(await credits.hasAllowance("alice"), true);
+
+    // 恰好用尽（1,000 积分 = 2,000,000 tokens）：余额归零即判为不足。
+    await credits.consume("alice", { tokens: SIGNUP_BONUS_CREDITS * 2_000 });
+    assert.equal((await credits.summary("alice")).balance, 0);
+    assert.equal(await credits.hasAllowance("alice"), false);
+
+    // 继续透支（沿旧行为允许记负余额）：仍判为不足。
+    await credits.consume("alice", { tokens: 2_000 });
+    assert.equal((await credits.summary("alice")).balance, -1);
+    assert.equal(await credits.hasAllowance("alice"), false);
+  } finally {
+    await db.close();
+  }
+});
+
+test("hasAllowance：读取余额异常时保守放行", async () => {
+  // 记账库故障时，宁可退回「照常扣成负余额」的旧行为，也不误伤正常对话。
+  const broken = {
+    get: async () => {
+      throw new Error("db down");
+    },
+  } as unknown as Store;
+  const credits = new CreditsService(broken);
+  assert.equal(await credits.hasAllowance("alice"), true);
 });
 
 test("consume：余额不足时透支为负，如实记账", async () => {
@@ -314,7 +601,7 @@ test("订单：商户订单号即主键，可跨 owner 反查；年付取年价"
 test("PLANS / TOPUPS：档位自洽（自由档免费、付费档含额度）", () => {
   assert.deepEqual(
     PLANS.map((plan) => plan.id),
-    ["free", "pro", "max"],
+    ["free", "plus", "pro", "max"],
   );
   const free = findPlan("free");
   assert.equal(free?.priceFen, 0);
@@ -324,7 +611,12 @@ test("PLANS / TOPUPS：档位自洽（自由档免费、付费档含额度）", 
     assert.ok(plan.priceFen > 0, `${plan.id} 应有价格`);
     assert.ok(plan.yearlyPriceFen > 0, `${plan.id} 应支持年付`);
     assert.ok(plan.periodCredits > 0, `${plan.id} 应有赠送额度`);
-    // 年付应比 12 个月月付便宜。
+    // 年付 = 月付 × 12 打 85 折（立省 15%），保留到分。
+    assert.equal(
+      plan.yearlyPriceFen,
+      Math.round(plan.priceFen * 12 * (1 - YEARLY_DISCOUNT)),
+      `${plan.id} 年付应为 85 折`,
+    );
     assert.ok(plan.yearlyPriceFen < plan.priceFen * 12, `${plan.id} 年付应更优惠`);
   }
   for (const topup of TOPUPS) {

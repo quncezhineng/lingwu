@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { CREDITS_EXHAUSTED_MARKER } from "../../../packages/domain/src";
 import type { LingWuApi } from "./api";
 import { createSseParser, type SseMessage } from "./sse";
 
@@ -56,6 +57,8 @@ export interface ConversationStreamState {
   drafts: Record<string, ConversationDraft>;
   order: string[];
   error?: string;
+  /** 本轮 `RUN_ERROR` 是否为「内置模型积分不足」：为真时展示充值 / 配置模型入口。 */
+  creditsExhausted: boolean;
   /** A sequence gap was observed; the hook must reconnect and let the server replay. */
   resync: boolean;
   gaps: number;
@@ -69,10 +72,21 @@ export function initialStreamState(): ConversationStreamState {
     activeRunId: null,
     drafts: {},
     order: [],
+    creditsExhausted: false,
     resync: false,
     gaps: 0,
     applied: 0,
   };
+}
+
+/**
+ * 从服务端下发的文案中剥离「积分不足」标记。
+ *
+ * 服务端把 `CREDITS_EXHAUSTED_MARKER` 前置在错误 / 提问文案里；标记只用于机器识别，
+ * 不应展示给用户，因此展示前统一剔除（并清理标记后残留的首尾空白）。
+ */
+export function stripCreditsMarker(message: string): string {
+  return message.replace(CREDITS_EXHAUSTED_MARKER, "").trim();
 }
 
 function addDraft(
@@ -143,6 +157,7 @@ export function applyEnvelope(
     lastEventId: envelope.seq,
     phase: "live",
     error: undefined,
+    creditsExhausted: false,
     resync: false,
   };
   const event = envelope.event;
@@ -175,13 +190,17 @@ export function applyEnvelope(
       return markRunDone({ ...base, applied: base.applied + 1 }, envelope.runId);
     case "RUN_ERROR": {
       const finished = markRunDone({ ...base, applied: base.applied + 1 }, envelope.runId);
+      const raw =
+        typeof event.message === "string" && event.message.trim()
+          ? event.message
+          : "The reply ended unexpectedly.";
+      // 内置模型积分不足：剥离标记，交前端按当前语言渲染提示与入口。
+      const creditsExhausted = raw.includes(CREDITS_EXHAUSTED_MARKER);
       return {
         ...finished,
         phase: "error",
-        error:
-          typeof event.message === "string" && event.message.trim()
-            ? event.message
-            : "The reply ended unexpectedly.",
+        creditsExhausted,
+        error: creditsExhausted ? stripCreditsMarker(raw) : raw,
       };
     }
     default:
@@ -216,6 +235,7 @@ export function applyControlMessage(
       phase: "live",
       activeRunId: ready.run?.status === "running" ? ready.run.runId : state.activeRunId,
       error: undefined,
+      creditsExhausted: false,
       resync: false,
     };
   }
@@ -227,7 +247,7 @@ export function applyControlMessage(
     } catch {
       // Keep the generic sentence for malformed control frames.
     }
-    return { ...state, phase: "error", error: detail };
+    return { ...state, phase: "error", creditsExhausted: false, error: detail };
   }
   return state;
 }

@@ -14,6 +14,7 @@ import { AssistantResponse } from "./assistant-response";
 import { fetchSharedConversation, sharedPageUrl } from "./share-page-data";
 import { formatShareDay, type SharedConversation } from "./share-page-model";
 import { colors, grid, radius, space, textScale, typography } from "./theme";
+import { themed } from "./themed";
 
 /**
  * 前端域名下的公开分享页（Web）。
@@ -167,92 +168,94 @@ export default function SharePageView({ id, broken = false }: { id: string; brok
  * 并与 `apps/server/src/share-routes.ts` 的服务端兜底页保持同一套间距与阅读列宽度。
  * 所有颜色仍取自 `colors`，配色零改动。
  */
-const styles = StyleSheet.create({
-  canvas: { flex: 1, backgroundColor: colors.canvas },
-  scroller: { flex: 1 },
-  scrollContent: {
-    alignItems: "center",
-    paddingHorizontal: space.xl,
-    paddingTop: space.section,
-    paddingBottom: space.hero,
-  },
-  scrollContentCompact: {
-    paddingHorizontal: space.md,
-    paddingTop: space.xl,
-    paddingBottom: space.xxxl,
-  },
-  // 与服务端分享页一致：阅读列上限 760，超出后居中留白。
-  page: { width: "100%", maxWidth: grid.readingMax },
-  brand: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: space.xs,
-    marginBottom: space.md,
-  },
-  logo: { width: 22, height: 22, borderRadius: radius.default },
-  brandName: { fontSize: 13, letterSpacing: 0.3, color: colors.muted },
-  home: {
-    marginLeft: "auto",
-    paddingHorizontal: space.md,
-    paddingVertical: space.xxs,
-    borderRadius: radius.circle,
-    borderWidth: 1,
-    borderColor: colors.line,
-    backgroundColor: colors.paper,
-  },
-  homeText: {
-    fontSize: 13,
-    lineHeight: textScale.bodyMedium.lineHeight,
-    color: colors.primaryStrong,
-  },
-  card: {
-    backgroundColor: colors.paper,
-    borderWidth: 1,
-    borderColor: colors.line,
-    borderRadius: radius.large,
-    paddingVertical: space.xl,
-    paddingHorizontal: space.xl,
-  },
-  cardCompact: {
-    paddingVertical: space.lg,
-    paddingHorizontal: space.md,
-    borderRadius: radius.medium,
-  },
-  // 多个内容块之间用 gap 统一分隔，单条分享与多段分享的间距一致。
-  blocks: { gap: space.xl },
-  centerCard: { alignItems: "center", gap: space.tight },
-  hint: { ...typography.body, color: colors.text },
-  ask: {
-    backgroundColor: colors.surfaceSoft,
-    borderRadius: radius.medium,
-    paddingVertical: space.sm,
-    paddingHorizontal: space.md,
-  },
-  askLabel: {
-    fontSize: 11,
-    letterSpacing: 0.4,
-    color: colors.muted,
-    marginBottom: space.xxs,
-  },
-  askText: { ...typography.body, color: colors.text },
-  actions: { flexDirection: "row", gap: space.tight, marginTop: space.md },
-  action: {
-    paddingHorizontal: space.md,
-    paddingVertical: space.compact,
-    borderRadius: radius.circle,
-    borderWidth: 1,
-    borderColor: colors.line,
-    backgroundColor: colors.paper,
-  },
-  actionText: {
-    fontSize: 13,
-    lineHeight: textScale.bodyMedium.lineHeight,
-    color: colors.primaryStrong,
-  },
-  foot: {
-    marginTop: space.lg,
-    ...textScale.bodySmall,
-    color: colors.muted,
-    textAlign: "center",
-  },
-});
+const styles = themed(() =>
+  StyleSheet.create({
+    canvas: { flex: 1, backgroundColor: colors.canvas },
+    scroller: { flex: 1 },
+    scrollContent: {
+      alignItems: "center",
+      paddingHorizontal: space.xl,
+      paddingTop: space.section,
+      paddingBottom: space.hero,
+    },
+    scrollContentCompact: {
+      paddingHorizontal: space.md,
+      paddingTop: space.xl,
+      paddingBottom: space.xxxl,
+    },
+    // 与服务端分享页一致：阅读列上限 760，超出后居中留白。
+    page: { width: "100%", maxWidth: grid.readingMax },
+    brand: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: space.xs,
+      marginBottom: space.md,
+    },
+    logo: { width: 22, height: 22, borderRadius: radius.default },
+    brandName: { fontSize: 13, letterSpacing: 0.3, color: colors.muted },
+    home: {
+      marginLeft: "auto",
+      paddingHorizontal: space.md,
+      paddingVertical: space.xxs,
+      borderRadius: radius.circle,
+      borderWidth: 1,
+      borderColor: colors.line,
+      backgroundColor: colors.paper,
+    },
+    homeText: {
+      fontSize: 13,
+      lineHeight: textScale.bodyMedium.lineHeight,
+      color: colors.primaryStrong,
+    },
+    card: {
+      backgroundColor: colors.paper,
+      borderWidth: 1,
+      borderColor: colors.line,
+      borderRadius: radius.large,
+      paddingVertical: space.xl,
+      paddingHorizontal: space.xl,
+    },
+    cardCompact: {
+      paddingVertical: space.lg,
+      paddingHorizontal: space.md,
+      borderRadius: radius.medium,
+    },
+    // 多个内容块之间用 gap 统一分隔，单条分享与多段分享的间距一致。
+    blocks: { gap: space.xl },
+    centerCard: { alignItems: "center", gap: space.tight },
+    hint: { ...typography.body, color: colors.text },
+    ask: {
+      backgroundColor: colors.surfaceSoft,
+      borderRadius: radius.medium,
+      paddingVertical: space.sm,
+      paddingHorizontal: space.md,
+    },
+    askLabel: {
+      fontSize: 11,
+      letterSpacing: 0.4,
+      color: colors.muted,
+      marginBottom: space.xxs,
+    },
+    askText: { ...typography.body, color: colors.text },
+    actions: { flexDirection: "row", gap: space.tight, marginTop: space.md },
+    action: {
+      paddingHorizontal: space.md,
+      paddingVertical: space.compact,
+      borderRadius: radius.circle,
+      borderWidth: 1,
+      borderColor: colors.line,
+      backgroundColor: colors.paper,
+    },
+    actionText: {
+      fontSize: 13,
+      lineHeight: textScale.bodyMedium.lineHeight,
+      color: colors.primaryStrong,
+    },
+    foot: {
+      marginTop: space.lg,
+      ...textScale.bodySmall,
+      color: colors.muted,
+      textAlign: "center",
+    },
+  }),
+);
