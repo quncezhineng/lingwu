@@ -1,6 +1,15 @@
 import type { AgentArtifact } from "../../../packages/domain/src/agent";
 import { markdownExcerpt } from "./file-library";
-import type { AlertKind, BriefingIndexGroup, BriefingSymbolUpdate, IndexQuote } from "./market";
+import type { TranslationKey } from "./i18n/locales/en";
+import type { TranslationFn } from "./i18n/types";
+import type {
+  AlertKind,
+  BriefingEvent,
+  BriefingEventKind,
+  BriefingIndexGroup,
+  BriefingSymbolUpdate,
+  IndexQuote,
+} from "./market";
 import { inferIndexGroup } from "./market";
 
 export const BRIEFING_INSIGHT_LIMIT = 3;
@@ -143,6 +152,43 @@ export function briefingMovers(rows: readonly BriefingSymbolUpdate[]): BriefingM
 /* ------------------------------------------------------------------ *
  * 今日聚焦（WK-00）：把首页内容从「拥挤的卡片」改为按标的/事件分组的三段
  * ------------------------------------------------------------------ */
+
+/** 事件类型 → 文案 key（WK-04）。 */
+export const BRIEFING_EVENT_KIND_KEY: Record<BriefingEventKind, TranslationKey> = {
+  earnings: "markets.briefingEventEarnings",
+  agm: "markets.briefingEventAgm",
+  unlock: "markets.briefingEventUnlock",
+  inquiry: "markets.briefingEventInquiry",
+  dividend: "markets.briefingEventDividend",
+  other: "markets.briefingEventOther",
+};
+
+/**
+ * 事件展示标题（WK-04）：来源给了标题就用它，否则用「标的 · 类型」，再退回类型。
+ * 这样底座条目（只有 kind/date/symbol）也能在客户端渲染出可读文案。
+ */
+export function briefingEventTitle(row: BriefingEvent, t: TranslationFn): string {
+  if (row.title) return row.title;
+  const label = row.kind ? t(BRIEFING_EVENT_KIND_KEY[row.kind]) : t("markets.briefingEventOther");
+  return row.symbol ? `${row.symbol} · ${label}` : label;
+}
+
+/** 事件展示时间列：优先事件时点，缺省退回事件日期（旧形态只有时点）。 */
+export function briefingEventTime(row: BriefingEvent): string {
+  return row.time || row.date || "";
+}
+
+/** 临近事件（WK-04）：只保留今天及以后（无日期的旧行保留），按日期升序，最多 limit 条。 */
+export function briefingUpcomingEvents(
+  rows: readonly BriefingEvent[],
+  today: string,
+  limit = 3,
+): BriefingEvent[] {
+  return [...rows]
+    .filter((row) => !row.date || row.date >= today)
+    .sort((a, b) => (a.date ?? "").localeCompare(b.date ?? ""))
+    .slice(0, Math.max(0, limit));
+}
 
 /** 今日聚焦的三段：① 有异动的标的 ② 待我审批 ③ 临近事件日。 */
 export type TodayFocusKind = "movers" | "review" | "events";

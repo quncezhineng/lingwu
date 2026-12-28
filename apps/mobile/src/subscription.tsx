@@ -280,11 +280,11 @@ export function CreditsSheet() {
     { id: "bonus", labelKey: "subscription.bucketBonus" },
   ];
 
-  // 详情浮层用的数据：命中分桶 + 该桶内仍有剩余的各批积分（按到期时间升序，最近的排最前）。
+  // 详情浮层用的数据：命中分桶 + 该桶内仍有剩余的各批积分（按发放时间倒序，最新发放在最前）。
   const detailBucket = buckets.find((item) => item.id === bucketDetail);
   const detailLots = (account?.lots ?? [])
     .filter((lot) => lot.bucket === bucketDetail && lot.remaining > 0)
-    .sort((a, b) => (a.expiresAt ?? "9999").localeCompare(b.expiresAt ?? "9999"));
+    .sort((a, b) => b.grantedAt.localeCompare(a.grantedAt));
 
   return (
     <>

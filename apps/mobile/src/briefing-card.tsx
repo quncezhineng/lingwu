@@ -18,6 +18,8 @@ import { useAgentWorkspace } from "./agent-workspace";
 import { Text } from "./app-text";
 import {
   briefingHeadlineIndices,
+  briefingEventTime,
+  briefingEventTitle,
   briefingInsightView,
   briefingLead,
   briefingRelationDetail,
@@ -258,28 +260,33 @@ export function WatchlistSection({ rows }: { rows: BriefingSymbolUpdate[] }) {
 }
 
 function EventsSection({ rows }: { rows: BriefingEvent[] }) {
+  const { t } = useTranslation();
   return (
     <Panel>
-      {rows.map((row, index) => (
-        <View
-          key={`${row.time}:${row.title}`}
-          style={[
-            s.row,
-            {
-              minHeight: 36,
-              gap: 8,
-              borderTopWidth: index ? 1 : 0,
-              borderTopColor: colors.line,
-            },
-          ]}
-        >
-          <CalendarDays size={14} color={colors.faint} />
-          <Text style={[s.small, s.metric, { color: colors.faint, width: 64 }]}>{row.time}</Text>
-          <Text style={[s.text, { flex: 1, fontSize: 13 }]} numberOfLines={2}>
-            {row.title}
-          </Text>
-        </View>
-      ))}
+      {rows.map((row, index) => {
+        const time = briefingEventTime(row);
+        const title = briefingEventTitle(row, t);
+        return (
+          <View
+            key={`${time}:${title}:${index}`}
+            style={[
+              s.row,
+              {
+                minHeight: 36,
+                gap: 8,
+                borderTopWidth: index ? 1 : 0,
+                borderTopColor: colors.line,
+              },
+            ]}
+          >
+            <CalendarDays size={14} color={colors.faint} />
+            <Text style={[s.small, s.metric, { color: colors.faint, width: 64 }]}>{time}</Text>
+            <Text style={[s.text, { flex: 1, fontSize: 13 }]} numberOfLines={2}>
+              {title}
+            </Text>
+          </View>
+        );
+      })}
     </Panel>
   );
 }
@@ -402,7 +409,9 @@ function briefingMarkdown(
         .join("\n")
     : `- ${t("markets.briefingNextEmpty")}`;
   const events = briefing.events.length
-    ? briefing.events.map((row) => `- ${row.time} · ${row.title}`).join("\n")
+    ? briefing.events
+        .map((row) => `- ${briefingEventTime(row)} · ${briefingEventTitle(row, t)}`)
+        .join("\n")
     : briefing.eventsStatus === "not_implemented"
       ? `- ${t("markets.briefingEventsPending")}`
       : `- ${t("markets.briefingNoEvents")}`;

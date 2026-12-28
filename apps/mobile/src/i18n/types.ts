@@ -7,6 +7,7 @@
  * - 英文（en）是唯一的事实来源（source of truth），简体中文（zh-Hans）必须与其
  *   保持完全一致的 key 集合（由编译期类型 + 单元测试双重保证）。
  */
+import type { TranslationKey } from "./locales/en";
 
 /** 当前应用已接入的语言。 */
 export type Locale = "en" | "zh-Hans";
@@ -25,6 +26,15 @@ export type Dictionary = Readonly<Record<string, string>>;
 
 /** 文案插值参数，模板中使用 `{name}` 形式的占位符。 */
 export type TranslateParams = Readonly<Record<string, string | number>>;
+
+/**
+ * 翻译函数签名：`t(key, params?)`。
+ *
+ * 定义在纯类型模块中（不引入 React 入口 `./index.tsx`），
+ * 让「无 React 依赖」的纯函数模块（如 briefing-view、monitor-text）
+ * 以及 Node 单元测试能直接引用，而无需把 `.tsx` 拉进类型检查。
+ */
+export type TranslationFn = (key: TranslationKey, params?: TranslateParams) => string;
 
 /** 语言在界面上的展示元信息。 */
 export const LOCALE_LABELS: Record<Locale, { native: string; short: string; english: string }> = {

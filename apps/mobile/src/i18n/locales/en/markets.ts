@@ -199,6 +199,12 @@ const markets = {
   "markets.briefingEventsPending":
     "Event tracking isn’t connected yet — an empty list doesn’t mean there are no events today.",
   "markets.briefingNoEvents": "No scheduled events today.",
+  "markets.briefingEventEarnings": "Earnings",
+  "markets.briefingEventAgm": "Shareholder meeting",
+  "markets.briefingEventUnlock": "Share unlock",
+  "markets.briefingEventInquiry": "Bookbuilding",
+  "markets.briefingEventDividend": "Dividend / ex-date",
+  "markets.briefingEventOther": "Filing",
   "markets.briefingNoUpdates": "No watchlist moves yet.",
   "markets.briefingStaleHint": "Today’s briefing is still being prepared — showing yesterday’s.",
   "markets.briefingNoMove": "No notable move",

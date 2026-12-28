@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { MarketBriefing } from "../../../../packages/domain/src/agent.ts";
+import type { EventCalendarItem } from "../../../../packages/domain/src/dossier.ts";
 import {
   BRIEFING_INDEXES,
   type BriefingIndexGroup,
@@ -9,10 +10,15 @@ import {
   withTimeout,
 } from "../../../../packages/integrations/src/market-data.ts";
 import type { Store } from "../db.ts";
+import type { EventCalendarService } from "./event-calendar.ts";
 
 const BRIEFING_KIND = "market_briefings";
 const WATCHLIST_KIND = "watchlists";
 const MAX_WATCHLIST_SYMBOLS = 50;
+/** Briefing pulls events for at most this many watchlist symbols to bound latency. */
+const MAX_EVENT_SYMBOLS = 6;
+/** Briefing surfaces at most this many nearest events. */
+const MAX_BRIEFING_EVENTS = 8;
 /** Product threshold: POST /api/briefings/generate must return within 20s. */
 export const DEFAULT_BRIEFING_TIMEOUT_MS = 20_000;
 /** Market-data phase gets at most 10s of the total budget. */
@@ -27,6 +33,8 @@ interface WatchlistRecord {
 export interface BriefingDeps {
   db: Store;
   market: MarketDataService;
+  /** 事件日历来源（WK-04）：注入即把 `events_status` 推进到 `available`。 */
+  events?: EventCalendarService;
   /** Injectable clock for tests. */
   now?: () => Date;
   briefingTimeoutMs?: number;
@@ -65,6 +73,34 @@ async function collectWatchlistSymbols(db: Store, owner: string): Promise<string
       symbols.add(symbol);
     }
   return [...symbols];
+}
+
+/**
+ * 取观察列表里临近的事件（WK-04）：只挑前几个标的（限流），按事件日期升序，
+ * 只保留「今天及以后」，最多 `MAX_BRIEFING_EVENTS` 条。任一标的失败都不影响其它。
+ */
+async function collectBriefingEvents(
+  service: EventCalendarService,
+  symbols: string[],
+  today: string,
+): Promise<EventCalendarItem[]> {
+  const targets = symbols.slice(0, MAX_EVENT_SYMBOLS);
+  const results = await Promise.allSettled(targets.map((symbol) => service.list(symbol)));
+  const items: EventCalendarItem[] = [];
+  for (const result of results) {
+    if (result.status === "fulfilled") items.push(...result.value.items);
+  }
+  return items
+    .filter((item) => item.date >= today)
+    .sort((a, b) => a.date.localeCompare(b.date) || a.symbolCode.localeCompare(b.symbolCode))
+    .slice(0, MAX_BRIEFING_EVENTS);
+}
+
+/** 事件区文案：已接入时说明来源与刷新节奏；未接入时明确「空列表不代表无事件」。 */
+function eventsNote(wired: boolean): string {
+  return wired
+    ? "事件来自财报日历与公告摘要（A 股），每 15 分钟刷新；列表为空代表近期暂无已排期事件。"
+    : "今日事件依赖日历/公告数据源，暂未接入；events 为空不代表今日无事件。";
 }
 
 /** Maps each briefing index symbol to its display bucket. */
@@ -255,12 +291,16 @@ export async function generateMarketBriefing(
   );
 
   const symbols = await collectWatchlistSymbols(deps.db, owner);
+  // 事件日历与行情并行取，互不阻塞；任一失败都降级为空，不拖垮简报。
+  const eventsRequest = deps.events
+    ? collectBriefingEvents(deps.events, symbols, date).catch(() => [] as EventCalendarItem[])
+    : Promise.resolve([] as EventCalendarItem[]);
   const indexRequest = withTimeout(
     deps.market.getIndexData(),
     marketBudget,
     "Timed out loading market indexes",
   ).catch(() => [] as Quote[]);
-  const [indexes, watchlistQuotes] = await Promise.all([
+  const [indexes, watchlistQuotes, events] = await Promise.all([
     indexRequest,
     Promise.allSettled(
       symbols.map(async (symbol) => {
@@ -275,6 +315,7 @@ export async function generateMarketBriefing(
         };
       }),
     ),
+    eventsRequest,
   ]);
 
   const quotes: { symbol: string; quote: Quote }[] = [];
@@ -345,9 +386,9 @@ export async function generateMarketBriefing(
     content: renderContent(summary, marketData, unavailable),
     market_data: marketData,
     symbol_updates: symbolUpdates,
-    events: [],
-    events_status: "not_implemented",
-    events_note: "今日事件依赖日历/公告数据源，P0 暂未接入；events 为空不代表今日无事件。",
+    events,
+    events_status: deps.events ? "available" : "not_implemented",
+    events_note: eventsNote(!!deps.events),
     data_status: dataStatus,
     unavailable,
     generated_at: now.toISOString(),

@@ -20,7 +20,14 @@ import { ArtifactCard } from "./agent-ui";
 import { useAgentWorkspace } from "./agent-workspace";
 import { Text, TextInput } from "./app-text";
 import { MarketBriefingCard, WatchlistSection } from "./briefing-card";
-import { briefingMovers, type TodayFocusKind, todayFocusSections } from "./briefing-view";
+import {
+  briefingEventTime,
+  briefingEventTitle,
+  briefingMovers,
+  briefingUpcomingEvents,
+  type TodayFocusKind,
+  todayFocusSections,
+} from "./briefing-view";
 import { browserAddress } from "./browser-address";
 import { useChannels } from "./channels";
 import { localDateTime, startOfZonedDay, zonedInstant } from "./date-time";
@@ -66,7 +73,7 @@ import {
 } from "./icons";
 import { InsightCard } from "./insight-card";
 import { workbenchInsightView } from "./insight-view";
-import { loadBriefing, useBriefingState } from "./market";
+import { type BriefingEvent, loadBriefing, useBriefingState } from "./market";
 import { NotesScreen } from "./notes-screen";
 import { PageHeader } from "./page-header";
 import { toggleSavedInsight, useSavedInsightIds } from "./saved-insights";
@@ -139,11 +146,17 @@ export function TodayScreen() {
         .slice(0, TODAY_FOCUS_EVENT_LIMIT),
     [w.events, today],
   );
+  // ③ 叠加标的底座事件（WK-04）：财报日 / 解禁 / 分红等，同样按日期升序取前几条。
+  const marketEvents = useMemo(
+    () =>
+      briefingUpcomingEvents(briefing.briefing?.events ?? [], today, TODAY_FOCUS_EVENT_LIMIT),
+    [briefing.briefing?.events, today],
+  );
   // 只渲染非空分组：没有异动时不出「有异动的标的」，没有待审时不出「待我审批」。
   const focus = todayFocusSections({
     movers: movers.length,
     review: pending.length,
-    events: upcoming.length,
+    events: upcoming.length + marketEvents.length,
   });
   const showsFocus = (kind: TodayFocusKind) => focus.some((section) => section.kind === kind);
   return (
@@ -363,6 +376,9 @@ export function TodayScreen() {
                 action={t("screens.todayCalendarAction")}
                 onPress={() => navigate("calendar")}
               />
+              {marketEvents.map((e, index) => (
+                <MarketEventRow key={`${e.symbol ?? ""}:${e.date ?? e.time ?? index}`} event={e} />
+              ))}
               {upcoming.map((e) => (
                 <AgendaRow key={e.id} event={e} />
               ))}
@@ -555,6 +571,34 @@ function Avatar({ name, index = 0 }: { name: string; index?: number }) {
     </View>
   );
 }
+
+/** 标的底座事件行（WK-04）：图表日历外的行情事件（财报日 / 解禁 / 分红等）。 */
+function MarketEventRow({ event }: { event: BriefingEvent }) {
+  const { t } = useTranslation();
+  return (
+    <View style={[s.row, { gap: 12, paddingVertical: 10, borderRadius: 10 }]}>
+      <View style={{ width: 60 }}>
+        <Text style={[s.text, { fontSize: 11 }, s.metric]} numberOfLines={1}>
+          {briefingEventTime(event)}
+        </Text>
+      </View>
+      <View
+        style={{
+          width: 3,
+          height: 36,
+          borderRadius: 4,
+          backgroundColor: colors.lineStrong,
+        }}
+      />
+      <View style={{ flex: 1, gap: 3 }}>
+        <Text style={[s.text, { fontSize: 13, fontWeight: "500" }]} numberOfLines={1}>
+          {briefingEventTitle(event, t)}
+        </Text>
+      </View>
+    </View>
+  );
+}
+
 export function AgendaRow({
   event: e,
   neighbors,

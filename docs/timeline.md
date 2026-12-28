@@ -5,6 +5,97 @@
 
 ## 变更记录
 
+### 2026-12-28 · WK-04 事件日历接入（`events_status` 打通到 `available`）
+
+**背景**
+
+PRD《标的底座与四段流转》规划了 WK-04：让用户在**今天第一屏**看到「它三天后发财报」，
+而不是自己记。此前 `marketBriefingSchema.events` 固定为空数组、`events_status` 恒为
+`not_implemented`（P0 有意裁剪）。
+
+**处理**
+
+- 新增 [event-calendar.ts](../apps/server/src/engine/event-calendar.ts)：`EventCalendarService`
+  按「新鲜 15 分钟直返 → 上游失败回退过期缓存（2 小时窗口，标 `stale`）→ 空/失败返回 `reason`」
+  的既有降级范式工作；`FinanceDbEventCalendarProvider` 走权威金融库，**仅支持 A 股（`kind === "equity"`）**，
+  并行拉取 `disclosure_date`（财报 mapping）/`dividend`（分红，过滤 `div_proc=实施` 取 `ex_date`）/
+  `share_float`（解禁）/`stk_holdertrade`（增减持→`other`）/`repurchase`（回购→`other`）五个数据集，
+  任一失败或为空都视为「无数据」而不抛错。
+- 领域层 [dossier.ts](../packages/domain/src/dossier.ts)：新增 `eventCalendarItemSchema`
+  （`id`/`symbolCode`/`kind`/`date`/`time?`/`timezone?`/`source?`/`status`）及
+  `dossierFieldsSchema.events`，并从 [index.ts](../packages/domain/src/index.ts) 导出。
+- 简报 [market-briefing.ts](../apps/server/src/engine/market-briefing.ts)：注入可选 `deps.events`，
+  只对**前 6 个自选标的**取事件、只保留「今天及以后」且**最多 8 条**；`events_status` 由
+  「是否注入事件依赖」决定（注入即 `available`，向后兼容）；同时输出 `events_note` 标注来源与延迟。
+- 组装层 [service.ts](../apps/server/src/engine/service.ts) 构造 `eventCalendar` 并注入 `DossiersService`
+  与 `market_briefing` 任务；[briefing-routes.ts](../apps/server/src/engine/briefing-routes.ts) 透传；
+  [dossier.ts](../apps/server/src/engine/dossier.ts) 在 `collect()` 中把事件写入底座 `fields.events`。
+- 移动端：[market.ts](../apps/mobile/src/market.ts) 新增 `BriefingEventKind/BriefingEventStatus`
+  并扩展 `BriefingEvent` + `parseBriefingEvents`；[briefing-view.ts](../apps/mobile/src/briefing-view.ts)
+  新增 `BRIEFING_EVENT_KIND_KEY`/`briefingEventTitle`/`briefingEventTime`/`briefingUpcomingEvents`；
+  [briefing-card.tsx](../apps/mobile/src/briefing-card.tsx) 的「今日聚焦 · 事件」区块与 markdown 复用这些助手；
+  [screens.tsx](../apps/mobile/src/screens.tsx) 在今日视图把「临近事件日」**置顶**；
+  i18n（zh-Hans / en [markets.ts](../apps/mobile/src/i18n/locales/zh-Hans/markets.ts)）新增 6 个 `markets.briefingEvent*`。
+- [i18n/types.ts](../apps/mobile/src/i18n/types.ts)：把 `TranslationFn` 从 React 入口
+  `i18n/index.tsx` 下沉到纯类型模块（入口改为再导出），使 `briefing-view.ts` 这类无 React 依赖的
+  纯函数模块可被 Node 测试直接引用而**不把 `.tsx` 拉进根 `tsc` 程序**。
+
+**验证**
+
+- `pnpm --dir apps/mobile typecheck` 退出码 0；`pnpm test` **1753/1753** 通过
+  （含 [market-briefing.test.ts](../tests/market-briefing.test.ts)：无 `FINANCEDB_API_KEY` 时
+  `events` 为空但 `events_status === "available"`、`events_note` 标注 A 股）。
+- 根 `pnpm typecheck` 仅剩与本次无关的既有 `import("url").URL` / 定时器 `.unref` 报错。
+
+**注意事项**
+
+- 港股 / 美股暂无内置事件源，当前返回空并在 `source`/`events_note` 标注延迟——符合 PRD §10
+  「不做实时承诺、UI 标注延迟」；`agm`（股东大会）/`inquiry`（询价）无权威数据集，类型已预留但暂不落地。
+- 空事件列表**不等于**「今天没有事件」：客户端须依据 `events_status` 区分（`not_implemented` 时
+  不得渲染为「无事件」）。
+
+### 2026-12-28 · 积分详情浮层改按「发放时间倒序」（最新发放在最前）
+
+**背景**
+
+积分详情浮层（点击分类行打开）此前按**到期时间升序**列出各批积分。用户希望改成
+**最新发放在最前**，更符合「最近获得 / 最近关注」的阅读直觉。
+
+**处理**
+
+- [subscription.tsx](../apps/mobile/src/subscription.tsx)：详情浮层取数 `detailLots` 的排序由
+  「按 `expiresAt` 升序」改为「按 `grantedAt` 倒序」（`b.grantedAt.localeCompare(a.grantedAt)`）；
+  `grantedAt` 为 ISO 字符串，直接字典序比较即等价于时间比较。卡片副标题的「来源构成」
+  仍按固定来源顺序，不受影响。
+
+**验证**
+
+- `pnpm --dir apps/mobile typecheck` 退出码 0；`apps/mobile` 测试 **473/473** 通过；
+  `pnpm biome check apps/mobile/src/subscription.tsx` 通过。
+
+**注意事项**
+
+- 排序只影响展示顺序，不改动账户 / 批次数据；扣减顺序（桶内先扣快到期）不变。
+
+### 2026-12-28 · 暗色主题配色修复（能力与市场）
+
+**背景**
+
+切换到暗色主题后，「能力与市场」页面出现两处亮色残留：顶部标题文字显示为黑色，
+「智能体市场 → 我的智能体」的空状态框仍是白底浅描边。根因都是相关样式没有显式跟随主题令牌。
+
+**处理**
+
+- [mobile-bots-home.tsx](../apps/mobile/src/mobile-bots-home.tsx)：顶部「今天」/「能力与市场」两个
+  `<Text>` 漏写 `color`，RN Web 退回默认黑色；补齐 `color: colors.text`。
+- [capability-hub.tsx](../apps/mobile/src/capability-hub.tsx)：模块级样式常量 `EMPTY_STATE_BOX`
+  （空状态纸面框的描边 / 底色）在模块加载时冻结为亮色值，不随主题切换；改用 `themed()` 包裹，
+  使其在切换主题时按当前配色重建。
+
+**验证**
+
+`pnpm --dir apps/mobile typecheck` 退出码 0；`pnpm biome check apps/mobile/src/capability-hub.tsx` 通过。
+
 ### 2026-12-28 · 内置模型积分不足硬拦截（单聊 + 后台任务 + 频道）
 
 **背景**

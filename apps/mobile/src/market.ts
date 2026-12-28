@@ -98,9 +98,44 @@ export interface BriefingSymbolUpdate {
   alert?: AlertKind;
 }
 
+export type BriefingEventKind =
+  | "earnings"
+  | "agm"
+  | "unlock"
+  | "inquiry"
+  | "dividend"
+  | "other";
+
+/** 底座事件日历条目的客户端形态（WK-04）；`title` 仅旧形态有，新形态按 `kind` 现渲染。 */
 export interface BriefingEvent {
+  /** 展示用时间列：优先事件时点（如 `20:30`），缺省退回事件日期（`YYYY-MM-DD`）。 */
   time: string;
   title: string;
+  /** 事件类型（WK-04）；缺失时按通用事件处理。 */
+  kind?: BriefingEventKind;
+  /** 事件日期 `YYYY-MM-DD`。 */
+  date?: string;
+  /** 标的代码。 */
+  symbol?: string;
+  /** 事件状态：未到 / 已过 / 已错过（呼应「错过财报日=漏评」）。 */
+  status?: BriefingEventStatus;
+}
+
+export type BriefingEventStatus = "pending" | "passed" | "missed";
+
+function isBriefingEventKind(value: unknown): value is BriefingEventKind {
+  return (
+    value === "earnings" ||
+    value === "agm" ||
+    value === "unlock" ||
+    value === "inquiry" ||
+    value === "dividend" ||
+    value === "other"
+  );
+}
+
+function isBriefingEventStatus(value: unknown): value is BriefingEventStatus {
+  return value === "pending" || value === "passed" || value === "missed";
 }
 
 export interface MarketBriefing {
@@ -1270,6 +1305,32 @@ function parseUpdateRows(value: unknown): BriefingSymbolUpdate[] {
   return rows.sort((a, b) => Math.abs(b.changePercent) - Math.abs(a.changePercent));
 }
 
+/**
+ * 解析事件日历条目（WK-04）：兼容底座条目（`symbolCode`/`kind`/`date`/`status`，
+ * 无 `title`）与旧的展示行（`time`/`title`）。空行或既无 `title` 又无 `kind`/`date` 的丢弃。
+ */
+export function parseBriefingEvents(value: unknown): BriefingEvent[] {
+  if (!Array.isArray(value)) return [];
+  const rows: BriefingEvent[] = [];
+  for (const entry of value) {
+    if (!isRecord(entry)) continue;
+    const title = str(entry.title);
+    const kind = entry.kind;
+    const date = str(entry.date);
+    if (!title && !isBriefingEventKind(kind) && !date) continue;
+    const symbol = str(entry.symbolCode) ?? str(entry.symbol) ?? str(entry.code);
+    rows.push({
+      time: str(entry.time) ?? date ?? "",
+      title: title ?? "",
+      ...(isBriefingEventKind(kind) ? { kind } : {}),
+      ...(date ? { date } : {}),
+      ...(symbol ? { symbol: normalizeCode(symbol) } : {}),
+      ...(isBriefingEventStatus(entry.status) ? { status: entry.status } : {}),
+    });
+  }
+  return rows;
+}
+
 export function parseBriefing(payload: unknown): MarketBriefing | undefined {
   if (!isRecord(payload)) return undefined;
   const record = isRecord(payload.briefing) ? payload.briefing : payload;
@@ -1302,13 +1363,7 @@ export function parseBriefing(payload: unknown): MarketBriefing | undefined {
     summary: summary.filter((line): line is string => typeof line === "string"),
     marketData: parseIndexRows(indexes),
     symbolUpdates: parseUpdateRows(symbolUpdates),
-    events: Array.isArray(record.events)
-      ? record.events.flatMap((entry) =>
-          isRecord(entry) && typeof entry.title === "string"
-            ? [{ time: str(entry.time) ?? "", title: entry.title }]
-            : [],
-        )
-      : [],
+    events: parseBriefingEvents(record.events),
     eventsStatus:
       eventsStatusRaw === "not_implemented" || eventsStatusRaw === "available"
         ? eventsStatusRaw

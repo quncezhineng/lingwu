@@ -7,6 +7,7 @@ import {
   type TextStyle,
   useWindowDimensions,
   View,
+  type ViewStyle,
 } from "react-native";
 import Markdown from "react-native-markdown-renderer";
 import { type Channel, normalizeChannelAvatar } from "../../../packages/domain/src/channel";
@@ -68,6 +69,7 @@ import { parseSkillMarkdown, skillNameFromFile } from "./skill-markdown";
 import { deleteSkillEverywhere, skillHolderAgentIds, toggleSkillShare } from "./skill-sharing";
 import { StatusBadge, type StatusTone } from "./status-badge";
 import { breakpoints, radius, space, textScale, typography } from "./theme";
+import { themed } from "./themed";
 import { Toggle } from "./toggle";
 import { appBrands, Button, Chip, colors, Empty, fonts, Sheet, s, serviceBrands } from "./ui";
 import { useUsageCounters } from "./usage";
@@ -221,16 +223,21 @@ const CATEGORY_OPTIONS_BY_TYPE: Record<CapabilityType, CategoryOption[]> = {
 
 const FILLER_KEYS = ["a", "b", "c", "d", "e", "f"] as const;
 
-/** 空状态容器：与卡片同描边、同圆角的纸面框，目录与「我的技能」共用。 */
-const EMPTY_STATE_BOX = {
-  minHeight: 230,
-  alignItems: "center",
-  justifyContent: "center",
-  borderWidth: 1,
-  borderColor: colors.line,
-  borderRadius: radius.card,
-  backgroundColor: colors.paper,
-} as const;
+/**
+ * 空状态容器：与卡片同描边、同圆角的纸面框，目录与「我的技能」共用。
+ * 用 `themed()` 包裹，让描边与纸底色随明暗主题重建，避免暗色下仍冻结为亮色值。
+ */
+const EMPTY_STATE_BOX = themed(
+  (): ViewStyle => ({
+    minHeight: 230,
+    alignItems: "center",
+    justifyContent: "center",
+    borderWidth: 1,
+    borderColor: colors.line,
+    borderRadius: radius.card,
+    backgroundColor: colors.paper,
+  }),
+);
 
 const TYPE_LABELS: Record<CapabilityType, TranslationKey> = {
   plugins: "agent.pluginsHeading",

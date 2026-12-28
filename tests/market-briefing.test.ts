@@ -177,6 +177,7 @@ test("generate persists today's briefing with indexes and watchlist updates", as
     content: string;
     market_data: { indexes: unknown[] };
     symbol_updates: Record<string, { price: number }>;
+    events: unknown[];
     events_status: string;
     events_note?: string;
     data_status: string;
@@ -187,8 +188,10 @@ test("generate persists today's briefing with indexes and watchlist updates", as
   assert.ok(briefing.summary.length >= 3 && briefing.summary.length <= 5);
   assert.equal(briefing.market_data.indexes.length, BRIEFING_INDEXES.length);
   assert.equal(briefing.symbol_updates.AAPL?.price, 190);
-  assert.equal(briefing.events_status, "not_implemented");
-  assert.match(briefing.events_note ?? "", /P0 暂未接入/);
+  // 事件日历已接入（WK-04）：测试无 FINANCEDB_API_KEY，故列表为空但状态为 available。
+  assert.equal(briefing.events_status, "available");
+  assert.deepEqual(briefing.events, []);
+  assert.match(briefing.events_note ?? "", /A 股/);
   assert.equal(briefing.data_status, "complete");
   assert.deepEqual(briefing.unavailable, []);
   assert.match(briefing.content, /每日市场简报/);

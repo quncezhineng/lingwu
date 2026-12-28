@@ -14,10 +14,15 @@ import {
   useMemo,
   useState,
 } from "react";
-import type { TranslationKey } from "./locales/en";
 import { readStorage, writeStorage } from "./storage";
 import { LOCALE_TAGS, resolveLocale, setActiveLocale, translate } from "./translate";
-import { LOCALE_STORAGE_KEY, LOCALES, type Locale, type TranslateParams } from "./types";
+import {
+  LOCALE_STORAGE_KEY,
+  LOCALES,
+  type Locale,
+  type TranslateParams,
+  type TranslationFn,
+} from "./types";
 
 export type { TranslationKey } from "./locales/en";
 export {
@@ -27,9 +32,8 @@ export {
   runtimeLabel,
   statusLabel,
 } from "./translate";
-export type { Locale, TranslateParams };
+export type { Locale, TranslateParams, TranslationFn };
 export { LOCALE_STORAGE_KEY, LOCALES };
-export type TranslationFn = (key: TranslationKey, params?: TranslateParams) => string;
 
 /**
  * Web 端把当前语言同步到 `<html lang>` 与浏览器标签页标题，

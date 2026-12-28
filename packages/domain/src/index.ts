@@ -350,11 +350,22 @@ export {
   normalizeChannelAvatar,
 } from "./channel.ts";
 export type { ComputerCommand, ComputerDirectory, ComputerSnapshot } from "./computer.ts";
-export type { DossierFields, DossierSource, DossierStage, SymbolDossier } from "./dossier.ts";
+export type {
+  DossierFields,
+  DossierSource,
+  DossierStage,
+  EventCalendarItem,
+  EventCalendarKind,
+  EventCalendarStatus,
+  SymbolDossier,
+} from "./dossier.ts";
 export {
   dossierFieldsSchema,
   dossierSourceSchema,
   dossierStageSchema,
+  eventCalendarItemSchema,
+  eventCalendarKindSchema,
+  eventCalendarStatusSchema,
   symbolDossierSchema,
 } from "./dossier.ts";
 export type { Filing, FilingList } from "./filings.ts";

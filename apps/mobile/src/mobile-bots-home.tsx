@@ -756,7 +756,10 @@ export function MobileBotsHome({
               { paddingHorizontal: 14, borderRadius: radius.full },
             ]}
           >
-            <Text numberOfLines={1} style={{ fontSize: 13, lineHeight: 20, fontWeight: "600" }}>
+            <Text
+              numberOfLines={1}
+              style={{ fontSize: 13, lineHeight: 20, fontWeight: "600", color: colors.text }}
+            >
               {t("agentSpace.today")}
             </Text>
           </Pressable>
@@ -778,7 +781,10 @@ export function MobileBotsHome({
             },
           ]}
         >
-          <Text numberOfLines={1} style={{ fontSize: 13, lineHeight: 20, fontWeight: "600" }}>
+          <Text
+            numberOfLines={1}
+            style={{ fontSize: 13, lineHeight: 20, fontWeight: "600", color: colors.text }}
+          >
             {t("agentSpace.connectApps")}
           </Text>
         </Pressable>

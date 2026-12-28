@@ -24,6 +24,7 @@ import {
 import type { Store } from "../db.ts";
 import { AppError } from "../errors.ts";
 import type { AnnouncementsService } from "./announcements.ts";
+import type { EventCalendarService } from "./event-calendar.ts";
 import type { FinancialParseResult, FinancialsService } from "./financials.ts";
 import type { NotesService } from "./notes.ts";
 import { findLatestResearchReport } from "./research.ts";
@@ -49,6 +50,8 @@ type Sourced<T> = T & { sources: DossierSource[] };
 
 export interface DossierDeps {
   announcements?: AnnouncementsService;
+  /** 事件日历（WK-04）：把临近财报日 / 解禁 / 分红写进 `fields.events`。 */
+  events?: EventCalendarService;
   financials?: FinancialsService;
   notes?: NotesService;
 }
@@ -170,6 +173,11 @@ export class DossiersService {
         .list(code, ANNOUNCEMENT_CANDIDATES, { owner })
         .catch(() => null);
       if (listed && listed.filings.length > 0) fields.announcements = listed.filings;
+    }
+
+    if (!fields.events?.length && this.deps.events) {
+      const listed = await this.deps.events.list(code).catch(() => null);
+      if (listed && listed.items.length > 0) fields.events = listed.items;
     }
 
     if (!fields.views?.length && this.deps.notes) {

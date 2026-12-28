@@ -31,7 +31,7 @@ export function briefingRoutes(service: AgentService): Hono<Env> {
     return c.json(
       await generateMarketBriefing(
         c.get("owner"),
-        { db: service.db, market: service.market },
+        { db: service.db, market: service.market, events: service.eventCalendar },
         body,
       ),
     );

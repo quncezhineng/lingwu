@@ -61,6 +61,7 @@ import { createBriefingScheduler } from "./briefing-scheduler.ts";
 import { ConnectorFilings } from "./connector-filings.ts";
 import { detectDealSignals } from "./deal-signal.ts";
 import { DossiersService } from "./dossier.ts";
+import { EventCalendarService } from "./event-calendar.ts";
 import { judgeEventWithModel } from "./event-judge-model.ts";
 import {
   EventTriageService,
@@ -232,6 +233,8 @@ export class AgentService {
   readonly financials: FinancialsService;
   /** 标的公告（F3 详情页）：按市场路由来源 + 缓存 + 降级。 */
   readonly announcements: AnnouncementsService;
+  /** 事件日历（WK-04）：按市场路由来源 + 缓存 + 降级，供底座与简报复用。 */
+  readonly eventCalendar: EventCalendarService;
   /** 标的底座（WK-01）：九类字段收口 + 候选自动填充。 */
   readonly dossiers: DossiersService;
   readonly priceAlerts: PriceAlertsService;
@@ -286,8 +289,10 @@ export class AgentService {
       }),
     });
     this.priceAlerts = new PriceAlertsService(db, market);
+    this.eventCalendar = new EventCalendarService();
     this.dossiers = new DossiersService(db, {
       announcements: this.announcements,
+      events: this.eventCalendar,
       financials: this.financials,
       notes: this.notes,
     });
@@ -2003,6 +2008,7 @@ export class AgentService {
       const briefing = await generateMarketBriefing(owner, {
         db: this.db,
         market: this.market,
+        events: this.eventCalendar,
       });
       const artifact = await this.artifact(
         owner,
@@ -2016,6 +2022,9 @@ export class AgentService {
           content: briefing.content,
           market_data: briefing.market_data,
           symbol_updates: briefing.symbol_updates,
+          events: briefing.events,
+          events_status: briefing.events_status,
+          events_note: briefing.events_note,
         },
       );
       task = await context.checkpoint({ artifactIds: [artifact.id] });

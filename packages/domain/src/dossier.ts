@@ -49,6 +49,44 @@ export const dossierSourceSchema = z.object({
 export type DossierSource = z.infer<typeof dossierSourceSchema>;
 
 /**
+ * 事件日历类型（见 WK-04）：财报披露 / 股东大会 / 解禁 / 询价 / 分红除权 / 其他。
+ * 是「一只标的未来会发生的确定日程」，与工作区日历事件（`CalendarEvent`）不是一回事。
+ */
+export const eventCalendarKindSchema = z.enum([
+  "earnings",
+  "agm",
+  "unlock",
+  "inquiry",
+  "dividend",
+  "other",
+]);
+export type EventCalendarKind = z.infer<typeof eventCalendarKindSchema>;
+
+/**
+ * 事件处理状态：`pending` 未到；`passed` 已过且已处理；`missed` 已过但未处理。
+ * 判级与复核属 WK-02，本字段只做展示标注。
+ */
+export const eventCalendarStatusSchema = z.enum(["pending", "passed", "missed"]);
+export type EventCalendarStatus = z.infer<typeof eventCalendarStatusSchema>;
+
+/** 底座事件日历条目（见 WK-04）；`source` / 时间留空代表来源未标注。 */
+export const eventCalendarItemSchema = z.object({
+  id: z.string().uuid(),
+  symbolCode: z.string(),
+  kind: eventCalendarKindSchema,
+  /** 事件日期，`YYYY-MM-DD`。 */
+  date: z.string().date(),
+  /** 事件时点（可选），如「20:30」。 */
+  time: z.string().optional(),
+  /** 事件时区（可选），如 `Asia/Shanghai`。 */
+  timezone: z.string().optional(),
+  /** 来源标识，如「财报日历」「公告摘要」。 */
+  source: z.string().optional(),
+  status: eventCalendarStatusSchema,
+});
+export type EventCalendarItem = z.infer<typeof eventCalendarItemSchema>;
+
+/**
  * 底座九类字段（可空字段组）。取值沿用 PRD §6：字段内容形状由各来源决定，
  * 这里只约束容器类型，避免把行业写死。`views` 存 `InvestmentNote.id`（引用，不复制正文）。
  */
@@ -68,7 +106,7 @@ export const dossierFieldsSchema = z.object({
   /** 预测追踪：盈利预测与实际、偏差原因。 */
   forecast: z.array(z.any()).optional(),
   /** 事件日历：财报日、股东大会、解禁、询价（见 WK-04）。 */
-  events: z.array(z.any()).optional(),
+  events: z.array(eventCalendarItemSchema).optional(),
 });
 export type DossierFields = z.infer<typeof dossierFieldsSchema>;
 
