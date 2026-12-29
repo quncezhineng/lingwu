@@ -24,6 +24,33 @@ const research = {
   "research.dayChange": "Day {value}",
   "research.weekChange": "Week {value}",
 
+  // Detail sheet tabs (6 sections)
+  "research.tabQuote": "Quote",
+  "research.tabAlerts": "Alerts",
+  "research.tabActivity": "News",
+  "research.tabResearch": "Research",
+  "research.tabDossier": "Dossier",
+  "research.tabNotes": "Notes",
+  "research.quoteTabEmpty": "Quote is loading — hang on or retry from the list.",
+  "research.quoteTabTitle": "Day's quote",
+  "research.quoteTrend": "Recent trend",
+
+  // K 线（当日行情面板）
+  "research.candlePeriodTimeline": "Intraday",
+  "research.candlePeriod5d": "5-day",
+  "research.candlePeriodDay": "Day",
+  "research.candlePeriodWeek": "Week",
+  "research.candlePeriodMonth": "Month",
+  "research.candleOpen": "O",
+  "research.candleClose": "C",
+  "research.candleHigh": "H",
+  "research.candleLow": "L",
+  "research.candleChangePercent": "Chg",
+  "research.candleVolume": "Vol",
+  "research.candleHint": "Press and hold the chart to read that bar's O/H/L/C",
+  "research.candleEmpty": "No chart data for this period yet.",
+  "research.candleUnavailable": "Chart data is temporarily unavailable. Please try again later.",
+
   // 价格提醒
   "research.priceAbove": "Price above",
   "research.priceBelow": "Price below",
@@ -63,6 +90,9 @@ const research = {
   "research.finSource": "Source",
   "research.finMarketCap": "Market cap",
   "research.finPeRatio": "P/E ratio",
+  "research.finPb": "P/B ratio",
+  "research.finWeekChangePercent": "Week change %",
+  "research.finVolumeRatio": "Volume ratio",
 
   // 财务明细（研报 financials.statements）
   "research.statementsAsOf": "As of {date}",

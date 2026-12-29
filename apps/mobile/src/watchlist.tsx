@@ -59,11 +59,16 @@ import {
   type Watchlist,
   type WatchlistSymbol,
 } from "./market";
-import { defaultCurrency, directionOf, formatPercent, formatPrice } from "./market-format";
+import { defaultCurrency, directionOf, formatPercent, formatPrice, formatRatio } from "./market-format";
 import { ModalOverlay } from "./modal-overlay";
 import { type InvestmentNote, loadNotes, useNotesState } from "./notes";
 import { QuoteCard } from "./quote-card";
-import { availabilityFromQuote, type QuoteAvailability, useQuotes } from "./quotes";
+import {
+  availabilityFromQuote,
+  formatMarketCap,
+  type QuoteAvailability,
+  useQuotes,
+} from "./quotes";
 import { useSidebarCollapsed } from "./sidebar-state";
 import { localizedSymbolName } from "./symbol-names";
 import { breakpoints, layout, space } from "./theme";
@@ -384,17 +389,21 @@ function Sparkline({
 }
 
 /**
- * 六列表格列宽。
+ * 九列表格列宽。
  *
  * 每个列都是「最小宽度 + flex 份额」：名称拿 2 份，其余各 1 份。
  * 这样宽屏下多出来的空间按比例摊到各列，名称列不会把空出来的几百像素全吞掉
  * （之前是 `flex: 1.7` 且无上限，1920 宽时名称列能拉到 700+，中间一片空白）。
- * 窄屏时各列回落到最小宽度：132 + 76 + 84 + 66 + 72 + 88 + 5×8 + 24 = 582。
+ * 窄屏（>=1000px 才启用表格）时各列回落到最小宽度：
+ * 132 + 76 + 84 + 66 + 56 + 56 + 84 + 72 + 88 + 8×8 + 24 = 750。
  */
 const TABLE_NAME_MIN = 132;
 const TABLE_MARKET_MIN = 76;
 const TABLE_PRICE_MIN = 84;
 const TABLE_CHANGE_MIN = 66;
+const TABLE_PE_MIN = 56;
+const TABLE_PB_MIN = 56;
+const TABLE_CAP_MIN = 84;
 const TABLE_TREND_MIN = 72;
 const TABLE_ACTION_MIN = 88;
 const TABLE_GAP = 8;
@@ -406,7 +415,7 @@ function tableQuote(item: WatchlistSymbol, quotes: Record<string, QuoteAvailabil
   return availability.status === "ready" ? availability.quote : item.quote;
 }
 
-/** 桌面六列表格：名称/代码 · 市场/类型 · 最新价/净值 · 涨跌幅 · 近月走势 · 操作。 */
+/** 桌面九列表格：名称/代码 · 市场/类型 · 最新价/净值 · 涨跌幅 · PE(TTM) · PB · 总市值 · 近月走势 · 操作。 */
 function WatchTable({
   items,
   quotes,
@@ -450,6 +459,21 @@ function WatchTable({
           minWidth: TABLE_CHANGE_MIN,
           textAlign: "right",
         })}
+        {header(t("markets.tablePeTTM"), {
+          flex: 1,
+          minWidth: TABLE_PE_MIN,
+          textAlign: "right",
+        })}
+        {header(t("markets.tablePb"), {
+          flex: 1,
+          minWidth: TABLE_PB_MIN,
+          textAlign: "right",
+        })}
+        {header(t("markets.tableMarketCap"), {
+          flex: 1,
+          minWidth: TABLE_CAP_MIN,
+          textAlign: "right",
+        })}
         {header(t("markets.tableTrend"), {
           flex: 1,
           minWidth: TABLE_TREND_MIN,
@@ -470,6 +494,7 @@ function WatchTable({
         const labels = marketAndAssetLabel(item.symbol, t);
         const note = latestNoteForSymbol(notes, item.symbol.code);
         const displayName = localizedSymbolName(item.symbol);
+        const locale = activeLocaleTag();
         return (
           <Pressable
             key={item.symbol.code}
@@ -550,6 +575,54 @@ function WatchTable({
               ]}
             >
               {changePercent === undefined ? "—" : formatPercent(changePercent)}
+            </Text>
+            {/* PE(TTM)：仅 A 股个股有值，其余显示占位符。 */}
+            <Text
+              numberOfLines={1}
+              style={[
+                s.metric,
+                {
+                  flex: 1,
+                  minWidth: TABLE_PE_MIN,
+                  textAlign: "right",
+                  fontSize: 12,
+                  color: colors.text,
+                },
+              ]}
+            >
+              {quote?.peTTM !== undefined ? formatRatio(quote.peTTM) : "—"}
+            </Text>
+            {/* PB：口径同 PE 列。 */}
+            <Text
+              numberOfLines={1}
+              style={[
+                s.metric,
+                {
+                  flex: 1,
+                  minWidth: TABLE_PB_MIN,
+                  textAlign: "right",
+                  fontSize: 12,
+                  color: colors.text,
+                },
+              ]}
+            >
+              {quote?.pb !== undefined ? formatRatio(quote.pb) : "—"}
+            </Text>
+            {/* 总市值：中文环境显示“万亿/亿”，英文显示 T/B。 */}
+            <Text
+              numberOfLines={1}
+              style={[
+                s.metric,
+                {
+                  flex: 1,
+                  minWidth: TABLE_CAP_MIN,
+                  textAlign: "right",
+                  fontSize: 12,
+                  color: colors.text,
+                },
+              ]}
+            >
+              {quote?.marketCap !== undefined ? formatMarketCap(quote.marketCap, locale) : "—"}
             </Text>
             <View
               style={{

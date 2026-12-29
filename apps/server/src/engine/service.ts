@@ -52,7 +52,7 @@ import type { Store } from "../db.ts";
 import { AppError } from "../errors.ts";
 import type { Files } from "../files.ts";
 import { backgroundFailure } from "../log.ts";
-import { resolveTaskNotifications } from "../notifications.ts";
+import { resolveTaskNotifications, visibleNotifications } from "../notifications.ts";
 import { SearchService } from "../search.ts";
 import type { WorkspaceService } from "../workspace.ts";
 import { ActionLogService } from "./action-log.ts";
@@ -469,15 +469,9 @@ export class AgentService {
       )) {
         if (value.id !== "identity") continue;
         if (!value.lastIdeasAt || Date.now() - Date.parse(value.lastIdeasAt) > 15 * 60000)
-          await this.refreshIdeas(owner).catch(async () => {
-            await this.notify(
-              owner,
-              "Source refresh needs attention",
-              "Reconnect the source or refresh Ideas to see the error.",
-              undefined,
-              `source-error:${Math.floor(Date.now() / 3600000)}`,
-            );
-          });
+          await this.refreshIdeas(owner).catch((error) =>
+            backgroundFailure("idea source refresh", error),
+          );
       }
       // 存量记忆迁移到 Hindsight：每 owner 每 tick 推进一小批，分批 + 断点续传。
       if (this.memory.enabled) {
@@ -538,7 +532,7 @@ export class AgentService {
       ideas: rows.ideas,
       memories: rows.memories,
       artifacts: rows["agent-artifacts"],
-      notifications: rows.notifications,
+      notifications: visibleNotifications(rows.notifications),
       identity: identity ?? { name: defaultAgentName, tone: "warm" },
       worker: {
         running:

@@ -835,7 +835,20 @@ export class FinanceDbClient {
         const date = dateKey(row[route.dateField]);
         const close = asNumber(row[route.priceField]);
         if (!date || close === undefined) return null;
-        return { date: `${date.slice(0, 4)}-${date.slice(4, 6)}-${date.slice(6, 8)}`, close };
+        const bar: HistoryBar = {
+          date: `${date.slice(0, 4)}-${date.slice(4, 6)}-${date.slice(6, 8)}`,
+          close,
+        };
+        // 尽量保留 OHLCV：指数/ETF 等数据集只有收盘价，缺失字段不补造。
+        const open = asNumber(row.open);
+        const high = asNumber(row.high);
+        const low = asNumber(row.low);
+        const volume = asNumber(row.vol);
+        if (open !== undefined) bar.open = open;
+        if (high !== undefined) bar.high = high;
+        if (low !== undefined) bar.low = low;
+        if (volume !== undefined) bar.volume = volume;
+        return bar;
       })
       .filter((bar): bar is HistoryBar => bar !== null)
       .sort((a, b) => a.date.localeCompare(b.date));

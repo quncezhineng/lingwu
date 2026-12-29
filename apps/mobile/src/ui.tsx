@@ -14,6 +14,7 @@ import {
   type TextStyle,
   useWindowDimensions,
   View,
+  type ViewProps,
   type ViewStyle,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -461,14 +462,18 @@ export function Card({
   children,
   variant = "default",
   style,
+  onLayout,
 }: {
   children: ReactNode;
   /** shadcn 卡片形态：默认白纸描边，muted 浅底，ghost 仅保留留白。 */
   variant?: "default" | "muted" | "ghost";
   style?: ViewStyle;
+  /** 需要按实测宽度排布时透传（如头卡、K 线按容器宽度绘制）。 */
+  onLayout?: ViewProps["onLayout"];
 }) {
   return (
     <View
+      onLayout={onLayout}
       style={[
         s.card,
         variant === "muted" && { backgroundColor: semantic.muted, borderColor: "transparent" },
@@ -603,6 +608,8 @@ export function Sheet({
   scroll = true,
   contentMaxWidth,
   fullscreenMaxWidth,
+  dense = false,
+  tall = false,
 }: {
   title: string;
   /** 标题左侧装饰元素（如品牌 Logo），展示于标题文字之前。 */
@@ -639,6 +646,10 @@ export function Sheet({
   /** 全屏浮层（`fullscreen`，桌面端）的弹窗宽度。默认 1200；传入更小值可收窄整窗，
    *  让报告的阅读列与弹窗边缘之间的白边更小（如报告详情 1000）。 */
   fullscreenMaxWidth?: number;
+  /** 紧凑版面：标题栏与内容区的内距各收一档，把纵向空间让给正文（如标的详情页）。 */
+  dense?: boolean;
+  /** 加高桌面弹窗：收窄上下外部留白，不影响手机端的全屏安全区。 */
+  tall?: boolean;
 }) {
   const { width, height } = useWindowDimensions();
   const insets = useSafeAreaInsets();
@@ -676,6 +687,7 @@ export function Sheet({
         style={[
           s.modalShade,
           !compact && { padding: space.lg },
+          tall && !compact && { paddingVertical: space.xs },
           bottomSheet && { padding: 0, justifyContent: "flex-end" },
           edgeToEdge && { padding: 0 },
         ]}
@@ -689,7 +701,7 @@ export function Sheet({
             s.sheet,
             bottomSheet ? { transform: [{ translateY: shift }] } : null,
             !compact && {
-              maxHeight: Math.max(0, height - space.xl * 2),
+              maxHeight: Math.max(0, height - (tall ? space.xs : space.xl) * 2),
               borderRadius: radius.large,
               ...elevation.level3,
             },
@@ -759,7 +771,7 @@ export function Sheet({
               {
                 // 标题栏与正文同一套内距：20 的留白让浮层不再顶着边框。
                 paddingHorizontal: space.lg,
-                paddingVertical: space.md,
+                paddingVertical: dense ? space.tight : space.md,
                 borderBottomWidth: 1,
                 borderBottomColor: semantic.border,
                 flexShrink: 0,
@@ -848,14 +860,14 @@ export function Sheet({
               style={[{ flexShrink: 1, minHeight: 0 }, (fullscreen || bottomSheet) && { flex: 1 }]}
               contentContainerStyle={
                 fullscreen
-                  ? { flexGrow: 1, padding: space.lg }
+                  ? { flexGrow: 1, padding: dense ? space.sm : space.lg }
                   : bottomSheet
                     ? {
-                        paddingHorizontal: space.lg,
+                        paddingHorizontal: dense ? space.sm : space.lg,
                         paddingTop: space.md,
                         paddingBottom: Math.max(insets.bottom, 16) + space.md,
                       }
-                    : { padding: space.lg }
+                    : { padding: dense ? space.sm : space.lg }
               }
             >
               {children}
@@ -864,7 +876,7 @@ export function Sheet({
             <View
               testID="sheet-fixed-content"
               style={[
-                { flex: 1, minHeight: 0, padding: space.lg },
+                { flex: 1, minHeight: 0, padding: dense ? space.sm : space.lg },
                 compact && fullscreen && { paddingBottom: Math.max(insets.bottom, 10) },
               ]}
             >

@@ -103,6 +103,10 @@ const lightColors = {
   shadow: "#000000",
   // 图标未显式传色时的兜底前景色。
   iconFallback: "#303030",
+  // K 线均线序列：MA5 / MA10 / MA20，属于图表数据可视化色板。
+  ma5: "#E09616",
+  ma10: "#3A83F7",
+  ma20: "#9B6BD6",
   // PDF / 文档预览视口背板，与纸面区分。
   viewport: "#E7E9E3",
   // 历史遗留头像涂装（旧数据兼容，不再新增）。
@@ -171,6 +175,9 @@ const darkColors: ColorTokens = {
   alertVolumeSurface: "rgba(217,162,74,0.18)",
   shadow: "#000000",
   iconFallback: "#E6E8EA",
+  ma5: "#F5B942",
+  ma10: "#7FB0FF",
+  ma20: "#C39AFF",
   viewport: "#0F1012",
   avatarSand: "#3A3226",
   avatarLilac: "#2E2A3E",

@@ -34,6 +34,12 @@ export interface QuoteView {
   sparkline?: number[];
   /** 基金净值等需要显示四位小数时由数据源显式提供。 */
   precision?: number;
+  /** 市盈率 TTM，仅 A 股个股提供；ETF/基金/美股为 undefined，UI 显示"—"。 */
+  peTTM?: number;
+  /** 市净率，口径同 peTTM。 */
+  pb?: number;
+  /** 总市值（单位：元），口径同 peTTM。 */
+  marketCap?: number;
 }
 
 export type QuoteAvailability =
@@ -119,6 +125,9 @@ export function parseBatchQuotes(payload: unknown): Record<string, QuoteAvailabi
         marketState: marketStateOf(item.market_state ?? item.marketState),
         sparkline: numArray(item.sparkline ?? item.points),
         precision: num(item.precision),
+        peTTM: num(item.peTTM),
+        pb: num(item.pb),
+        marketCap: num(item.marketCap),
       },
     };
   }
@@ -287,6 +296,9 @@ export function availabilityFromQuote(quote?: Quote, unavailable = false): Quote
       stale: quote.stale,
       sparkline: quote.sparkline,
       precision: quote.precision,
+      peTTM: quote.peTTM,
+      pb: quote.pb,
+      marketCap: quote.marketCap,
     },
   };
 }
@@ -302,6 +314,21 @@ export function formatVolume(value: number | undefined, locale: string) {
     return zh ? `${(value / 100_000_000).toFixed(1)}亿` : `${(value / 1_000_000_000).toFixed(1)}B`;
   if (value >= 10_000)
     return zh ? `${Math.round(value / 10_000)}万` : `${(value / 1_000_000).toFixed(1)}M`;
+  return new Intl.NumberFormat(locale).format(value);
+}
+
+/** 总市值格式化：中文用“万亿/亿”，英文用 T/B；不足 1 亿/1B 时原样显示。 */
+export function formatMarketCap(value: number | undefined, locale: string) {
+  if (value === undefined || !Number.isFinite(value) || value <= 0) return undefined;
+  const zh = locale.startsWith("zh");
+  if (zh) {
+    if (value >= 1_000_000_000_000)
+      return `${(value / 1_000_000_000_000).toFixed(2)}万亿元`;
+    if (value >= 100_000_000) return `${Math.round(value / 100_000_000)}亿元`;
+    return new Intl.NumberFormat(locale).format(value);
+  }
+  if (value >= 1_000_000_000_000) return `${(value / 1_000_000_000_000).toFixed(2)}T`;
+  if (value >= 1_000_000_000) return `${(value / 1_000_000_000).toFixed(0)}B`;
   return new Intl.NumberFormat(locale).format(value);
 }
 

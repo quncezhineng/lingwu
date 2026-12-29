@@ -46,6 +46,12 @@ export interface Quote {
   sparkline?: number[];
   /** 基金净值需要更高精度；普通证券默认两位小数。 */
   precision?: number;
+  /** 市盈率 TTM，仅 A 股个股提供（summary 链路透传）；缺省 UI 显示"—"。 */
+  peTTM?: number;
+  /** 市净率，口径同 peTTM。 */
+  pb?: number;
+  /** 总市值（单位：元），口径同 peTTM。 */
+  marketCap?: number;
 }
 
 export type AlertKind = "price_break" | "change_threshold" | "volume_spike" | "news";
@@ -1186,6 +1192,9 @@ export function parseSummary(payload: unknown): Summary | undefined {
                 asOf: str(entry.asOf) ?? str(entry.as_of),
                 pricing: parseQuotePricing(entry.pricing),
                 stale: entry.stale === true,
+                peTTM: num(entry.peTTM),
+                pb: num(entry.pb),
+                marketCap: num(entry.marketCap),
               },
         unavailable: !!str(entry.error) || price === undefined,
         changePercent: num(entry.changePercent),

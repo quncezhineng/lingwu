@@ -403,6 +403,46 @@ test("notification reads do not load the full agent workspace", async (t) => {
   assert.ok(Array.isArray(await response.json()));
 });
 
+test("retired source refresh alerts are hidden from notification surfaces", async () => {
+  const owner = "local-user";
+  const createdAt = new Date().toISOString();
+  const retired: AgentNotification = {
+    id: "retired-source-refresh-test",
+    title: "Source refresh needs attention",
+    body: "Reconnect the source or refresh Ideas to see the error.",
+    createdAt,
+    read: false,
+  };
+  const current: AgentNotification = {
+    id: "current-notification-test",
+    title: "Current notification",
+    body: "This notification remains visible",
+    createdAt,
+    read: false,
+  };
+  await db.put(owner, "notifications", retired);
+  await db.put(owner, "notifications", current);
+
+  try {
+    const listed = await read<AgentNotification[]>("/notifications");
+    assert.equal(
+      listed.some((item) => item.id === retired.id),
+      false,
+    );
+    assert.ok(listed.some((item) => item.id === current.id));
+
+    const snapshot = await read<AgentWorkspace>("");
+    assert.equal(
+      snapshot.notifications.some((item) => item.id === retired.id),
+      false,
+    );
+    assert.ok(snapshot.notifications.some((item) => item.id === current.id));
+  } finally {
+    await db.remove(owner, "notifications", retired.id);
+    await db.remove(owner, "notifications", current.id);
+  }
+});
+
 test("mark-all notifications reads every unread item for the owner only", async () => {
   const owner = "local-user";
   const before = await read<AgentNotification[]>("/notifications");

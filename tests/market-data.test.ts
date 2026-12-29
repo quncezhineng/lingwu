@@ -434,6 +434,54 @@ test("open-fund (.OF) quotes use the AKShare nav endpoint", async () => {
   assert.match(scripts[0] ?? "", /fund_open_fund_info_em\(symbol="000930"/);
 });
 
+test("A-share stock quotes carry PE/PB/market cap from the valuation script", async () => {
+  const scripts: string[] = [];
+  const provider = new AkshareProvider({
+    pythonRunner: async (script) => {
+      scripts.push(script);
+      // 第一次调用为实时行情脚本，第二次为估值脚本，分别返回对应数据。
+      return scripts.length === 1
+        ? JSON.stringify({ 最新: "1528.00", 昨收: "1531.52", 名称: "贵州茅台" })
+        : JSON.stringify({ "PE(TTM)": "23.25", 市净率: "7.99", 总市值: "1916000000000" });
+    },
+  });
+  const quote = await provider.getQuote("600519.SS");
+  assert.equal(quote.source, "akshare");
+  assert.equal(quote.price, 1528);
+  assert.ok(Math.abs((quote.peTTM ?? 0) - 23.25) < 1e-9);
+  assert.ok(Math.abs((quote.pb ?? 0) - 7.99) < 1e-9);
+  assert.ok(Math.abs((quote.marketCap ?? 0) - 1_916_000_000_000) < 1e-3);
+  assert.match(scripts[1] ?? "", /stock_value_em\(symbol="600519"/);
+});
+
+test("valuation failures degrade silently and the main quote still returns", async () => {
+  const provider = new AkshareProvider({
+    pythonRunner: async (script) => {
+      if (script.includes("stock_value_em")) throw new Error("valuation boom");
+      return JSON.stringify({ 最新: "95.24", 昨收: "95.70", 名称: "美的集团" });
+    },
+  });
+  const quote = await provider.getQuote("000333.SZ");
+  assert.equal(quote.price, 95.24);
+  assert.equal(quote.peTTM, undefined);
+  assert.equal(quote.pb, undefined);
+  assert.equal(quote.marketCap, undefined);
+});
+
+test("valuation fields without valid values are omitted", async () => {
+  const provider = new AkshareProvider({
+    pythonRunner: async (script) => {
+      if (script.includes("stock_value_em")) return "{}";
+      return JSON.stringify({ 最新: "42.71", 昨收: "42.44", 名称: "重庆啤酒" });
+    },
+  });
+  const quote = await provider.getQuote("600132.SS");
+  assert.equal(quote.price, 42.71);
+  assert.equal(quote.peTTM, undefined);
+  assert.equal(quote.pb, undefined);
+  assert.equal(quote.marketCap, undefined);
+});
+
 test("index data keeps the indexes that succeed", async () => {
   const yahoo: MarketDataProvider = {
     id: "yahoo",

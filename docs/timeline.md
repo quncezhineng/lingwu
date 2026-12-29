@@ -5,6 +5,189 @@
 
 ## 变更记录
 
+### 2026-12-30 · 标的底座改为三列网格（行切片方案）
+
+**背景**
+
+- 「档案」标签里的标的底座是九类字段（八类字段 + 口径表）的卡片列表，宽屏下固定双列，
+  单列宽度过半屏，九张卡要滚动好几屏才看完，信息密度偏低。
+- 用户要求改成三列布局；首版按「固定像素列宽 + `flexWrap`」实现后，用户仍反馈「还是两列」。
+
+**根因**
+
+- 固定列宽由容器实测宽度算出，当容器宽度刚好整除时（如内容区 1062px = 346×3 + 12×2），
+  浏览器把实测宽度向上舍入一点点就会让第三格溢出换行，视觉上每行只剩两格。
+
+**处理**
+
+- [dossier-view.tsx](../apps/mobile/src/dossier-view.tsx)：
+  - 放弃「固定像素列宽 + `flexWrap`」，改为**手动切行**：先把九格摊平成一维列表，
+    再按列数切成若干行，每行固定 `columns` 格，末行空格用 `GRID_SPACER_KEYS` 占位撑住。
+    单元格改 `flex: 1` 平分每行宽度，由 flex 布局分配剩余空间，彻底规避亚像素舍入导致的换行。
+  - 列数由内容区实测宽度决定：`>= 640` 三列、`>= 520` 双列、更窄单列（手机）。
+    下调三列门槛到 640，让 700px 上下的窗口宽度也保持三列。
+  - `FieldCell` 去掉 `width` 入参，固定 `flex: 1`；新增 `CellSpec` 类型描述单格数据。
+
+**验证**
+
+- `pnpm --dir apps/mobile typecheck` 退出码 0；`biome check` 对改动文件无告警。
+
+**注意事项**
+
+- 桌面详情页内容区约 1060px，三列下每格约 346px；跌破 640px 自动退回双列，
+  避免字段名与摘要挤在一行里。
+
+### 2026-12-30 · 标的详情页头部压缩，把高度让给分区内容
+
+**背景**
+
+- 详情页头部（浮层标题栏 + 行情卡 + 标签栏）垂直占用偏高，下方分区内容
+  （`ScrollView`）只剩不到半屏，一屏看不到多少内容。
+- 用户要求「跟它更紧凑一点」，让下面的内容区更高、显示更多内容。
+
+**处理**
+
+- [ui.tsx](../apps/mobile/src/ui.tsx)：`Sheet` 新增可选 `dense` 紧凑版面开关。
+  - 标题栏 `paddingVertical` 由 `space.md`(16) 收为 `space.tight`(10)；
+  - 内容区内距（`sheet-fixed-content` 的 `padding`、以及滚动版 `contentContainerStyle`
+    的 `padding` 与底弹内距）由 `space.lg`(20) 收为 `space.sm`(12)。
+  - 默认 `false`，既有浮层版面完全不变。
+- [symbol-detail.tsx](../apps/mobile/src/symbol-detail.tsx)：详情页浮层启用 `dense`。
+  - 行情卡 `Card` 内距 `space.lg`→`space.md`，卡片内部 `gap` 与主体 `gap` `space.md`→`space.sm`；
+  - 标的名 `marginTop` `space.xs`→`space.xxs`；元信息行 `paddingTop` `space.sm`→`space.xxs`、
+    `gap` `space.lg`→`space.md`；
+  - 版面外层 `gap` `space.md`→`space.sm`；标签栏 `minHeight` 由 `sizing.rowMd + 4`(44) 收为
+    `sizing.rowMd`(40)。
+
+**验证**
+
+- `pnpm --dir apps/mobile typecheck` 退出码 0；`biome check` 对改动文件无告警。
+
+**注意事项**
+
+- `dense` 只影响浮层自身的标题栏与内容区内距；卡片、间距的收紧都写在详情页内部，
+  不会外溢到其他浮层（`details.tsx`、`capability-hub.tsx` 仍走默认版面）。
+
+### 2026-12-30 · 标的详情页主操作并入行情卡右下角
+
+**背景**
+
+- 「深度研究」「让 Agent 分析」两个按钮此前独占行情卡下方的一整行，形成一条贯穿
+  内容区的按钮带，压缩了下方分区内容（标签栏 + 面板）的可视高度。
+- 用户希望把这两个按钮移进行情卡，落到价格区（卡片右上）的右下角，去掉这条独立行。
+
+**处理**
+
+- [symbol-detail.tsx](../apps/mobile/src/symbol-detail.tsx)：`SymbolHeroCard` 新增
+  `actions`（主操作）与 `footerAction`（次级操作）两个可选插槽。
+  - `actions` 渲染在价格列末尾，随断点右对齐（窄屏左对齐），与报价同处一个视觉块；
+  - `footerAction` 挂在元信息行（成交量 / 数据时间 / 币种）行尾，`marginLeft: auto` 收右；
+  - 加载态 / 不可用态没有价格区可挂，两个插槽统一落到卡片底部一行收尾。
+- 原「行情卡 + 按钮行」的 `space.sm` 包裹层删除，卡片与标签栏之间只保留外层 16px 间距；
+  「从「我的观察」移除」由独立行的行尾按钮降为卡片底部元信息行尾的文字型破坏性操作。
+
+**验证**
+
+- `pnpm --dir apps/mobile typecheck` 退出码 0；`biome check` 对改动文件无告警。
+
+**注意事项**
+
+- 主操作仍在按下时先切换到「研究」标签再发起任务，行为未变。
+
+### 2026-12-30 · 标的详情页「当日行情」接入可交互 K 线图
+
+**背景**
+
+- 「当日行情」此前只有指标网格与一条迷你走势线，看不出趋势结构与周期位置。
+- 用户希望参照主流行情终端：顶部字段网格，下面一行周期切换（分时 / 五日 / 日K / 周K / 月K），
+  再下面一条十字光标读数条，主体为蜡烛图 + MA5/10/20 + 价格轴 + 底部成交量柱。
+
+**处理**
+
+- 新增 [candle-chart.tsx](../apps/mobile/src/candle-chart.tsx)：`CandlePeriodBar`（五档周期切换，`accessibilityRole="tablist"` / `tab`）与 `CandleChart`。`buildGeometry` 把 OHLCV 折算成画布坐标——价格区在上、成交量区在下、右侧价格轴、底部时间刻度；半数以上柱子缺 OHLC 时退化为收盘折线，缺失字段一律退回收盘价，不在前端合成行情。`PanResponder` 在图上按下或拖动即出现十字光标（选中最近一根柱），松手隐藏；读数条显示该柱的 日期 / 开 / 收 / 高 / 低 / 幅 / 量。
+- 新增 [candles.ts](../apps/mobile/src/candles.ts)：`CandlePeriod`、`CANDLE_PERIODS`、`parseCandles`、`fetchCandles`（`POST /api/market/candles`，10s 超时）、`movingAverage`、`useCandles`（loading / ready / empty / unavailable 四态 + 重试）。
+- [symbol-detail.tsx](../apps/mobile/src/symbol-detail.tsx)：`QuoteTabPanel` 拆为「指标网格卡 + K 线卡」，K 线卡标题与周期切换同一行，默认日K（分时用折线，日/周/月叠加 MA5/10/20），图表按卡片实测宽度绘制，四个状态各自成态。
+- [ui.tsx](../apps/mobile/src/ui.tsx)：`Card` 透传可选 `onLayout`，供头卡与 K 线按容器宽度排布。
+- i18n（[en](../apps/mobile/src/i18n/locales/en/research.ts) / [zh-Hans](../apps/mobile/src/i18n/locales/zh-Hans/research.ts)）：新增 `research.candle*` 共 14 个键（周期名、开收高低幅量、空态/不可用/提示文案），双语一致。
+- 取数链路：[market-routes.ts](../apps/server/src/engine/market-routes.ts) 新增 `POST /candles`；[market-data.ts](../packages/integrations/src/market-data.ts) 提供 `getCandles` / `getIntradayBars`；[finance-db.ts](../packages/integrations/src/finance-db.ts) 透传 OHLCV 字段。
+
+**验证**
+
+- `pnpm --dir apps/mobile typecheck` 退出码 0；`biome check` 对本次改动文件无告警。
+- 根仓 `tsc --noEmit` 仍有**既有**（非本次引入）的 Node/DOM 类型库冲突报错（`demo/entry.ts`、`engine/stream*.ts`、`apps/worker` 及若干历史测试）。
+
+**注意事项**
+
+- 分时 / 五日依赖分钟级数据源，目前由后端 Yahoo 兜底；取不到数据时显示空态并提供重试，不伪造行情。
+- 视觉与长按读数交互仍需在已登录的浏览器或真机做一次验收。
+
+### 2026-12-30 · 标的详情页正文列放宽至外层浮层宽度的 90% 以上
+
+**背景**
+
+- 自选与组合里的标的详情页（全屏 Sheet）正文曾用固定的 `maxWidth: 840` 居中限宽，
+  在桌面端（浮层上限 1200）只占外层约七成宽，右侧留白明显、信息密度偏低。
+- 用户要求该区块占据外围区块宽度的 90% 以上。
+
+**处理**
+
+- [symbol-detail.tsx](../apps/mobile/src/symbol-detail.tsx)：正文根容器由固定值改为
+  随视口自适应的百分比——`windowWidth >= breakpoints.mobile` 时 `maxWidth: "94%"`，
+  手机端不加限宽仍铺满整屏；引入 `useWindowDimensions` 与 `breakpoints`。
+
+**验证**
+
+- `pnpm --dir apps/mobile typecheck`：退出码 0；`biome check` 无告警。
+
+**注意事项**
+
+- 百分比是相对浮层内容盒（已扣左右 `space.lg` 内距）计算，故 94% 在「内容盒」与
+  「浮层整体」两种口径下均 ≥ 90%；若后续浮层宽度上限（默认 1200）再调整，无需改动此处。
+
+### 2026-12-30 · 桌面自选列表升级为九列表格（新增 PE(TTM) / PB / 总市值）
+
+**背景**
+
+- 参考竞品截图：自选列表除行情列外还展示 **PE(TTM)、PB、总市值** 等估值列，方便一眼
+  比较持仓与观察标的的贵贱。此前灵悟桌面端 WatchTable 只有六列（名称/市场/最新价/
+  涨跌幅/近月走势/操作），估值数据链路完全缺失。
+- 数据源选型：A 股个股估值直接复用 AKShare `ak.stock_value_em(symbol="代码")`
+  （返回 PE(TTM)、市净率、总市值），在既有 `AkshareProvider` 上叠加，不新增依赖。
+
+**处理**
+
+- **后端** [market-data.ts](../packages/integrations/src/market-data.ts)：
+  `Quote` / `BatchQuoteItem` 新增可选字段 `peTTM` / `pb` / `marketCap`；新增
+  `AKSHARE_VALUE_SCRIPT` 估值脚本；`getStockQuote` 取到主报价后调用私有
+  `fetchValuation`（try-catch **静默降级**，估值失败不阻塞行情返回），条件展开透传；
+  `getBatchQuotes` 同步透传。仅 A 股 6 位数字代码触发估值脚本，ETF/指数/美股跳过。
+- **前端数据层**：[quotes.ts](../apps/mobile/src/quotes.ts) 的 `QuoteView` 解析三字段、
+  `availabilityFromQuote` 映射、新增 `formatMarketCap`（中文万亿/亿、英文 T/B）；
+  [market.ts](../apps/mobile/src/market.ts) 的 `parseSummary` 透传（summary 路径同享）；
+  [market-format.ts](../apps/mobile/src/market-format.ts) 新增 `formatRatio`。
+- **前端 UI** [watchlist.tsx](../apps/mobile/src/watchlist.tsx)：WatchTable 由六列扩为
+  **九列**，新增 `TABLE_PE_MIN=56` / `TABLE_PB_MIN=56` / `TABLE_CAP_MIN=84`，
+  表头与表体各插三列，右对齐、无数据显示 "—"，总宽 750px 仍在桌面断点内。
+- **i18n**：zh-Hans / en 语言包新增 `markets.tablePeTTM` / `tablePb` / `tableMarketCap`。
+- **测试** [market-data.test.ts](../tests/market-data.test.ts)：新增 3 个用例——
+  正常解析（茅台 PE=23.25/PB=7.99/市值=1.916万亿）、估值脚本异常静默降级
+  （美的主报价仍返回）、空对象/无效值省略字段（重啤）。均通过 `pythonRunner` 注入 mock。
+
+**验证**
+
+- `cd apps/mobile && npx tsc --noEmit`：退出码 0。
+- `pnpm test` 完整套件：**1756/1756 通过**（含 3 个新增估值用例）。
+- 规格文档同步：[UI-SPEC-D1-D2](../docs/UI-SPEC-D1-D2-观察列表与市场简报.md) 升级 v1.2，
+  新增 §2.9「桌面九列表格」章节（列宽/对齐/数据口径/降级说明）。
+
+**注意事项**
+
+- 估值数据遵循「**静默降级**」原则：`fetchValuation` 内部全量 try-catch，任何异常仅
+  返回 undefined，主报价不受影响；表格显示 "—" 即代表该标的估值缺失（非 A 股个股
+  或估值脚本失败）。
+- 批量刷新时每个 A 股个股会多跑一次 Python 脚本（实时行情 + 估值两次 execFile），
+  数量增大后如遇限流可考虑合并脚本或加缓存。
+
 ### 2026-12-29 · 修复 Render 静态站构建失败 + 恢复 main 分支自动部署
 
 **背景**

@@ -35,6 +35,12 @@ export interface Quote {
   stale?: boolean;
   /** Session state from the upstream; "unknown" when it cannot be determined. */
   marketState?: MarketState;
+  /** 市盈率 TTM（滚动），仅 A 股个股提供，来自 AkShare stock_value_em；ETF/基金/美股无此数据。 */
+  peTTM?: number;
+  /** 市净率 PB，数据口径同 peTTM。 */
+  pb?: number;
+  /** 总市值（单位：元），数据口径同 peTTM。 */
+  marketCap?: number;
 }
 
 export interface SymbolMatch {
@@ -85,16 +91,33 @@ export interface BatchQuoteItem {
   pricing?: QuotePricing;
   upstreamSource?: string;
   marketState?: MarketState;
+  /** 估值字段口径同 Quote 接口注释：仅 A 股个股提供。 */
+  peTTM?: number;
+  pb?: number;
+  marketCap?: number;
   error?: MarketDataErrorKind | "provider_error";
 }
 
 export interface HistoryBar {
-  /** Trading date in YYYY-MM-DD. */
+  /** Trading date in YYYY-MM-DD (exchange local). */
   date: string;
   close: number;
+  /**
+   * 开/高/低/量：日线及以上由历史源提供，盘中分钟线同样提供。
+   * 旧的历史源（只给收盘价）可省略这些字段，前端据 close 退回折线。
+   */
+  open?: number;
+  high?: number;
+  low?: number;
+  volume?: number;
+  /** 盘中分钟线的成交时刻（HH:mm，交易所本地时间）；日线及以上省略。 */
+  time?: string;
 }
 
 export type HistoryRange = "1y" | "2y";
+
+/** 详情页 K 线可切换的周期：分时 / 五日 / 日K / 周K / 月K。 */
+export type CandlePeriod = "timeline" | "5d" | "day" | "week" | "month";
 
 export interface MarketDataProvider {
   readonly id: "yahoo" | "akshare";
@@ -104,6 +127,13 @@ export interface MarketDataProvider {
   getIndexData(): Promise<Quote[]>;
   /** Optional: providers that cannot serve daily history simply omit it. */
   getHistory?(symbol: string, range?: HistoryRange): Promise<HistoryBar[]>;
+  /**
+   * Optional: 盘中分钟线（分时 / 五日）。
+   * - range "1d" 取最近一个交易日、interval "1m"（分时）；
+   * - range "5d" 取最近五个交易日、interval "5m"（五日）。
+   * 无法提供分钟线的源直接省略此方法。
+   */
+  getIntraday?(symbol: string, range: "1d" | "5d", interval: "1m" | "5m"): Promise<HistoryBar[]>;
 }
 
 export type PythonRunner = (script: string, timeoutMs: number) => Promise<string>;
@@ -250,6 +280,72 @@ async function readJson(response: Response): Promise<unknown> {
 
 function numberOrUndefined(value: unknown): number | undefined {
   return typeof value === "number" && Number.isFinite(value) ? value : undefined;
+}
+
+/** 同上，但接受 Yahoo 分钟线里可能出现的 null。 */
+function finite(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) ? value : undefined;
+}
+
+/**
+ * 把毫秒时间戳格式化为交易所本地的 { date: "YYYY-MM-DD", time: "HH:mm" }。
+ * 时区名来自 Yahoo 的 exchangeTimezoneName；无效时退回 UTC，绝不按本机时区推断。
+ */
+function exchangeTime(ms: number, timeZone: string) {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  }).formatToParts(new Date(ms));
+  const pick = (type: string) => parts.find((item) => item.type === type)?.value ?? "00";
+  return {
+    date: `${pick("year")}-${pick("month")}-${pick("day")}`,
+    time: `${pick("hour")}:${pick("minute")}`,
+  };
+}
+
+/** 分钟线缓存 TTL：盘中重取的间隔上限。 */
+const INTRADAY_CACHE_TTL_MS = 60_000;
+
+/** 求某个交易日所属自然周（周一）的日期键，用于周线聚合。 */
+function weekKey(date: string): string {
+  const cursor = new Date(`${date}T00:00:00Z`);
+  const offset = (cursor.getUTCDay() + 6) % 7; // 周一 = 0
+  cursor.setUTCDate(cursor.getUTCDate() - offset);
+  return cursor.toISOString().slice(0, 10);
+}
+
+/**
+ * 把日线聚合为周线/月线：同一桶内首开、最高、最低、末收，成交量求和。
+ * 只用输入里已有的数值，缺失（未提供开高低量）时退回收盘价，不引入任何新数据点。
+ */
+function aggregateBars(bars: HistoryBar[], unit: "week" | "month"): HistoryBar[] {
+  const buckets = new Map<string, HistoryBar>();
+  const order: string[] = [];
+  for (const bar of bars) {
+    const key = unit === "week" ? weekKey(bar.date) : bar.date.slice(0, 7);
+    const open = bar.open ?? bar.close;
+    const high = bar.high ?? bar.close;
+    const low = bar.low ?? bar.close;
+    const existing = buckets.get(key);
+    if (!existing) {
+      const created: HistoryBar = { date: bar.date, open, high, low, close: bar.close };
+      if (bar.volume !== undefined) created.volume = bar.volume;
+      buckets.set(key, created);
+      order.push(key);
+      continue;
+    }
+    existing.high = Math.max(existing.high ?? high, high);
+    existing.low = Math.min(existing.low ?? low, low);
+    existing.close = bar.close;
+    existing.date = bar.date;
+    if (bar.volume !== undefined) existing.volume = (existing.volume ?? 0) + bar.volume;
+  }
+  return order.map((key) => buckets.get(key)).filter((bar): bar is HistoryBar => bar !== undefined);
 }
 
 /**
@@ -450,16 +546,42 @@ export class YahooFinanceProvider implements MarketDataProvider {
   }
 
   async getHistory(symbol: string, range: HistoryRange = "1y"): Promise<HistoryBar[]> {
+    return this.chart(symbol, range, "1d");
+  }
+
+  /** 盘中分钟线：range 1d/5d 对应 interval 1m/5m，供「分时 / 五日」使用。 */
+  async getIntraday(
+    symbol: string,
+    range: "1d" | "5d",
+    interval: "1m" | "5m",
+  ): Promise<HistoryBar[]> {
+    return this.chart(symbol, range, interval);
+  }
+
+  /**
+   * 拉取 Yahoo chart 并归一化为 OHLCV 柱。
+   * includePrePost=false 只保留常规交易时段；分钟线按时区拆出 date/time 两个字段。
+   */
+  private async chart(symbol: string, range: string, interval: string): Promise<HistoryBar[]> {
     const normalized = normalizeYahooSymbol(symbol);
     if (!SYMBOL_PATTERN.test(normalized))
       throw new MarketDataError("unsupported", `Invalid symbol: ${symbol}`);
-    const url = `${this.baseUrl}/v8/finance/chart/${encodeURIComponent(normalized)}?range=${range}&interval=1d`;
+    const url = `${this.baseUrl}/v8/finance/chart/${encodeURIComponent(normalized)}?range=${range}&interval=${interval}&includePrePost=false`;
     const response = await this.request(url);
     const payload = (await readJson(response)) as {
       chart?: {
         result?: {
           timestamp?: number[];
-          indicators?: { quote?: { close?: (number | null)[] }[] };
+          meta?: { exchangeTimezoneName?: string };
+          indicators?: {
+            quote?: {
+              open?: (number | null)[];
+              high?: (number | null)[];
+              low?: (number | null)[];
+              close?: (number | null)[];
+              volume?: (number | null)[];
+            }[];
+          };
         }[];
         error?: { code?: string; description?: string } | null;
       };
@@ -472,17 +594,36 @@ export class YahooFinanceProvider implements MarketDataProvider {
       );
     const result = payload.chart?.result?.[0];
     const timestamps = result?.timestamp ?? [];
-    const closes = result?.indicators?.quote?.[0]?.close ?? [];
+    const quote = result?.indicators?.quote?.[0] ?? {};
+    const timeZone = result?.meta?.exchangeTimezoneName;
+    const intraday = interval !== "1d" && interval !== "1wk" && interval !== "1mo";
     const bars: HistoryBar[] = [];
     for (let i = 0; i < timestamps.length; i++) {
       const timestamp = timestamps[i];
-      const close = closes[i];
+      const close = quote.close?.[i];
       if (typeof timestamp !== "number" || typeof close !== "number" || !Number.isFinite(close))
         continue;
-      bars.push({ date: new Date(timestamp * 1000).toISOString().slice(0, 10), close });
+      const bar: HistoryBar = {
+        date: new Date(timestamp * 1000).toISOString().slice(0, 10),
+        close,
+      };
+      const open = finite(quote.open?.[i]);
+      const high = finite(quote.high?.[i]);
+      const low = finite(quote.low?.[i]);
+      const volume = finite(quote.volume?.[i]);
+      if (open !== undefined) bar.open = open;
+      if (high !== undefined) bar.high = high;
+      if (low !== undefined) bar.low = low;
+      if (volume !== undefined) bar.volume = volume;
+      if (intraday) {
+        const parts = exchangeTime(timestamp * 1000, timeZone ?? "UTC");
+        bar.date = parts.date;
+        bar.time = parts.time;
+      }
+      bars.push(bar);
     }
     if (bars.length === 0)
-      throw new MarketDataError("not_found", `No daily history found for ${symbol}`);
+      throw new MarketDataError("not_found", `No history found for ${symbol}`);
     return bars;
   }
 }
@@ -513,6 +654,22 @@ if df is None or len(df) == 0:
 else:
     row = df.iloc[-1]
     print(json.dumps({"净值日期": str(row["净值日期"]), "单位净值": row["单位净值"], "日增长率": row["日增长率"]}, ensure_ascii=False, default=str))
+`;
+
+/**
+ * A 股估值脚本：取最新交易日的 PE(TTM) / 市净率 / 总市值。
+ * 列名来自 AKShare `stock_value_em`（数据日期 / 当日收盘价 / ... / PE(TTM) / 市净率 / 总市值）。
+ * 仅支持 A 股个股，ETF 与场外基金无此数据。
+ */
+const AKSHARE_VALUE_SCRIPT = (code: string) => `
+import json
+import akshare as ak
+df = ak.stock_value_em(symbol="${code}")
+if df is None or len(df) == 0:
+    print("{}")
+else:
+    row = df.iloc[-1]
+    print(json.dumps({"PE(TTM)": row["PE(TTM)"], "市净率": row["市净率"], "总市值": row["总市值"]}, ensure_ascii=False, default=str))
 `;
 
 const defaultPythonRunner: PythonRunner = (script, timeoutMs) =>
@@ -601,6 +758,8 @@ export class AkshareProvider implements MarketDataProvider {
     if (!Number.isFinite(price) || !Number.isFinite(previousClose))
       throw new MarketDataError("parse", `AKShare has no quote for ${symbol}`);
     const change = price - previousClose;
+    // 估值数据（PE/PB/市值）为增强信息：获取失败时静默忽略，不影响主报价返回。
+    const valuation = await this.fetchValuation(code);
     return {
       symbol: symbol.toUpperCase(),
       name: typeof parsed.名称 === "string" ? (parsed.名称 as string) : undefined,
@@ -613,9 +772,36 @@ export class AkshareProvider implements MarketDataProvider {
       dayHigh: Number.isFinite(Number(parsed.最高)) ? Number(parsed.最高) : undefined,
       dayLow: Number.isFinite(Number(parsed.最低)) ? Number(parsed.最低) : undefined,
       volume: Number.isFinite(Number(parsed.总手)) ? Number(parsed.总手) : undefined,
+      ...(valuation?.peTTM !== undefined ? { peTTM: valuation.peTTM } : {}),
+      ...(valuation?.pb !== undefined ? { pb: valuation.pb } : {}),
+      ...(valuation?.marketCap !== undefined ? { marketCap: valuation.marketCap } : {}),
       asOf: new Date().toISOString(),
       source: "akshare",
     };
+  }
+
+  /**
+   * 拉取 A 股估值（PE TTM / PB / 总市值）。
+   * 任何失败（脚本异常、JSON 损坏、字段缺失）都返回 undefined，由调用方静默降级为无估值。
+   */
+  private async fetchValuation(
+    code: string,
+  ): Promise<{ peTTM?: number; pb?: number; marketCap?: number } | undefined> {
+    try {
+      const stdout = await this.pythonRunner(AKSHARE_VALUE_SCRIPT(code), this.timeoutMs);
+      const parsed = JSON.parse(stdout) as Record<string, unknown>;
+      const pe = Number(parsed["PE(TTM)"]);
+      const pb = Number(parsed.市净率);
+      const cap = Number(parsed.总市值);
+      const result: { peTTM?: number; pb?: number; marketCap?: number } = {};
+      if (Number.isFinite(pe) && pe > 0) result.peTTM = pe;
+      if (Number.isFinite(pb) && pb > 0) result.pb = pb;
+      if (Number.isFinite(cap) && cap > 0) result.marketCap = cap;
+      return Object.keys(result).length > 0 ? result : undefined;
+    } catch {
+      // 估值属增强数据，失败不抛错，避免拖垮主行情。
+      return undefined;
+    }
   }
 
   /** 场外基金净值：AKShare 单位净值走势，取最新一日。 */
@@ -774,6 +960,8 @@ export class MarketDataService {
     string,
     { value: HistoryBar[]; expiresAt: number; staleUntil: number }
   >();
+  /** 分钟线短缓存：盘中数据变化快，TTL 固定 60s，过期即重取。 */
+  private readonly intradayCache = new Map<string, { value: HistoryBar[]; expiresAt: number }>();
 
   constructor(options: MarketDataServiceOptions = {}) {
     this.yahoo = options.yahoo ?? new YahooFinanceProvider({ fetch: options.fetch });
@@ -1071,6 +1259,9 @@ export class MarketDataService {
           ...(quote.dayLow !== undefined ? { dayLow: quote.dayLow } : {}),
           volume: quote.volume,
           ...(quote.amount !== undefined ? { amount: quote.amount } : {}),
+          ...(quote.peTTM !== undefined ? { peTTM: quote.peTTM } : {}),
+          ...(quote.pb !== undefined ? { pb: quote.pb } : {}),
+          ...(quote.marketCap !== undefined ? { marketCap: quote.marketCap } : {}),
           asOf: quote.asOf,
           stale: quote.stale ?? false,
           source: quote.source,
@@ -1183,6 +1374,55 @@ export class MarketDataService {
       throw error instanceof MarketDataError
         ? error
         : new MarketDataError("network", `Unable to load history for ${symbol}`);
+    }
+  }
+
+  /**
+   * K 线序列：按周期返回 OHLCV 柱。
+   * - timeline / 5d：Yahoo 分钟线（1d×1m / 5d×5m），60s 短缓存，失败即抛错交前端显示空态；
+   * - day：日线（权威库优先、Yahoo 兜底），复用 getHistory 的缓存；
+   * - week / month：取两年日线后按自然周/月聚合（真实 OHLCV 聚合，不补造任何数据）。
+   * 注意：周/月聚合只对同一来源的日线做首开、最高、最低、末收与量求和，不引入新数据点。
+   */
+  async getCandles(symbol: string, period: CandlePeriod): Promise<HistoryBar[]> {
+    if (period === "timeline")
+      return this.getIntradayBars(symbol, "1d", "1m");
+    if (period === "5d") return this.getIntradayBars(symbol, "5d", "5m");
+    const daily = await this.getHistory(symbol, period === "day" ? "1y" : "2y");
+    if (period === "day") return daily;
+    return aggregateBars(daily, period === "week" ? "week" : "month");
+  }
+
+  /** 分钟线取数：无 provider 能力时直接抛 unsupported，不做任何近似。 */
+  private async getIntradayBars(
+    symbol: string,
+    range: "1d" | "5d",
+    interval: "1m" | "5m",
+  ): Promise<HistoryBar[]> {
+    const load = this.yahoo.getIntraday?.bind(this.yahoo);
+    if (!load)
+      throw new MarketDataError("unsupported", "Intraday bars are not supported by this provider");
+    const key = `intraday:${normalizeYahooSymbol(symbol)}:${range}:${interval}`;
+    const at = this.now();
+    const cached = this.intradayCache.get(key);
+    if (cached && cached.expiresAt > at) return cached.value;
+    try {
+      const bars = await withTimeout(
+        load(symbol, range, interval),
+        this.historyTimeoutMs,
+        `Timed out loading intraday bars for ${symbol}`,
+      );
+      this.intradayCache.set(key, { value: bars, expiresAt: at + INTRADAY_CACHE_TTL_MS });
+      return bars;
+    } catch (error) {
+      this.report(
+        { phase: "getCandles", provider: "yahoo", kind: "provider_error", symbol },
+        error,
+      );
+      if (cached) return cached.value;
+      throw error instanceof MarketDataError
+        ? error
+        : new MarketDataError("network", `Unable to load intraday bars for ${symbol}`);
     }
   }
 

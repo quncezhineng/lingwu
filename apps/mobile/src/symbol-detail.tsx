@@ -11,11 +11,21 @@
 import * as FileSystem from "expo-file-system/legacy";
 import * as Sharing from "expo-sharing";
 import { type ReactNode, useEffect, useState } from "react";
-import { ActivityIndicator, Linking, Platform, Pressable, View } from "react-native";
+import {
+  ActivityIndicator,
+  Linking,
+  Platform,
+  Pressable,
+  ScrollView,
+  useWindowDimensions,
+  View,
+} from "react-native";
 import type { AgentTask, Monitor, RunEvent } from "../../../packages/domain/src/agent";
 import { useAgentWorkspace } from "./agent-workspace";
 import type { LingWuApi } from "./api";
 import { Text, TextInput } from "./app-text";
+import { CandleChart, type CandleMode, CandlePeriodBar } from "./candle-chart";
+import { type CandlePeriod, useCandles } from "./candles";
 import { DossierSection } from "./dossier-view";
 import { type FilingList, fetchFilings } from "./filings";
 import {
@@ -43,7 +53,13 @@ import {
   Trash2,
 } from "./icons";
 import { type Quote, removeSymbol, type SymbolMeta } from "./market";
-import { directionOf, formatPercent } from "./market-format";
+import {
+  currencySymbol,
+  defaultCurrency,
+  directionOf,
+  formatPercent,
+  formatPrice,
+} from "./market-format";
 import { monitorConditionText, monitorScheduleText } from "./monitor-text";
 import { SymbolNotesSection } from "./note-ui";
 import { setNotesIntent } from "./notes";
@@ -56,8 +72,14 @@ import {
   type ThresholdType,
   updatePriceAlert,
 } from "./price-alerts";
-import { QuoteCard } from "./quote-card";
-import { availabilityFromQuote, useQuotes } from "./quotes";
+import {
+  availabilityFromQuote,
+  formatAsOf,
+  formatMarketCap,
+  formatVolume,
+  type QuoteAvailability,
+  useQuotes,
+} from "./quotes";
 import {
   fetchLatestReport,
   fetchResearchTask,
@@ -69,19 +91,21 @@ import {
 } from "./research";
 import { monitorsForSymbol } from "./symbol-monitors";
 import { localizedSymbolName } from "./symbol-names";
+import { breakpoints } from "./theme";
 import { Toggle } from "./toggle";
 import {
   Button,
   Card,
   colors,
-  DisclaimerNote,
   ErrorNotice,
   marketDirectionColor,
   radius,
   SectionHeading,
   Sheet,
   s,
+  sizing,
   space,
+  textScale,
 } from "./ui";
 import { useWorkspace } from "./workspace";
 
@@ -89,6 +113,18 @@ const ALERT_TYPES: ReadonlyArray<{ id: ThresholdType; labelKey: TranslationKey }
   { id: "PRICE_ABOVE", labelKey: "research.priceAbove" },
   { id: "PRICE_BELOW", labelKey: "research.priceBelow" },
   { id: "CHANGE_PCT", labelKey: "research.changePct" },
+];
+
+/** 详情页 6 个分区标签：与 DetailTabBar 的渲染顺序一一对应。 */
+type DetailTab = "quote" | "alerts" | "activity" | "research" | "dossier" | "notes";
+
+const DETAIL_TABS: ReadonlyArray<{ id: DetailTab; labelKey: TranslationKey }> = [
+  { id: "quote", labelKey: "research.tabQuote" },
+  { id: "alerts", labelKey: "research.tabAlerts" },
+  { id: "activity", labelKey: "research.tabActivity" },
+  { id: "research", labelKey: "research.tabResearch" },
+  { id: "dossier", labelKey: "research.tabDossier" },
+  { id: "notes", labelKey: "research.tabNotes" },
 ];
 
 const _MARKET_CHIP: Record<SymbolMeta["market"], TranslationKey> = {
@@ -303,6 +339,592 @@ function DetailSection({
       <SectionHeading title={title} count={count} actions={action} />
       {/* 标题自带 16 下留白，这里只负责「面板 + 提示 + 表单」这类多子元素之间的 10px 呼吸 */}
       <View style={{ gap: space.tight }}>{children}</View>
+    </View>
+  );
+}
+
+/**
+ * 详情页标的焦点卡：以「身份 + 报价 + 关键元信息」三段建立第一层级。
+ * 与自选列表复用的 QuoteCard 不同，这里按详情页宽度重新排布，
+ * 让代码、公司名、大号价格与涨跌徽标各有稳定位置，不再挤在一行里。
+ */
+function SymbolHeroCard({
+  symbol,
+  availability,
+  onRetry,
+  actions,
+  footerAction,
+}: {
+  symbol: SymbolMeta;
+  availability: QuoteAvailability;
+  onRetry?: () => void;
+  /** 主操作（深度研究 / 追问）：并入价格区右下角，不再独占一整行挤占正文高度。 */
+  actions?: ReactNode;
+  /** 卡片底部的次级操作（如从自选移除）：与元信息同一行，靠右收尾。 */
+  footerAction?: ReactNode;
+}) {
+  const { t, locale } = useTranslation();
+  const { width: windowWidth } = useWindowDimensions();
+  const displayName = localizedSymbolName(symbol);
+  const [cardWidth, setCardWidth] = useState(0);
+  const measure = (event: { nativeEvent: { layout: { width: number } } }) => {
+    const next = Math.round(event.nativeEvent.layout.width);
+    setCardWidth((current) => (current === next ? current : next));
+  };
+  const stacked = cardWidth > 0 ? cardWidth < 620 : windowWidth < breakpoints.mobile;
+  const compact = windowWidth >= breakpoints.mobile;
+
+  // 加载 / 不可用态没有价格区可挂，主操作与次级操作统一落到卡片底部收尾。
+  const fallbackActions =
+    actions || footerAction ? (
+      <View
+        style={{
+          flexDirection: "row",
+          flexWrap: "wrap",
+          alignItems: "center",
+          gap: space.tight,
+        }}
+      >
+        {actions}
+        {!!footerAction && <View style={{ marginLeft: "auto" }}>{footerAction}</View>}
+      </View>
+    ) : null;
+
+  const body = (() => {
+    if (availability.status === "loading") {
+      return (
+        <View style={{ gap: space.md }}>
+          <View style={{ gap: space.md, paddingVertical: space.xxs }}>
+            <View style={{ gap: space.xs }}>
+              <View
+                style={{
+                  width: 60,
+                  height: 18,
+                  borderRadius: radius.small,
+                  backgroundColor: colors.tertiary,
+                }}
+              />
+              <View
+                style={{
+                  width: 128,
+                  height: 30,
+                  borderRadius: radius.small,
+                  backgroundColor: colors.tertiary,
+                }}
+              />
+            </View>
+            <View
+              style={{
+                width: 168,
+                height: 36,
+                borderRadius: radius.small,
+                backgroundColor: colors.tertiary,
+              }}
+            />
+          </View>
+          {fallbackActions}
+        </View>
+      );
+    }
+
+    const identity = (statusChip?: ReactNode) => (
+      <View style={{ gap: space.hairline, maxWidth: stacked ? "100%" : "56%" }}>
+        <View style={[s.row, { gap: space.xs, flexWrap: "wrap" }]}>
+          <View style={s.chip}>
+            <Text style={s.chipText}>{t(_MARKET_CHIP[symbol.market])}</Text>
+          </View>
+          {statusChip}
+        </View>
+        <Text style={[s.title, compact && { fontSize: 20, lineHeight: 28 }]} numberOfLines={1}>
+          {symbol.code}
+        </Text>
+        <Text style={[textScale.markMedium, { color: colors.muted }]} numberOfLines={2}>
+          {displayName}
+        </Text>
+      </View>
+    );
+
+    if (availability.status === "unavailable") {
+      return (
+        <View style={{ gap: space.md }}>
+          {identity()}
+          <View style={[s.row, { gap: space.sm, flexWrap: "wrap" }]}>
+            <Text style={[s.small, { color: colors.muted }]}>{t("quotes.unavailable")}</Text>
+            {availability.retryable && onRetry && (
+              <Pressable accessibilityRole="button" hitSlop={6} onPress={onRetry}>
+                <Text style={[textScale.markMedium, { color: colors.primaryStrong }]}>
+                  {t("quotes.retry")}
+                </Text>
+              </Pressable>
+            )}
+          </View>
+          {fallbackActions}
+        </View>
+      );
+    }
+
+    const quote = availability.quote;
+    const currency = quote.currency ?? defaultCurrency(symbol.market);
+    const precision = quote.precision ?? (quote.price < 1 ? 4 : 2);
+    const direction = directionOf(quote.changePercent ?? 0);
+    const dayColor = marketDirectionColor(direction);
+    const arrow = direction === "up" ? "▲" : direction === "down" ? "▼" : "—";
+    const changeAmount =
+      quote.change === undefined
+        ? undefined
+        : `${quote.change > 0 ? "+" : quote.change < 0 ? "-" : ""}${currencySymbol(currency)}${Math.abs(quote.change).toFixed(precision)}`;
+    const time = formatAsOf(quote.asOf, locale);
+    const volume = formatVolume(quote.volume, locale);
+    const statusLabel = quote.stale
+      ? t("quotes.delayed")
+      : quote.pricing
+        ? t(`quotes.pricing.${quote.pricing}`)
+        : undefined;
+    const statusChip = statusLabel ? (
+      <View
+        style={[
+          s.chip,
+          {
+            backgroundColor: quote.stale ? colors.alertVolumeSurface : colors.surfaceSoft,
+            borderColor: "transparent",
+          },
+        ]}
+      >
+        <Text style={[s.chipText, { color: quote.stale ? colors.alertVolumeText : colors.muted }]}>
+          {statusLabel}
+        </Text>
+      </View>
+    ) : undefined;
+    const pillSurface =
+      direction === "up"
+        ? colors.marketUpSurface
+        : direction === "down"
+          ? colors.marketDownSurface
+          : colors.surfaceSoft;
+    const meta: Array<{ label: string; value: string }> = [];
+    if (volume) meta.push({ label: t("research.finVolume"), value: volume });
+    if (time?.label) meta.push({ label: t("research.finAsOf"), value: time.label });
+    meta.push({ label: t("research.finCurrency"), value: currency });
+
+    return (
+      <View style={{ gap: space.xs }}>
+        <View
+          style={{
+            flexDirection: stacked ? "column" : "row",
+            alignItems: stacked ? "flex-start" : "flex-end",
+            justifyContent: "space-between",
+            gap: space.xs,
+          }}
+        >
+          {identity(statusChip)}
+          <View style={{ alignItems: stacked ? "flex-start" : "flex-end", gap: space.xxs }}>
+            <Text
+              style={[
+                s.metric,
+                {
+                  fontSize: compact ? 28 : 32,
+                  lineHeight: compact ? 34 : 40,
+                  fontWeight: "600",
+                  color: colors.text,
+                },
+              ]}
+            >
+              {formatPrice(quote.price, currency, precision)}
+            </Text>
+            {quote.changePercent !== undefined && (
+              <View
+                style={{
+                  flexDirection: "row",
+                  alignItems: "center",
+                  flexWrap: "wrap",
+                  justifyContent: stacked ? "flex-start" : "flex-end",
+                  gap: space.tight,
+                }}
+              >
+                <View
+                  style={[
+                    s.row,
+                    {
+                      gap: space.xxs,
+                      paddingHorizontal: space.tight,
+                      paddingVertical: space.hairline,
+                      borderRadius: radius.small,
+                      backgroundColor: pillSurface,
+                    },
+                  ]}
+                >
+                  <Text
+                    style={[
+                      s.metric,
+                      { fontSize: 14, lineHeight: 22, fontWeight: "600", color: dayColor },
+                    ]}
+                  >
+                    {arrow} {formatPercent(quote.changePercent)}
+                  </Text>
+                </View>
+                {!!changeAmount && (
+                  <Text
+                    style={[
+                      s.metric,
+                      { fontSize: 13, lineHeight: 20, fontWeight: "600", color: dayColor },
+                    ]}
+                  >
+                    {changeAmount}
+                  </Text>
+                )}
+              </View>
+            )}
+            {/* 主操作贴着价格区右下角：与报价同处一个视觉块，不再另起一行。 */}
+            {!!actions && (
+              <View
+                style={{
+                  flexDirection: "row",
+                  flexWrap: "wrap",
+                  justifyContent: stacked ? "flex-start" : "flex-end",
+                  gap: space.xs,
+                  marginTop: 0,
+                }}
+              >
+                {actions}
+              </View>
+            )}
+          </View>
+        </View>
+        <View
+          style={{
+            flexDirection: "row",
+            flexWrap: "wrap",
+            alignItems: "center",
+            gap: space.sm,
+            paddingTop: 0,
+            borderTopWidth: 1,
+            borderTopColor: colors.lineSoft,
+          }}
+        >
+          {meta.map((item) => (
+            <View key={item.label} style={{ gap: 0 }}>
+              <Text style={[textScale.markSmall, { color: colors.muted }]}>{item.label}</Text>
+              <Text style={[s.metric, textScale.bodySmall, { color: colors.text }]}>
+                {item.value}
+              </Text>
+            </View>
+          ))}
+          {!!footerAction && <View style={{ marginLeft: "auto" }}>{footerAction}</View>}
+        </View>
+      </View>
+    );
+  })();
+
+  return (
+    <View onLayout={measure}>
+      {/* 保持与分区内容同宽，仅收紧内距以减少焦点卡高度。 */}
+      <Card style={{ padding: compact ? space.sm : space.md, gap: space.xs }}>{body}</Card>
+    </View>
+  );
+}
+
+/**
+ * 详情页分区标签栏：整条分段导航，选中态用蓝字 + 底部 2px 指示线表达，
+ * 窄屏可横向滚动而不折行；选中态同时暴露给无障碍树。
+ */
+function DetailTabBar({
+  active,
+  onChange,
+}: {
+  active: DetailTab;
+  onChange: (tab: DetailTab) => void;
+}) {
+  const { t } = useTranslation();
+  return (
+    <View
+      style={{
+        backgroundColor: colors.paper,
+        borderRadius: radius.medium,
+        borderWidth: 1,
+        borderColor: colors.line,
+        overflow: "hidden",
+      }}
+    >
+      <ScrollView
+        horizontal
+        accessibilityRole="tablist"
+        showsHorizontalScrollIndicator={false}
+        contentContainerStyle={{ minWidth: "100%", flexDirection: "row" }}
+      >
+        {DETAIL_TABS.map((tab, index) => {
+          const selected = tab.id === active;
+          return (
+            <Pressable
+              key={tab.id}
+              accessibilityRole="tab"
+              accessibilityState={{ selected }}
+              onPress={() => onChange(tab.id)}
+              style={{
+                flex: 1,
+                minWidth: 68,
+                minHeight: sizing.rowMd,
+                paddingHorizontal: space.xs,
+                alignItems: "center",
+                justifyContent: "center",
+                backgroundColor: selected ? colors.sky : "transparent",
+                borderBottomWidth: 2,
+                borderBottomColor: selected ? colors.primary : "transparent",
+                borderRightWidth: index === DETAIL_TABS.length - 1 ? 0 : 1,
+                borderRightColor: colors.lineSoft,
+              }}
+            >
+              <Text
+                style={{
+                  fontSize: 13,
+                  lineHeight: 20,
+                  fontWeight: selected ? "600" : "500",
+                  color: selected ? colors.primaryStrong : colors.muted,
+                }}
+              >
+                {t(tab.labelKey)}
+              </Text>
+            </Pressable>
+          );
+        })}
+      </ScrollView>
+    </View>
+  );
+}
+
+/** 行情指标格：标签在上、数值在下，等宽对齐，避免长行里标签与数值忽远忽近。 */
+function QuoteStat({
+  label,
+  value,
+  color,
+  tileWidth,
+}: {
+  label: string;
+  value: string;
+  color?: string;
+  tileWidth: number;
+}) {
+  return (
+    <View
+      style={[
+        {
+          paddingHorizontal: space.sm,
+          paddingVertical: space.tight,
+          borderRadius: radius.default,
+          backgroundColor: colors.surfaceSoft,
+          gap: space.xxs,
+        },
+        tileWidth > 0 ? { width: tileWidth } : { flexGrow: 1, flexBasis: 140 },
+      ]}
+    >
+      <Text style={[textScale.markMedium, { color: colors.muted }]} numberOfLines={1}>
+        {label}
+      </Text>
+      <Text
+        numberOfLines={1}
+        style={[
+          s.metric,
+          { fontSize: 15, lineHeight: 22, fontWeight: "600", color: color ?? colors.text },
+        ]}
+      >
+        {value}
+      </Text>
+    </View>
+  );
+}
+
+/** 响应式指标网格：宽屏 4 列、中屏 3 列、窄屏 2 列，每格等宽对齐。 */
+function QuoteMetricsGrid({
+  items,
+}: {
+  items: Array<{ label: string; value?: string; color?: string }>;
+}) {
+  const [containerWidth, setContainerWidth] = useState(0);
+  const measure = (event: { nativeEvent: { layout: { width: number } } }) => {
+    const next = Math.round(event.nativeEvent.layout.width);
+    setContainerWidth((current) => (current === next ? current : next));
+  };
+  const columns = containerWidth >= 880 ? 4 : containerWidth >= 560 ? 3 : 2;
+  const gap = space.xs;
+  const tileWidth =
+    containerWidth > 0 ? Math.floor((containerWidth - gap * (columns - 1)) / columns) : 0;
+  const visible = items.filter((item) => item.value !== undefined);
+
+  return (
+    <View style={{ flexDirection: "row", flexWrap: "wrap", gap }} onLayout={measure}>
+      {visible.map((item) => (
+        <QuoteStat
+          key={item.label}
+          label={item.label}
+          value={item.value ?? "—"}
+          color={item.color}
+          tileWidth={tileWidth}
+        />
+      ))}
+    </View>
+  );
+}
+
+/**
+ * 行情标签面板：指标网格与 K 线各自成卡，职责分明。
+ * 指标全部直接取自行情源，缺失字段整格不渲染，不合成任何数据。
+ */
+function QuoteTabPanel({
+  api,
+  symbolCode,
+  availability,
+  market,
+  onRetry,
+}: {
+  api: LingWuApi;
+  symbolCode: string;
+  availability: QuoteAvailability;
+  market: SymbolMeta["market"];
+  onRetry?: () => void;
+}) {
+  const { t, locale } = useTranslation();
+  // K 线周期：默认日K；分时用折线，日/周/月叠加 MA5/10/20。
+  const [period, setPeriod] = useState<CandlePeriod>("day");
+  const { state: candleState, retry: retryCandles } = useCandles(api, symbolCode, period);
+  const candleMode: CandleMode = period === "timeline" ? "line" : "candle";
+  const showMA = period === "day" || period === "week" || period === "month";
+  // 走势图按卡片实测宽度绘制，避免固定宽度在窄屏溢出。
+  const [chartWidth, setChartWidth] = useState(0);
+  const measureChart = (event: { nativeEvent: { layout: { width: number } } }) => {
+    const next = Math.round(event.nativeEvent.layout.width);
+    setChartWidth((current) => (current === next ? current : next));
+  };
+
+  if (availability.status === "loading") {
+    return (
+      <Card style={{ alignItems: "center", gap: space.xs, paddingVertical: space.xl }}>
+        <ActivityIndicator />
+        <Text style={[s.small, { color: colors.muted }]}>{t("research.quoteTabEmpty")}</Text>
+      </Card>
+    );
+  }
+
+  if (availability.status === "unavailable") {
+    return (
+      <Card style={{ gap: space.sm }}>
+        <Text style={[s.small, { color: colors.muted }]}>{t("quotes.unavailable")}</Text>
+        {availability.retryable && onRetry && (
+          <View style={{ flexDirection: "row" }}>
+            <Button small icon={RefreshCw} hitSlop={6} onPress={onRetry}>
+              {t("quotes.retry")}
+            </Button>
+          </View>
+        )}
+      </Card>
+    );
+  }
+
+  const quote = availability.quote;
+  const currency = quote.currency ?? defaultCurrency(market);
+  const precision = quote.precision ?? (quote.price < 1 ? 4 : 2);
+  const dayColor = marketDirectionColor(directionOf(quote.changePercent ?? 0));
+  const weekColor = marketDirectionColor(directionOf(quote.weekChangePercent ?? 0));
+  const changeText =
+    quote.change === undefined
+      ? undefined
+      : `${quote.change > 0 ? "+" : quote.change < 0 ? "-" : ""}${currencySymbol(currency)}${Math.abs(quote.change).toFixed(precision)}`;
+  const previousClose = quote.change === undefined ? undefined : quote.price - quote.change;
+
+  const stats: Array<{ label: string; value?: string; color?: string }> = [
+    {
+      label: t("research.finPreviousClose"),
+      value:
+        previousClose === undefined ? undefined : formatPrice(previousClose, currency, precision),
+    },
+    { label: t("research.finChange"), value: changeText, color: dayColor },
+    {
+      label: t("research.finChangePercent"),
+      value: quote.changePercent === undefined ? undefined : formatPercent(quote.changePercent),
+      color: dayColor,
+    },
+    {
+      label: t("research.finWeekChangePercent"),
+      value:
+        quote.weekChangePercent === undefined ? undefined : formatPercent(quote.weekChangePercent),
+      color: weekColor,
+    },
+    {
+      label: t("research.finVolumeRatio"),
+      value: quote.volumeRatio === undefined ? undefined : quote.volumeRatio.toFixed(2),
+    },
+    { label: t("research.finMarketCap"), value: formatMarketCap(quote.marketCap, locale) },
+    {
+      label: t("research.finPeRatio"),
+      value: quote.peTTM === undefined ? undefined : quote.peTTM.toFixed(2),
+    },
+    { label: t("research.finPb"), value: quote.pb === undefined ? undefined : quote.pb.toFixed(2) },
+  ];
+
+  return (
+    <View style={{ gap: space.md }}>
+      <Card style={{ gap: space.sm }}>
+        <QuoteMetricsGrid items={stats} />
+      </Card>
+
+      {/* K 线：标题与周期切换同一行，蜡烛/均线/成交量在下方独立铺开 */}
+      <Card style={{ gap: space.sm }}>
+        <View
+          style={{
+            flexDirection: "row",
+            flexWrap: "wrap",
+            alignItems: "center",
+            justifyContent: "space-between",
+            gap: space.xs,
+          }}
+        >
+          <Text style={[textScale.titleSmall, { color: colors.heading }]}>
+            {t("research.quoteTrend")}
+          </Text>
+          <CandlePeriodBar period={period} onChange={setPeriod} />
+        </View>
+        {candleState.status === "loading" && (
+          <View style={{ alignItems: "center", paddingVertical: space.xxl }}>
+            <ActivityIndicator />
+          </View>
+        )}
+        {(candleState.status === "unavailable" || candleState.status === "empty") && (
+          <View
+            style={{
+              alignItems: "center",
+              gap: space.sm,
+              paddingVertical: space.xl,
+              borderRadius: radius.default,
+              backgroundColor: colors.surfaceSoft,
+            }}
+          >
+            <Text style={[s.small, { color: colors.muted }]}>
+              {t(
+                candleState.status === "unavailable"
+                  ? "research.candleUnavailable"
+                  : "research.candleEmpty",
+              )}
+            </Text>
+            {candleState.status === "unavailable" && (
+              <Button small icon={RefreshCw} hitSlop={6} onPress={retryCandles}>
+                {t("quotes.retry")}
+              </Button>
+            )}
+          </View>
+        )}
+        {candleState.status === "ready" && (
+          <View onLayout={measureChart} style={{ width: "100%" }}>
+            {chartWidth > 0 && (
+              <CandleChart
+                candles={candleState.candles}
+                mode={candleMode}
+                showMA={showMA}
+                precision={precision}
+                width={chartWidth}
+                height={240}
+              />
+            )}
+          </View>
+        )}
+      </Card>
     </View>
   );
 }
@@ -1010,6 +1632,7 @@ export function SymbolDetailSheet({
   const { api, close, prefillPrompt, navigate, notify, open, refresh, requestPriceReminder } =
     useWorkspace();
   const { t } = useTranslation();
+  const { width: windowWidth } = useWindowDimensions();
   const { data: agentData, mutate } = useAgentWorkspace();
   const [alerts, setAlerts] = useState<PriceAlertRecord[]>();
   const [alertsError, setAlertsError] = useState("");
@@ -1032,6 +1655,8 @@ export function SymbolDetailSheet({
   const [events, setEvents] = useState<RunEvent[]>([]);
   const [researchError, setResearchError] = useState("");
   const [starting, setStarting] = useState(false);
+  // 详情页分区标签：默认落在行情页，深度研究等动作会主动切走。
+  const [activeTab, setActiveTab] = useState<DetailTab>("quote");
 
   const { quotes, retry } = useQuotes(api, [symbol.code], { refreshMs: 60_000 });
   const fetched = quotes[symbol.code];
@@ -1301,308 +1926,389 @@ export function SymbolDetailSheet({
   const running = !!task && !isResearchDone(task);
   const failed = task?.status === "failed";
 
+  // 主操作：研究与追问是一等动作，直接挂在行情卡价格区的右下角；
+  // 「从自选移除」降为卡片底部的文字型破坏性操作，避免另起一行挤压正文高度。
+  const heroActions = (
+    <>
+      <Button
+        primary
+        size={windowWidth >= breakpoints.mobile ? "sm" : "default"}
+        hitSlop={windowWidth >= breakpoints.mobile ? 8 : undefined}
+        icon={Sparkles}
+        busy={starting}
+        onPress={() => {
+          // 研究产物落在「研究」标签里，先切过去再发起，用户才能看到进度。
+          setActiveTab("research");
+          void runResearch();
+        }}
+      >
+        {starting ? t("research.starting") : t("research.start")}
+      </Button>
+      <Button
+        size={windowWidth >= breakpoints.mobile ? "sm" : "default"}
+        hitSlop={windowWidth >= breakpoints.mobile ? 8 : undefined}
+        icon={MessageCircle}
+        onPress={() => {
+          close();
+          // 只预填提问，用户确认后再发送。
+          prefillPrompt(t("research.askPrompt", { code: symbol.code }));
+        }}
+      >
+        {t("research.askAgent")}
+      </Button>
+    </>
+  );
+
+  const heroFooter = watchlist?.id ? (
+    <Pressable
+      accessibilityRole="button"
+      hitSlop={6}
+      onPress={() => {
+        removeSymbol(api, watchlist.id, symbol.code);
+        notify(t("research.removedFromList", { name: watchlist.name }));
+        close();
+      }}
+      style={({ pressed }) => [
+        s.row,
+        {
+          gap: space.xxs,
+          minHeight: windowWidth >= breakpoints.mobile ? sizing.controlSm : sizing.controlMd,
+          paddingHorizontal: space.xs,
+          borderRadius: radius.default,
+          backgroundColor: pressed ? colors.errorSoft : "transparent",
+        },
+      ]}
+    >
+      <Trash2 size={13} color={colors.danger} />
+      <Text style={[textScale.bodySmall, { color: colors.danger }]}>
+        {t("research.removeFromList", { name: watchlist.name })}
+      </Text>
+    </Pressable>
+  ) : undefined;
+
   return (
-    <Sheet title={`${symbol.code} · ${localizedSymbolName(symbol)}`} onClose={close} fullscreen>
-      {/* 阅读型版面：桌面端限制栏宽并居中，避免整页被拉得过宽、行距拥挤 */}
-      <View style={{ gap: space.xl, width: "100%", maxWidth: 840, alignSelf: "center" }}>
-        {/* 标的焦点区：行情卡 + 主操作同属一组，组内 12、组外 24，确立页面第一层级 */}
-        <View style={{ gap: space.sm }}>
-          <QuoteCard
-            symbol={{
-              code: symbol.code,
-              name: localizedSymbolName(symbol),
-              market: symbol.market,
-            }}
-            availability={availability}
-            size="standard"
-            onRetry={retry}
-          />
-
-          {/* 主操作：研究 / 追问是一等动作；移除列表是破坏性操作，用自动左边距推到行尾与主操作拉开 */}
-          <View
-            style={{
-              flexDirection: "row",
-              flexWrap: "wrap",
-              alignItems: "center",
-              gap: space.tight,
-            }}
-          >
-            <Button primary icon={Sparkles} busy={starting} onPress={() => void runResearch()}>
-              {starting ? t("research.starting") : t("research.start")}
-            </Button>
-            <Button
-              icon={MessageCircle}
-              onPress={() => {
-                close();
-                // 只预填提问，用户确认后再发送。
-                prefillPrompt(t("research.askPrompt", { code: symbol.code }));
-              }}
-            >
-              {t("research.askAgent")}
-            </Button>
-            {!!watchlist?.id && (
-              <Button
-                small
-                danger
-                icon={Trash2}
-                hitSlop={6}
-                style={{ marginLeft: "auto" }}
-                onPress={() => {
-                  removeSymbol(api, watchlist.id, symbol.code);
-                  notify(t("research.removedFromList", { name: watchlist.name }));
-                  close();
-                }}
-              >
-                {t("research.removeFromList", { name: watchlist.name })}
-              </Button>
-            )}
-          </View>
-        </View>
-
-        {!!researchError && <ErrorNotice error={t("research.startFailed")} />}
-        {failed && <ErrorNotice error={t("research.taskFailed")} />}
-
-        {(running || (task && task.status === "succeeded" && !report)) && task && (
-          <Card>
-            <SectionHeading title={t("research.progressTitle")} />
-            <ResearchProgress task={task} events={events} />
-          </Card>
-        )}
-
-        {/* 价格提醒：新建统一走「任务 → 定时 → 提醒」，这里列出该标的已设置的提醒任务 */}
-        <DetailSection
-          title={t("research.alertsSection")}
-          action={
-            <Button
-              small
-              icon={Plus}
-              hitSlop={6}
-              onPress={() => requestPriceReminder(symbol, quote)}
-            >
-              {t("research.addAlert")}
-            </Button>
-          }
-        >
-          {reminders.length ? (
-            <Card style={{ paddingVertical: space.hairline }}>
-              {reminders.map((monitor) => (
-                <ReminderRow
-                  key={monitor.id}
-                  monitor={monitor}
-                  onOpen={() => open({ type: "task", taskId: monitor.taskId })}
-                />
-              ))}
-            </Card>
-          ) : (
-            <EmptyPanel text={t("research.noAlerts")} />
-          )}
-          {alertsError ? (
-            <View style={{ gap: space.xs }}>
-              <ErrorNotice error={t("research.alertsError")} />
-              <Button small icon={RefreshCw} hitSlop={6} onPress={() => void loadAlerts()}>
-                {t("research.alertsRetry")}
-              </Button>
-            </View>
-          ) : alerts?.length ? (
-            <Card style={{ paddingVertical: space.hairline }}>
-              {alerts.map((alert, index) => (
-                <AlertRow
-                  key={alert.id}
-                  alert={alert}
-                  first={index === 0}
-                  busy={alertBusyId === alert.id}
-                  confirming={confirmDeleteId === alert.id}
-                  onToggle={(enabled) => void toggleAlert(alert, enabled)}
-                  onCheck={() => void checkAlert(alert)}
-                  onRequestDelete={() => setConfirmDeleteId(alert.id)}
-                  onConfirmDelete={() => {
-                    setConfirmDeleteId(undefined);
-                    void removeAlert(alert);
-                  }}
-                  onCancelDelete={() => setConfirmDeleteId(undefined)}
-                  onEdit={() =>
-                    setForm({
-                      id: alert.id,
-                      type: alert.threshold_type,
-                      threshold: String(alert.threshold_value),
-                      interval: String(alert.interval_minutes),
-                      enabled: alert.enabled,
-                    })
-                  }
-                />
-              ))}
-            </Card>
-          ) : null}
-
-          {form && (
-            <Card style={{ gap: space.sm }}>
-              <Text style={s.heading}>{t("research.editAlert")}</Text>
-              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space.xs }}>
-                {ALERT_TYPES.map((option) => {
-                  const selected = form.type === option.id;
-                  return (
-                    <Pressable
-                      key={option.id}
-                      accessibilityRole="radio"
-                      accessibilityState={{ selected }}
-                      onPress={() => setForm({ ...form, type: option.id })}
-                      style={{
-                        paddingHorizontal: space.sm,
-                        minHeight: 34,
-                        justifyContent: "center",
-                        borderRadius: radius.full,
-                        borderWidth: 1,
-                        borderColor: selected ? colors.primary : colors.line,
-                        backgroundColor: selected ? colors.sky : colors.paper,
-                      }}
-                    >
-                      <Text
-                        style={{
-                          fontSize: 12,
-                          fontWeight: "600",
-                          color: selected ? colors.primary : colors.muted,
-                        }}
-                      >
-                        {t(option.labelKey)}
-                      </Text>
-                    </Pressable>
-                  );
-                })}
-              </View>
-              <View style={{ flexDirection: "row", gap: space.tight }}>
-                <View style={{ flex: 1, gap: space.compact }}>
-                  <Text style={[s.small, { fontWeight: "600", color: colors.text }]}>
-                    {t("research.thresholdLabel")}
-                  </Text>
-                  <TextInput
-                    value={form.threshold}
-                    onChangeText={(text) => setForm({ ...form, threshold: text })}
-                    keyboardType="decimal-pad"
-                    placeholder={form.type === "CHANGE_PCT" ? "5" : "200"}
-                    placeholderTextColor={colors.faint}
-                    accessibilityLabel={t("research.thresholdLabel")}
-                    style={s.input}
-                  />
-                </View>
-                <View style={{ flex: 1, gap: space.compact }}>
-                  <Text style={[s.small, { fontWeight: "600", color: colors.text }]}>
-                    {t("research.intervalLabel")}
-                  </Text>
-                  <TextInput
-                    value={form.interval}
-                    onChangeText={(text) => setForm({ ...form, interval: text })}
-                    keyboardType="number-pad"
-                    placeholder="15"
-                    placeholderTextColor={colors.faint}
-                    accessibilityLabel={t("research.intervalLabel")}
-                    style={s.input}
-                  />
-                </View>
-              </View>
-              <View style={[s.between, { minHeight: 40 }]}>
-                <Text style={[s.text, { fontSize: 14 }]}>{t("research.enabled")}</Text>
-                <Toggle
-                  value={form.enabled}
-                  onValueChange={(enabled) => setForm({ ...form, enabled })}
-                  label={t("research.enabled")}
-                />
-              </View>
-              <View style={[s.row, { gap: space.tight }]}>
-                <Button primary busy={formBusy} onPress={() => void submitForm()}>
-                  {t("research.save")}
-                </Button>
-                <Button onPress={() => setForm(null)}>{t("research.cancel")}</Button>
-              </View>
-            </Card>
-          )}
-        </DetailSection>
-
-        {/* 标的底座（WK-01）：一屏九类字段分区，缺失显示「待补」 */}
-        <DossierSection api={api} symbolCode={symbol.code} />
-
-        {/* 投资笔记（位于价格提醒之后、新闻之前） */}
-        <SymbolNotesSection
-          api={api}
-          symbolCode={symbol.code}
-          onOpenTheses={() => {
-            setNotesIntent({ tab: "theses", symbol: symbol.code });
-            close();
-            navigate("notes");
-          }}
+    <Sheet
+      title={`${symbol.code} · ${localizedSymbolName(symbol)}`}
+      onClose={close}
+      fullscreen
+      // 头部与标签栏常驻，由本组件自己管理分区内容的滚动区。
+      scroll={false}
+      // 详情页信息密度高：收紧内距和弹窗上下留白，把高度让给下方分区内容。
+      dense
+      tall
+    >
+      {/* 版面：桌面端占满外层浮层宽度的 90% 以上并居中，手机端铺满整屏 */}
+      <View
+        style={{
+          flex: 1,
+          width: "100%",
+          maxWidth: windowWidth >= breakpoints.mobile ? "94%" : undefined,
+          alignSelf: "center",
+          gap: space.sm,
+        }}
+      >
+        {/* 标的焦点卡：行情与主操作合成一块，不再让按钮独占一行 */}
+        <SymbolHeroCard
+          symbol={symbol}
+          availability={availability}
+          onRetry={retry}
+          actions={heroActions}
+          footerAction={heroFooter}
         />
-        {/* 财报解析（固定「对比上一期、未接一致预期」横幅） */}
-        <FinancialsSection api={api} symbolCode={symbol.code} />
 
-        {/* 近期新闻（来自最新研报） */}
-        <DetailSection title={t("research.newsSection")}>
-          {report?.news.length ? (
-            <Card style={{ paddingVertical: space.hairline }}>
-              {report.news.slice(0, 5).map((item, index) => (
-                <Pressable
-                  key={`detail-news-${item.url}`}
-                  accessibilityRole="link"
-                  onPress={() => void Linking.openURL(item.url)}
-                  style={({ pressed }) => [
-                    {
-                      paddingVertical: space.sm,
-                      gap: space.xxs,
-                      borderTopWidth: index ? 1 : 0,
-                      borderTopColor: colors.lineSoft,
-                    },
-                    pressed && { opacity: 0.7 },
-                  ]}
-                >
-                  <Text
-                    style={[s.text, { fontSize: 13, lineHeight: 20, color: colors.primaryStrong }]}
-                    numberOfLines={2}
-                  >
-                    {item.title}
-                  </Text>
-                  {!!item.publishedAt && <Text style={s.small}>{item.publishedAt}</Text>}
-                </Pressable>
-              ))}
-            </Card>
-          ) : (
-            <EmptyPanel
-              text={t("research.newsEmpty")}
+        {/* 分区标签栏：常驻在头部之下，切换分区不丢失标的与行情上下文 */}
+        <DetailTabBar active={activeTab} onChange={setActiveTab} />
+
+        {/* 分区内容：只有这一层滚动，头部行情卡与标签栏保持可见 */}
+        <ScrollView
+          style={{ flex: 1, minHeight: 0 }}
+          contentContainerStyle={{ gap: space.xl, paddingBottom: 0 }}
+          showsVerticalScrollIndicator={false}
+        >
+          {/* 行情：行情源字段的信息网格，缺失字段整格不渲染 */}
+          {activeTab === "quote" && (
+            <DetailSection title={t("research.quoteTabTitle")}>
+              <QuoteTabPanel
+                api={api}
+                symbolCode={symbol.code}
+                availability={availability}
+                market={symbol.market}
+                onRetry={retry}
+              />
+            </DetailSection>
+          )}
+
+          {/* 研究：任务失败提示 + 研究进度 + 研报全文 */}
+          {activeTab === "research" && (
+            <>
+              {!!researchError && <ErrorNotice error={t("research.startFailed")} />}
+              {failed && <ErrorNotice error={t("research.taskFailed")} />}
+
+              {(running || (task && task.status === "succeeded" && !report)) && task && (
+                <Card>
+                  <SectionHeading title={t("research.progressTitle")} />
+                  <ResearchProgress task={task} events={events} />
+                </Card>
+              )}
+            </>
+          )}
+
+          {/* 提醒：新建统一走「任务 → 定时 → 提醒」，这里列出该标的已设置的提醒任务 */}
+          {activeTab === "alerts" && (
+            <DetailSection
+              title={t("research.alertsSection")}
               action={
                 <Button
                   small
-                  icon={Sparkles}
-                  busy={starting}
+                  icon={Plus}
                   hitSlop={6}
-                  onPress={() => void runResearch()}
+                  onPress={() => requestPriceReminder(symbol, quote)}
                 >
-                  {t("research.runResearch")}
+                  {t("research.addAlert")}
                 </Button>
               }
+            >
+              {reminders.length ? (
+                <Card style={{ paddingVertical: space.hairline }}>
+                  {reminders.map((monitor) => (
+                    <ReminderRow
+                      key={monitor.id}
+                      monitor={monitor}
+                      onOpen={() => open({ type: "task", taskId: monitor.taskId })}
+                    />
+                  ))}
+                </Card>
+              ) : (
+                <EmptyPanel text={t("research.noAlerts")} />
+              )}
+              {alertsError ? (
+                <View style={{ gap: space.xs }}>
+                  <ErrorNotice error={t("research.alertsError")} />
+                  <Button small icon={RefreshCw} hitSlop={6} onPress={() => void loadAlerts()}>
+                    {t("research.alertsRetry")}
+                  </Button>
+                </View>
+              ) : alerts?.length ? (
+                <Card style={{ paddingVertical: space.hairline }}>
+                  {alerts.map((alert, index) => (
+                    <AlertRow
+                      key={alert.id}
+                      alert={alert}
+                      first={index === 0}
+                      busy={alertBusyId === alert.id}
+                      confirming={confirmDeleteId === alert.id}
+                      onToggle={(enabled) => void toggleAlert(alert, enabled)}
+                      onCheck={() => void checkAlert(alert)}
+                      onRequestDelete={() => setConfirmDeleteId(alert.id)}
+                      onConfirmDelete={() => {
+                        setConfirmDeleteId(undefined);
+                        void removeAlert(alert);
+                      }}
+                      onCancelDelete={() => setConfirmDeleteId(undefined)}
+                      onEdit={() =>
+                        setForm({
+                          id: alert.id,
+                          type: alert.threshold_type,
+                          threshold: String(alert.threshold_value),
+                          interval: String(alert.interval_minutes),
+                          enabled: alert.enabled,
+                        })
+                      }
+                    />
+                  ))}
+                </Card>
+              ) : null}
+
+              {form && (
+                <Card style={{ gap: space.sm }}>
+                  <Text style={s.heading}>{t("research.editAlert")}</Text>
+                  <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space.xs }}>
+                    {ALERT_TYPES.map((option) => {
+                      const selected = form.type === option.id;
+                      return (
+                        <Pressable
+                          key={option.id}
+                          accessibilityRole="radio"
+                          accessibilityState={{ selected }}
+                          onPress={() => setForm({ ...form, type: option.id })}
+                          style={{
+                            paddingHorizontal: space.sm,
+                            minHeight: 34,
+                            justifyContent: "center",
+                            borderRadius: radius.full,
+                            borderWidth: 1,
+                            borderColor: selected ? colors.primary : colors.line,
+                            backgroundColor: selected ? colors.sky : colors.paper,
+                          }}
+                        >
+                          <Text
+                            style={{
+                              fontSize: 12,
+                              fontWeight: "600",
+                              color: selected ? colors.primary : colors.muted,
+                            }}
+                          >
+                            {t(option.labelKey)}
+                          </Text>
+                        </Pressable>
+                      );
+                    })}
+                  </View>
+                  <View style={{ flexDirection: "row", gap: space.tight }}>
+                    <View style={{ flex: 1, gap: space.compact }}>
+                      <Text style={[s.small, { fontWeight: "600", color: colors.text }]}>
+                        {t("research.thresholdLabel")}
+                      </Text>
+                      <TextInput
+                        value={form.threshold}
+                        onChangeText={(text) => setForm({ ...form, threshold: text })}
+                        keyboardType="decimal-pad"
+                        placeholder={form.type === "CHANGE_PCT" ? "5" : "200"}
+                        placeholderTextColor={colors.faint}
+                        accessibilityLabel={t("research.thresholdLabel")}
+                        style={s.input}
+                      />
+                    </View>
+                    <View style={{ flex: 1, gap: space.compact }}>
+                      <Text style={[s.small, { fontWeight: "600", color: colors.text }]}>
+                        {t("research.intervalLabel")}
+                      </Text>
+                      <TextInput
+                        value={form.interval}
+                        onChangeText={(text) => setForm({ ...form, interval: text })}
+                        keyboardType="number-pad"
+                        placeholder="15"
+                        placeholderTextColor={colors.faint}
+                        accessibilityLabel={t("research.intervalLabel")}
+                        style={s.input}
+                      />
+                    </View>
+                  </View>
+                  <View style={[s.between, { minHeight: 40 }]}>
+                    <Text style={[s.text, { fontSize: 14 }]}>{t("research.enabled")}</Text>
+                    <Toggle
+                      value={form.enabled}
+                      onValueChange={(enabled) => setForm({ ...form, enabled })}
+                      label={t("research.enabled")}
+                    />
+                  </View>
+                  <View style={[s.row, { gap: space.tight }]}>
+                    <Button primary busy={formBusy} onPress={() => void submitForm()}>
+                      {t("research.save")}
+                    </Button>
+                    <Button onPress={() => setForm(null)}>{t("research.cancel")}</Button>
+                  </View>
+                </Card>
+              )}
+            </DetailSection>
+          )}
+
+          {/* 档案：标的底座（一屏九类字段分区，缺失显示「待补」）+ 财报解析 */}
+          {activeTab === "dossier" && (
+            <>
+              <DossierSection api={api} symbolCode={symbol.code} />
+              <FinancialsSection api={api} symbolCode={symbol.code} />
+            </>
+          )}
+
+          {/* 笔记：投资笔记与观点记录 */}
+          {activeTab === "notes" && (
+            <SymbolNotesSection
+              api={api}
+              symbolCode={symbol.code}
+              onOpenTheses={() => {
+                setNotesIntent({ tab: "theses", symbol: symbol.code });
+                close();
+                navigate("notes");
+              }}
             />
           )}
-        </DetailSection>
 
-        {/* 公告（来自 /api/announcements，跨市场由服务端收敛来源） */}
-        <FilingsSection api={api} symbolCode={symbol.code} />
+          {/* 动态：近期新闻（来自最新研报）+ 公告 */}
+          {activeTab === "activity" && (
+            <>
+              {/* 近期新闻（来自最新研报） */}
+              <DetailSection title={t("research.newsSection")}>
+                {report?.news.length ? (
+                  <Card style={{ paddingVertical: space.hairline }}>
+                    {report.news.slice(0, 5).map((item, index) => (
+                      <Pressable
+                        key={`detail-news-${item.url}`}
+                        accessibilityRole="link"
+                        onPress={() => void Linking.openURL(item.url)}
+                        style={({ pressed }) => [
+                          {
+                            paddingVertical: space.sm,
+                            gap: space.xxs,
+                            borderTopWidth: index ? 1 : 0,
+                            borderTopColor: colors.lineSoft,
+                          },
+                          pressed && { opacity: 0.7 },
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            s.text,
+                            { fontSize: 13, lineHeight: 20, color: colors.primaryStrong },
+                          ]}
+                          numberOfLines={2}
+                        >
+                          {item.title}
+                        </Text>
+                        {!!item.publishedAt && <Text style={s.small}>{item.publishedAt}</Text>}
+                      </Pressable>
+                    ))}
+                  </Card>
+                ) : (
+                  <EmptyPanel
+                    text={t("research.newsEmpty")}
+                    action={
+                      <Button
+                        small
+                        icon={Sparkles}
+                        busy={starting}
+                        hitSlop={6}
+                        onPress={() => {
+                          // 新闻依赖研报产物，发起研究后切到「研究」分区看进度。
+                          setActiveTab("research");
+                          void runResearch();
+                        }}
+                      >
+                        {t("research.runResearch")}
+                      </Button>
+                    }
+                  />
+                )}
+              </DetailSection>
 
-        {/* 研报（F4）：放在 F3 内容之后，避免长表把提醒/新闻挤到折叠线下 */}
-        {report && (
-          <Card>
-            <SectionHeading title={t("research.reportTitle")} />
-            <ReportView
-              report={report}
-              onExport={() => void exportReport()}
-              onFollowUp={() => {
-                close();
-                prefillPrompt(t("research.followUpPrompt", { code: symbol.code }));
-              }}
-              onRerun={() => void runResearch()}
-              rerunBusy={starting}
-            />
-          </Card>
-        )}
+              {/* 公告（来自 /api/announcements，跨市场由服务端收敛来源） */}
+              <FilingsSection api={api} symbolCode={symbol.code} />
+            </>
+          )}
 
-        {!!reportError && !report && <ErrorNotice error={t("research.loadFailed")} />}
+          {/* 研报全文（F4）：与研究进度同属「研究」分区 */}
+          {activeTab === "research" && (
+            <>
+              {report && (
+                <Card>
+                  <SectionHeading title={t("research.reportTitle")} />
+                  <ReportView
+                    report={report}
+                    onExport={() => void exportReport()}
+                    onFollowUp={() => {
+                      close();
+                      prefillPrompt(t("research.followUpPrompt", { code: symbol.code }));
+                    }}
+                    onRerun={() => void runResearch()}
+                    rerunBusy={starting}
+                  />
+                </Card>
+              )}
 
-        <DisclaimerNote />
+              {!!reportError && !report && <ErrorNotice error={t("research.loadFailed")} />}
+            </>
+          )}
+        </ScrollView>
       </View>
     </Sheet>
   );

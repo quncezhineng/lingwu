@@ -1,6 +1,17 @@
 import type { AgentNotification } from "../../../packages/domain/src/agent.ts";
 import type { Store } from "./db.ts";
 
+const RETIRED_NOTIFICATION_TITLES = new Set(["Source refresh needs attention"]);
+
+/** 已下线的通知不再进入收件箱、工作区快照或未读数；保留存储记录以避免破坏性迁移。 */
+export function visibleNotifications(
+  notifications: readonly AgentNotification[],
+): AgentNotification[] {
+  return notifications.filter(
+    (notification) => !RETIRED_NOTIFICATION_TITLES.has(notification.title),
+  );
+}
+
 /**
  * 用户在某个任务里把事情做完了（批准/拒绝复核、补充信息、取消、重试）之后，
  * 这个任务先前留下的未读通知就不该继续点亮「通知」右上角的提示：直接标为已读。
@@ -30,7 +41,7 @@ export async function resolveTaskNotifications(db: Store, owner: string, taskId?
 export async function markAllNotificationsRead(db: Store, owner: string) {
   const notifications = await db.list<AgentNotification>(owner, "notifications");
   let updated = 0;
-  for (const notification of notifications) {
+  for (const notification of visibleNotifications(notifications)) {
     if (notification.read) continue;
     const next = await db.compareAndSwap<AgentNotification>(
       owner,

@@ -33,6 +33,11 @@ export function formatPercent(value: number) {
   return `${value > 0 ? "+" : ""}${value.toFixed(2)}%`;
 }
 
+/** 估值倍数（PE/PB）格式化：保留两位小数，超 100 取整避免撑破列宽。 */
+export function formatRatio(value: number) {
+  return value >= 100 ? Math.round(value).toString() : value.toFixed(2);
+}
+
 export function directionOf(value: number): Direction {
   if (value > 0.005) return "up";
   if (value < -0.005) return "down";

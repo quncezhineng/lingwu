@@ -23,6 +23,33 @@ const research = {
   "research.dayChange": "日 {value}",
   "research.weekChange": "周 {value}",
 
+  // 详情页标签栏（6 个分区）
+  "research.tabQuote": "行情",
+  "research.tabAlerts": "提醒",
+  "research.tabActivity": "动态",
+  "research.tabResearch": "研究",
+  "research.tabDossier": "档案",
+  "research.tabNotes": "笔记",
+  "research.quoteTabEmpty": "行情数据加载中，稍等片刻或回到列表重试。",
+  "research.quoteTabTitle": "当日行情",
+  "research.quoteTrend": "近期走势",
+
+  // K 线（当日行情面板）
+  "research.candlePeriodTimeline": "分时",
+  "research.candlePeriod5d": "五日",
+  "research.candlePeriodDay": "日K",
+  "research.candlePeriodWeek": "周K",
+  "research.candlePeriodMonth": "月K",
+  "research.candleOpen": "开",
+  "research.candleClose": "收",
+  "research.candleHigh": "高",
+  "research.candleLow": "低",
+  "research.candleChangePercent": "幅",
+  "research.candleVolume": "量",
+  "research.candleHint": "长按图表查看当日开高低收",
+  "research.candleEmpty": "该周期暂无 K 线数据。",
+  "research.candleUnavailable": "K 线数据暂时不可用，请稍后重试。",
+
   // 价格提醒
   "research.priceAbove": "价格高于",
   "research.priceBelow": "价格低于",
@@ -61,6 +88,9 @@ const research = {
   "research.finSource": "数据源",
   "research.finMarketCap": "总市值",
   "research.finPeRatio": "市盈率",
+  "research.finPb": "市净率",
+  "research.finWeekChangePercent": "周涨跌幅",
+  "research.finVolumeRatio": "量比",
 
   // 财务明细（研报 financials.statements）
   "research.statementsAsOf": "数据截至 {date}",

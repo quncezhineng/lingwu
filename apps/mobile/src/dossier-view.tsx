@@ -53,10 +53,17 @@ const FIELD_META: ReadonlyArray<{
   { key: "events", label: "dossier.events", icon: CalendarDays },
 ];
 
-/** 内容区宽度达到该值以上时改用双列网格，窄屏（手机）保持单列。 */
+/** 内容区宽度达到该值以上时启用多列网格；不足则退回单列（如手机）。 */
 const GRID_MIN_WIDTH = 520;
-/** 双列网格的格子间距。 */
+/**
+ * 三列网格下限：桌面浮层内容区约 1060px，窗口缩小或「预览面板」偏窄时也常有 700px 上下，
+ * 定 640 让这些宽度都保持三列，避免九类字段回落成两列、把滚动拉长。
+ */
+const GRID_THREE_MIN_WIDTH = 640;
+/** 网格的格子间距。 */
 const GRID_GAP = space.sm;
+/** 末行占位块的稳定 key：列数上限为三，最多补两个空位。 */
+const GRID_SPACER_KEYS = ["grid-spacer-1", "grid-spacer-2"] as const;
 
 /** 值是否为「非空」字段组（数组看长度，对象看键数）。 */
 function isFilled(value: unknown): boolean {
@@ -179,6 +186,16 @@ function SourceChip({ source }: { source: DossierSource }) {
   );
 }
 
+/** 九宫格里的一格：图标 + 名称 + 摘要 + 来源，供切行渲染复用。 */
+type CellSpec = {
+  key: string;
+  icon: IconComponent;
+  label: string;
+  filled: boolean;
+  summary: string;
+  sources: DossierSource[];
+};
+
 /** 字段格：图标 + 名称 + 摘要 / 「待补」 + 来源 / 「待确认」。 */
 function FieldCell({
   icon: Icon,
@@ -186,33 +203,28 @@ function FieldCell({
   filled,
   summary,
   sources,
-  width,
 }: {
   icon: IconComponent;
   label: string;
   filled: boolean;
   summary: string;
   sources: DossierSource[];
-  /** 双列网格下的固定列宽；单列时为 undefined（由父容器撑满）。 */
-  width?: number;
 }) {
   const { t } = useTranslation();
   return (
     <View
-      style={[
-        {
-          flexDirection: "row",
-          alignItems: "flex-start",
-          gap: space.xs,
-          paddingHorizontal: space.xs,
-          paddingVertical: space.xxs,
-          borderWidth: 1,
-          borderColor: colors.lineSoft,
-          borderRadius: radius.default,
-          minWidth: 0,
-        },
-        width === undefined ? { alignSelf: "stretch" } : { width },
-      ]}
+      style={{
+        flex: 1,
+        flexDirection: "row",
+        alignItems: "flex-start",
+        gap: space.xs,
+        paddingHorizontal: space.xs,
+        paddingVertical: space.xxs,
+        borderWidth: 1,
+        borderColor: colors.lineSoft,
+        borderRadius: radius.default,
+        minWidth: 0,
+      }}
     >
       <View
         style={[
@@ -263,7 +275,7 @@ export function DossierSection({ api, symbolCode }: { api: LingWuApi; symbolCode
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
-  // 用内容区真实宽度决定单双列：宽屏走紧凑双列网格，窄屏（手机）保持单列。
+  // 用内容区真实宽度决定列数：宽屏三列、中屏双列，窄屏（手机）保持单列。
   const [contentWidth, setContentWidth] = useState(0);
 
   const load = useCallback(async () => {
@@ -300,8 +312,45 @@ export function DossierSection({ api, symbolCode }: { api: LingWuApi; symbolCode
     }
   }
 
-  const grid = contentWidth >= GRID_MIN_WIDTH;
-  const cellWidth = grid ? (contentWidth - GRID_GAP) / 2 : undefined;
+  const columns = contentWidth >= GRID_THREE_MIN_WIDTH ? 3 : contentWidth >= GRID_MIN_WIDTH ? 2 : 1;
+  /**
+   * 九类字段（八类 + 口径表）。
+   * 先摊平成一维列表，再按列数手动切行——不用 `flexWrap` 是因为「固定像素列宽 + wrap」
+   * 在容器宽度刚好整除时会被浏览器的亚像素舍入挤出第三格，看起来只剩两列。
+   */
+  const cells: CellSpec[] = dossier
+    ? [
+        ...FIELD_META.map((meta) => {
+          const value = dossier.fields[meta.key];
+          const filled = isFilled(value);
+          return {
+            key: meta.key,
+            icon: meta.icon,
+            label: t(meta.label),
+            filled,
+            summary: filled ? summaryOf(meta.key, value, t) : "",
+            sources:
+              filled && meta.key === "views"
+                ? [{ label: t("dossier.sourceNotes") }]
+                : collectSources(value),
+          };
+        }),
+        // 口径表：引用（`houseRulesId`）而非复制，见 WK-05。
+        {
+          key: "houseRules",
+          icon: ShieldCheck,
+          label: t("dossier.houseRules"),
+          filled: !!dossier.houseRulesId,
+          summary: "",
+          sources: [],
+        },
+      ]
+    : [];
+  // 按列数切行：每行固定 `columns` 格，最后一行的空格用占位撑住，保证列宽与上方一致。
+  const rows: CellSpec[][] = [];
+  for (let index = 0; index < cells.length; index += columns) {
+    rows.push(cells.slice(index, index + columns));
+  }
 
   return (
     <Card style={{ gap: space.sm }}>
@@ -323,41 +372,27 @@ export function DossierSection({ api, symbolCode }: { api: LingWuApi; symbolCode
           onLayout={(event) => setContentWidth(event.nativeEvent.layout.width)}
         >
           {!!error && <ErrorNotice error={error} />}
-          <View
-            style={
-              grid
-                ? { flexDirection: "row", flexWrap: "wrap", gap: GRID_GAP, alignItems: "stretch" }
-                : { gap: space.xs }
-            }
-          >
-            {FIELD_META.map((meta) => {
-              const value = dossier.fields[meta.key];
-              const filled = isFilled(value);
-              const sources =
-                filled && meta.key === "views"
-                  ? [{ label: t("dossier.sourceNotes") }]
-                  : collectSources(value);
-              return (
-                <FieldCell
-                  key={meta.key}
-                  icon={meta.icon}
-                  label={t(meta.label)}
-                  filled={filled}
-                  summary={filled ? summaryOf(meta.key, value, t) : ""}
-                  sources={sources}
-                  width={cellWidth}
-                />
-              );
-            })}
-            {/* 口径表：引用（`houseRulesId`）而非复制，见 WK-05。 */}
-            <FieldCell
-              icon={ShieldCheck}
-              label={t("dossier.houseRules")}
-              filled={!!dossier.houseRulesId}
-              summary=""
-              sources={[]}
-              width={cellWidth}
-            />
+          <View style={{ gap: columns > 1 ? GRID_GAP : space.xs }}>
+            {rows.map((row) => (
+              <View
+                key={row[0].key}
+                style={{ flexDirection: "row", alignItems: "stretch", gap: GRID_GAP }}
+              >
+                {row.map((cell) => (
+                  <FieldCell
+                    key={cell.key}
+                    icon={cell.icon}
+                    label={cell.label}
+                    filled={cell.filled}
+                    summary={cell.summary}
+                    sources={cell.sources}
+                  />
+                ))}
+                {GRID_SPACER_KEYS.slice(0, columns - row.length).map((key) => (
+                  <View key={key} style={{ flex: 1 }} />
+                ))}
+              </View>
+            ))}
           </View>
         </View>
       )}
