@@ -1,0 +1,74 @@
+name: Render Auto Deploy
+
+# 背景：2026-12-22 GitHub 仓库转移后，Render 的「push → 自动部署」webhook 失效
+# （服务端配置正常、命令行重绑无效，仅能在控制台重建，未恢复）。本工作流作为可靠兜底：
+# 推送到 main 时直接调用 Render API 触发三个服务部署。
+#
+# 去重：若某服务已存在该 commit 的进行中/已成功部署（例如原生 webhook 恢复后 Render
+# 自己建了 new_commit 部署），则跳过，避免重复构建。
+#
+# 前置：仓库需配置加密密钥 RENDER_API_KEY（Settings → Secrets and variables → Actions）。
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: render-deploy-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  trigger:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Trigger Render deploys
+        env:
+          RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
+          SHA: ${{ github.sha }}
+          SERVICES: |-
+            srv-dc84d5e8bjmc73ddo740
+            srv-dc84d6e8bjmc73ddob3g
+            srv-dc84c668bjmc73ddlmvg
+        run: |
+          set -euo pipefail
+          if [ -z "${RENDER_API_KEY:-}" ]; then
+            echo "::error::RENDER_API_KEY 未配置（Settings → Secrets and variables → Actions）"
+            exit 1
+          fi
+          api="https://api.render.com/v1"
+          for svc in $SERVICES; do
+            echo "===== $svc ====="
+            latest=$(curl -fsS -H "Authorization: Bearer $RENDER_API_KEY" "$api/services/$svc/deploys?limit=1")
+            already=$(python3 - "$latest" "$SHA" <<'PY'
+import json, sys
+data = json.loads(sys.argv[1]); sha = sys.argv[2]
+active = {"created", "queued", "build_in_progress", "update_in_progress",
+          "pre_deploy_in_progress", "live"}
+for item in data:
+    d = item.get("deploy", {})
+    if (d.get("commit") or {}).get("id") == sha and d.get("status") in active:
+        print("yes"); break
+else:
+    print("no")
+PY
+)
+            if [ "$already" = "yes" ]; then
+              echo "已存在该 commit 的部署，跳过。"
+              continue
+            fi
+            code=$(curl -sS -o /tmp/resp.json -w '%{http_code}' -X POST \
+              -H "Authorization: Bearer $RENDER_API_KEY" \
+              -H "Content-Type: application/json" \
+              -d '{"clearCache":"do_not_clear"}' \
+              "$api/services/$svc/deploys")
+            echo "HTTP $code"; cat /tmp/resp.json; echo
+            if [ "$code" != "201" ] && [ "$code" != "200" ]; then
+              echo "::error::触发 $svc 部署失败（HTTP $code）"
+              exit 1
+            fi
+          done
