@@ -1,7 +1,7 @@
 name: Render Auto Deploy
 
 # 背景：2026-12-22 GitHub 仓库转移后，Render 的「push → 自动部署」webhook 失效
-# （服务端配置正常、命令行重绑无效，仅能在控制台重建，未恢复）。本工作流作为可靠兜底：
+# （服务端配置正常、命令行重绑无效，仅能在控制台重建，暂未恢复）。本工作流作为可靠兜底：
 # 推送到 main 时直接调用 Render API 触发三个服务部署。
 #
 # 去重：若某服务已存在该 commit 的进行中/已成功部署（例如原生 webhook 恢复后 Render
@@ -41,23 +41,15 @@ jobs:
             exit 1
           fi
           api="https://api.render.com/v1"
+          active='["created","queued","build_in_progress","update_in_progress","pre_deploy_in_progress","live"]'
           for svc in $SERVICES; do
             echo "===== $svc ====="
-            latest=$(curl -fsS -H "Authorization: Bearer $RENDER_API_KEY" "$api/services/$svc/deploys?limit=1")
-            already=$(python3 - "$latest" "$SHA" <<'PY'
-import json, sys
-data = json.loads(sys.argv[1]); sha = sys.argv[2]
-active = {"created", "queued", "build_in_progress", "update_in_progress",
-          "pre_deploy_in_progress", "live"}
-for item in data:
-    d = item.get("deploy", {})
-    if (d.get("commit") or {}).get("id") == sha and d.get("status") in active:
-        print("yes"); break
-else:
-    print("no")
-PY
-)
-            if [ "$already" = "yes" ]; then
+            curl -fsS -H "Authorization: Bearer $RENDER_API_KEY" \
+              "$api/services/$svc/deploys?limit=1" > /tmp/deploys.json
+            already=$(jq -r --arg sha "$SHA" --argjson active "$active" \
+              '[.[] | .deploy | select((.commit.id // "") == $sha) | select(.status as $s | $active | index($s))] | length > 0' \
+              /tmp/deploys.json)
+            if [ "$already" = "true" ]; then
               echo "已存在该 commit 的部署，跳过。"
               continue
             fi
