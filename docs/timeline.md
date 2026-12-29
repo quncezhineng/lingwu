@@ -26,19 +26,26 @@
   `pnpm install --frozen-lockfile && pnpm --dir apps/mobile exec expo export --platform web --output-dir dist/web --clear`，
   发布目录 `apps/mobile/dist/web`。手动部署验证 expo 打包成功（`Web Bundled … (1535 modules)`、
   `Exported: dist/web`），`lingwu-web.onrender.com` 与 `app.lingwu.xyz` 均返回 **200**。
-- **自动部署**：确认 CLI 无法修复（`render services update --repo` 重绑、`--auto-deploy` 关开均无效），
-  改由 **Render 控制台**对三个服务重新连接仓库 `quncezhineng/lingwu` 并执行 Blueprint 同步。
+- **自动部署**：仓库转移后 Render 的原生「push → 自动部署」webhook 失效，且命令行无法修复
+  （`render services update --repo` 重绑、`--auto-deploy` 关开、真实改动推送均无效；服务端
+  repo/branch/autoDeploy 配置本身正确，控制台重连仓库 + Blueprint 同步也只能恢复「读代码」、
+  不能恢复「推送通知」）。最终以 **GitHub Actions 兜底**：新增
+  [render-deploy.yml](../.github/workflows/render-deploy.yml)，在 push 到 `main` 时直接调用
+  Render API 触发三个服务部署；密钥存于仓库加密密钥 `RENDER_API_KEY`。工作流带「同一 commit
+  已有进行中/成功部署则跳过」的去重，避免原生 webhook 恢复后重复构建。
 
 **验证**
 
-- Blueprint 同步拉取到最新 commit，`lingwu-api` / `lingwu-web` / `lingwu-browser` 均回到
-  `live` 状态（`blueprint_sync` 触发）。
+- 推送 `d9012e7` 后，工作流成功运行，`lingwu-api` / `lingwu-web` / `lingwu-browser` 三服务
+  均**自动**创建部署（`trigger=api`）并全部 `live`；`app.lingwu.xyz` 与
+  `api.lingwu.xyz/api/health` 均返回 **200**。
 
 **注意事项**
 
-- 仓库转移 / 改名后，Render 侧必须重新连接仓库（或 Blueprint 同步）才能恢复自动部署；
-  仅靠 CLI 重绑 `--repo` **不生效**，重启 `autoDeploy` 开关也**不生效**。
-- 若后续再次出现「push 不部署」，优先排查 GitHub App 与 Render 的绑定，而非服务配置。
+- 本仓库的自动部署走 **GitHub Actions 兜底**，不依赖 Render 原生 webhook；若日后 Render 原生
+  webhook 恢复，工作流的去重逻辑会自动跳过、不产生重复部署，届时可移除该工作流。
+- 触发部署依赖 `RENDER_API_KEY` 密钥（GitHub 仓库 Settings → Secrets and variables → Actions）；
+  密钥失效或轮换后需重新设置。该密钥是 Render 账户级密钥，请勿泄露。
 
 ### 2026-12-28 · WK-04 事件日历接入（`events_status` 打通到 `available`）
 
