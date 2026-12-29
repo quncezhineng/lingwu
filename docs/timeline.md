@@ -5,6 +5,41 @@
 
 ## 变更记录
 
+### 2026-12-29 · 修复 Render 静态站构建失败 + 恢复 main 分支自动部署
+
+**背景**
+
+- 2026-12-28 线上一次推送后，Render 上的静态站 `lingwu-web` 构建失败，日志为
+  `==> Empty build command; skipping build` → `==> Publish directory apps/mobile/dist/web does not exist!`
+  → `Build failed`。根因是服务端的 `serviceDetails.buildCommand` 被清空
+  （当天 02:24 一次 `service_updated` 造成的配置漂移），与仓库里的
+  [render.yaml](../render.yaml) 不一致。
+- 同时发现：**向 `main` 推送代码不再触发 Render 自动部署**。三服务
+  （`lingwu-api` / `lingwu-web` / `lingwu-browser`）的 `new_commit` 部署最后一次出现在
+  **2026-12-20**；此后只有 `manual` / `api` / `service_updated` 触发。经核查，仓库于
+  **2026-12-22 被转移**（`created_at` 重置），根治判断为「GitHub 仓库转移导致
+  GitHub↔Render 的推送事件绑定失效」。
+
+**处理**
+
+- **静态站构建**：用 Render CLI 把正确的构建命令写回服务（与 render.yaml 对齐）：
+  `pnpm install --frozen-lockfile && pnpm --dir apps/mobile exec expo export --platform web --output-dir dist/web --clear`，
+  发布目录 `apps/mobile/dist/web`。手动部署验证 expo 打包成功（`Web Bundled … (1535 modules)`、
+  `Exported: dist/web`），`lingwu-web.onrender.com` 与 `app.lingwu.xyz` 均返回 **200**。
+- **自动部署**：确认 CLI 无法修复（`render services update --repo` 重绑、`--auto-deploy` 关开均无效），
+  改由 **Render 控制台**对三个服务重新连接仓库 `quncezhineng/lingwu` 并执行 Blueprint 同步。
+
+**验证**
+
+- Blueprint 同步拉取到最新 commit，`lingwu-api` / `lingwu-web` / `lingwu-browser` 均回到
+  `live` 状态（`blueprint_sync` 触发）。
+
+**注意事项**
+
+- 仓库转移 / 改名后，Render 侧必须重新连接仓库（或 Blueprint 同步）才能恢复自动部署；
+  仅靠 CLI 重绑 `--repo` **不生效**，重启 `autoDeploy` 开关也**不生效**。
+- 若后续再次出现「push 不部署」，优先排查 GitHub App 与 Render 的绑定，而非服务配置。
+
 ### 2026-12-28 · WK-04 事件日历接入（`events_status` 打通到 `available`）
 
 **背景**
