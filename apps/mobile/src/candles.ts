@@ -15,8 +15,8 @@ export type CandlePeriod = "timeline" | "5d" | "day" | "week" | "month";
 /** K 线切换周期的展示顺序。 */
 export const CANDLE_PERIODS: ReadonlyArray<CandlePeriod> = [
   "timeline",
-  "5d",
   "day",
+  "5d",
   "week",
   "month",
 ];

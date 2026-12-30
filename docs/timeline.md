@@ -5,6 +5,61 @@
 
 ## 变更记录
 
+### 2026-12-30 · 追问建议改为左对齐胶囊样式
+
+**背景**
+
+- 助手回复下方的三条「追问建议」原先是带 `CornerDownRight` 图标的链接式文字行（无边框、
+  文字用 `colors.link` 蓝色、整列贴左），设计感偏弱，用户希望按提供的设计稿改成胶囊按钮。
+- 智能体对话页与频道对话页复用同一个组件，需要一处改动两处生效。
+
+**处理**
+
+- [follow-up-suggestions.tsx](../apps/mobile/src/follow-up-suggestions.tsx)：
+  - 去掉左侧 `CornerDownRight` 图标与 `icon` 样式，每条建议只留一行文字。
+  - `row` 改为浅灰描边 + 纸面底色胶囊：`borderWidth 1` / `borderColor colors.line` /
+    `backgroundColor colors.paper` / `borderRadius 22`（新增文件级常量 `PILL_RADIUS`），
+    内距 `paddingVertical space.sm(12)` + `paddingHorizontal space.md(16)`，单行高度约 48px。
+  - 列表 `alignItems: "flex-start"`，胶囊按文字宽度收窄、左对齐纵向堆叠（不再撑满整行）；
+    `row` 加 `maxWidth: "100%"`，超长文案在容器内换行而不是溢出。
+  - 文字改用 `typography.body`（15/24）+ `colors.text`（深色正文），深色模式自动取反色；
+    按压态由 `colors.overlay1` 换成 `colors.surfaceSoft`。
+  - 列表与条目间距统一为 `space.sm`，比原先的 6/2 更透气。
+
+**验证**
+
+- `npx tsc --noEmit -p apps/mobile/tsconfig.json` 退出码 0；`biome check` 对该文件无告警。
+- 两处调用点（[chat.tsx](../apps/mobile/src/chat.tsx) 最新助手回复下、
+  [channel-chat.tsx](../apps/mobile/src/channel-chat.tsx) 最新成员回复下）共用此组件，自动生效。
+
+**注意事项**
+
+- 圆角取固定 22 而非 `radius.full`：单行时接近半圆，换行变高后退化为普通大圆角矩形，
+  不会出现两端鼓成过大半圆的畸形。
+- 组件仍只在「最新一条回复」下方渲染，触发条件未改。
+
+### 2026-12-30 · K 线周期切换顺序调整
+
+**背景**
+
+- 用户要求把「日K」与「五日」两个周期按钮的先后位置对调。
+
+**处理**
+
+- [candles.ts](../apps/mobile/src/candles.ts)：`CANDLE_PERIODS` 顺序由
+  `timeline / 5d / day / week / month` 改为 `timeline / day / 5d / week / month`。
+  该常量是 [candle-chart.tsx](../apps/mobile/src/candle-chart.tsx) 分段控件的唯一数据源，
+  改一处即全局生效。
+
+**验证**
+
+- `npx tsc --noEmit -p apps/mobile/tsconfig.json` 退出码 0。
+
+**注意事项**
+
+- 默认选中周期 `period` 初始值仍为 `"day"`（[symbol-detail.tsx](../apps/mobile/src/symbol-detail.tsx)），
+  不受展示顺序调整影响。
+
 ### 2026-12-30 · 标的底座改为三列网格（行切片方案）
 
 **背景**

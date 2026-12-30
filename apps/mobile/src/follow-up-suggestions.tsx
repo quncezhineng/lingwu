@@ -14,8 +14,7 @@ import { Pressable, StyleSheet, View } from "react-native";
 import type { LingWuApi } from "./api";
 import { Text } from "./app-text";
 import { useTranslation } from "./i18n";
-import { CornerDownRight } from "./icons";
-import { colors, radius, space } from "./theme";
+import { colors, space, typography } from "./theme";
 import { themed } from "./themed";
 
 /** 一轮对话内容，与服务端 `/api/suggestions` 的入参保持一致。 */
@@ -26,6 +25,9 @@ export interface FollowUpTurn {
 
 /** 只把最近若干轮交给模型，够它理解上下文即可，不必整段对话都发过去。 */
 const MAX_TURNS = 6;
+
+/** 胶囊圆角：单行时接近半圆，换行变高后退化为大圆角矩形（与设计稿一致）。 */
+const PILL_RADIUS = 22;
 
 /** 依据最近几轮内容算一个签名，内容没变就不重复请求（避免每次渲染都打一次模型）。 */
 function turnsSignature(turns: readonly FollowUpTurn[]): string {
@@ -92,9 +94,6 @@ export function FollowUpSuggestions({
           onPress={() => onPick(text)}
           style={({ pressed }) => [styles.row, pressed && styles.rowPressed]}
         >
-          <View style={styles.icon}>
-            <CornerDownRight size={15} color={colors.link} />
-          </View>
           <Text style={styles.text}>{text}</Text>
         </Pressable>
       ))}
@@ -105,29 +104,26 @@ export function FollowUpSuggestions({
 const styles = themed(() =>
   StyleSheet.create({
     list: {
-      marginTop: space.compact,
-      gap: space.hairline,
+      marginTop: space.sm,
+      gap: space.sm,
+      // 胶囊按文字宽度收窄、左对齐堆叠，而不是撑满整行。
+      alignItems: "flex-start",
     },
     row: {
-      flexDirection: "row",
-      alignItems: "flex-start",
-      gap: space.compact,
-      paddingVertical: space.xxs,
-      paddingHorizontal: space.xxs,
-      borderRadius: radius.control,
+      maxWidth: "100%",
+      paddingVertical: space.sm,
+      paddingHorizontal: space.md,
+      borderRadius: PILL_RADIUS,
+      borderWidth: 1,
+      borderColor: colors.line,
+      backgroundColor: colors.paper,
     },
     rowPressed: {
-      backgroundColor: colors.overlay1,
-    },
-    icon: {
-      // 与文字首行基线对齐：图标 15px、正文行高 25px，向上留一点即可。
-      paddingTop: 3,
+      backgroundColor: colors.surfaceSoft,
     },
     text: {
-      flex: 1,
-      fontSize: 15,
-      lineHeight: 25,
-      color: colors.link,
+      ...typography.body,
+      color: colors.text,
     },
   }),
 );
