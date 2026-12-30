@@ -108,6 +108,7 @@ const subscription = {
   "subscription.topupTitle": "Top-up packs",
   "subscription.buy": "Buy",
   "subscription.topupCredits": "{count} credits",
+  "subscription.topupValidity": "Valid for 1 year from purchase",
 
   // —— 邀请好友 ——
   "subscription.inviteRow": "Invite friends",

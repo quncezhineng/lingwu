@@ -1,5 +1,9 @@
 import { randomUUID } from "node:crypto";
-import type { AgentTask, RunEvent } from "../../../../packages/domain/src/agent.ts";
+import {
+  type AgentTask,
+  type RunEvent,
+  TASK_MAX_REENTRIES,
+} from "../../../../packages/domain/src/agent.ts";
 import type { Store } from "../db.ts";
 import { backgroundFailure } from "../log.ts";
 
@@ -29,6 +33,7 @@ type TaskQueueEntry = Pick<
   | "attempts"
   | "threadId"
   | "assignedAgent"
+  | "deadlineAt"
 >;
 const QUEUE_FIELDS: (keyof TaskQueueEntry)[] = [
   "id",
@@ -42,6 +47,7 @@ const QUEUE_FIELDS: (keyof TaskQueueEntry)[] = [
   "attempts",
   "threadId",
   "assignedAgent",
+  "deadlineAt",
 ];
 
 /** One execution identity per Agent; legacy unassigned tasks retain global FIFO behavior. */
@@ -159,6 +165,33 @@ export class TaskWorker {
             (t.status === "running" && Date.parse(t.leaseUntil ?? "") <= this.now()) ||
             t.status === "waiting_approval"),
       );
+      // 任务级超时（P0-2）：running 且 deadlineAt 已过的任务直接判 failed，
+      // 释放执行位与租约，不再无限占用；排队期间不计时。
+      for (const record of records) {
+        const t = record.value;
+        if (t.status !== "running" || !t.deadlineAt) continue;
+        if (Date.parse(t.deadlineAt) > this.now()) continue;
+        const latest = await this.db.get<AgentTask>(record.owner, "tasks", t.id);
+        if (latest?.status !== "running") continue;
+        await this.db.compareAndSwap(
+          record.owner,
+          "tasks",
+          t.id,
+          { leaseId: latest.leaseId, status: "running" },
+          {
+            status: "failed",
+            error: "Task timed out",
+            leaseId: null,
+            leaseUntil: null,
+            updatedAt: new Date(this.now()).toISOString(),
+          },
+        );
+        await this.db
+          .appendEvent(record.owner, "task", t.id, "task_failed", {
+            error: "Task timed out",
+          })
+          .catch((error) => backgroundFailure("append task timeout event", error));
+      }
       const eligible = [];
       const eligibleAgentKeys = new Set(this.activeAgentKeys);
       for (const record of due) {
@@ -235,6 +268,32 @@ export class TaskWorker {
       attempts: previous.attempts + 1,
     });
     if (!task) return;
+    // 最大重入队保护（P0-2）：任务反复「执行 → 中断 → 重入队」超过上限时直接判失败，
+    // 避免同一任务无限重入队占用调度位。计数用 state.reentryCount（仅重入队分支递增），
+    // 与 attempts 解耦——monitor 的 scheduled 周期循环会无限累积 attempts，但不会触发此分支。
+    if (
+      previous.status === "queued" &&
+      Number(task.state.reentryCount ?? 0) >= TASK_MAX_REENTRIES
+    ) {
+      const detail = `Task exceeded ${TASK_MAX_REENTRIES} re-entry attempts`;
+      await this.db.compareAndSwap(
+        owner,
+        "tasks",
+        task.id,
+        { leaseId, status: "running" },
+        {
+          status: "failed",
+          error: detail,
+          leaseId: null,
+          leaseUntil: null,
+          updatedAt: new Date(this.now()).toISOString(),
+        },
+      );
+      await this.db
+        .appendEvent(owner, "task", task.id, "task_failed", { error: detail })
+        .catch((error) => backgroundFailure("append task reentry event", error));
+      return;
+    }
     // 事件日志埋点（P0）：任务的生命周期以追加式事件落库，供审计与「读投影」重放。
     // 事件是旁路记录，写入失败只记日志，绝不拖垮或中断任务的正常执行。
     const appendEvent = async (eventType: string, payload: Record<string, unknown>) => {
@@ -330,12 +389,19 @@ export class TaskWorker {
         await appendEvent("task_re_enqueued", {
           reason: controller.signal.aborted ? "aborted" : "lease lost",
         });
+        // 重入队次数（独立于 attempts）：每降级回 queued 一次递增一次，供最大重入队保护使用。
+        const reentryCount = Number(task.state.reentryCount ?? 0) + 1;
         await this.db.compareAndSwap(
           owner,
           "tasks",
           taskId,
           { leaseId, status: "running" },
-          { status: "queued", leaseId: null, leaseUntil: null },
+          {
+            status: "queued",
+            leaseId: null,
+            leaseUntil: null,
+            state: { ...task.state, reentryCount },
+          },
         );
       } else {
         const detail = error instanceof Error ? error.message : "Task execution failed";

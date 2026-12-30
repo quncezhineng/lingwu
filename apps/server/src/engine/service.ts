@@ -21,6 +21,7 @@ import {
   type Monitor,
   monitorInputSchema,
   type RunEvent,
+  TASK_DEFAULT_TIMEOUT_MS,
 } from "../../../../packages/domain/src/agent.ts";
 import type { AgentActionLogEntry } from "../../../../packages/domain/src/audit.ts";
 import { goalsEnabled } from "../../../../packages/domain/src/features.ts";
@@ -718,6 +719,16 @@ export class AgentService {
       updatedAt: date(),
       // FIFO 入队时间（不可变）：暂停/恢复不修改它，恢复后的任务仍守原队列位置。
       enqueuedAt: date(),
+      // 任务级超时：显式传入优先，否则按 kind 默认兜底（见 TASK_DEFAULT_TIMEOUT_MS）。
+      // monitor 是周期性任务，不设任务级 deadline（其 scheduled 循环由规则自身状态机驱动）。
+      // 排队期间不计时，worker 只在 running 且已过期时判超时。
+      ...(input.deadlineAt || TASK_DEFAULT_TIMEOUT_MS[input.kind]
+        ? {
+            deadlineAt:
+              input.deadlineAt ??
+              new Date(Date.now() + (TASK_DEFAULT_TIMEOUT_MS[input.kind] ?? 0)).toISOString(),
+          }
+        : {}),
       attempts: 0,
       leaseId: null,
       leaseUntil: null,

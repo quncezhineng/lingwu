@@ -77,7 +77,7 @@ import {
 } from "./quotes";
 import { useSidebarCollapsed } from "./sidebar-state";
 import { localizedSymbolName } from "./symbol-names";
-import { breakpoints, layout, space } from "./theme";
+import { breakpoints, layout, radius, space } from "./theme";
 import { themed } from "./themed";
 import {
   Button,
@@ -911,6 +911,7 @@ function FilterSearch({ value, onChange }: { value: string; onChange: (next: str
   const { t } = useTranslation();
   const [focused, setFocused] = useState(false);
   return (
+    // 与筛选标签同形的胶囊输入框：同一高度、同一圆角、同一描边语言，避免两种控件打架。
     <View
       style={[
         s.row,
@@ -918,11 +919,11 @@ function FilterSearch({ value, onChange }: { value: string; onChange: (next: str
           gap: 8,
           borderWidth: 1,
           borderColor: focused ? colors.primary : colors.line,
-          borderRadius: 10,
-          paddingHorizontal: 12,
+          borderRadius: radius.full,
+          paddingHorizontal: 14,
           minHeight: 44,
-          backgroundColor: colors.paper,
-          minWidth: 240,
+          backgroundColor: focused ? colors.paper : colors.surface,
+          minWidth: 260,
         },
       ]}
     >
@@ -1139,17 +1140,7 @@ function SegmentedTabs({
 }) {
   const { t } = useTranslation();
   return (
-    <View
-      style={[
-        s.row,
-        {
-          gap: 24,
-          borderBottomWidth: 1,
-          borderBottomColor: colors.line,
-          flexWrap: "wrap",
-        },
-      ]}
-    >
+    <View style={[s.row, { gap: 8, flexWrap: "wrap" }]}>
       {MARKET_FILTERS.map((filter) => {
         const selected = filter.id === active;
         const count = counts[filter.id] ?? 0;
@@ -1159,28 +1150,30 @@ function SegmentedTabs({
             accessibilityRole="tab"
             accessibilityState={{ selected }}
             onPress={() => onChange(filter.id)}
-            style={({ pressed }) => [
-              s.row,
-              {
-                gap: 6,
-                paddingHorizontal: 1,
-                minHeight: 44,
-                borderBottomWidth: 2,
-                borderBottomColor: selected ? colors.primary : "transparent",
-                opacity: pressed ? 0.75 : 1,
-              },
-            ]}
+            // 胶囊切换器：与「组合」页的分段控件同一套语言（选中 = 浅蓝底 + 蓝边）。
+            style={({ pressed }) => ({
+              minHeight: 44,
+              paddingHorizontal: 14,
+              flexDirection: "row",
+              alignItems: "center",
+              gap: 6,
+              borderRadius: radius.full,
+              borderWidth: 1,
+              borderColor: selected ? colors.primary : colors.line,
+              backgroundColor: selected ? colors.sky : colors.paper,
+              opacity: pressed ? 0.75 : 1,
+            })}
           >
             <Text
               style={{
-                fontSize: 12,
-                fontWeight: "600",
-                color: selected ? colors.primaryStrong : colors.muted,
+                fontSize: 13,
+                fontWeight: selected ? "600" : "500",
+                color: selected ? colors.primaryStrong : colors.text,
               }}
             >
               {t(filter.labelKey)}
             </Text>
-            <Text style={{ fontSize: 10, color: selected ? colors.primary : colors.faint }}>
+            <Text style={{ fontSize: 11, color: selected ? colors.primary : colors.faint }}>
               {count}
             </Text>
           </Pressable>
@@ -1714,17 +1707,17 @@ export function WatchlistScreen({
       <View
         style={{
           flexDirection: width >= 760 ? "row" : "column",
-          alignItems: width >= 760 ? "flex-end" : "stretch",
+          // 两端都是同高的胶囊，居中对齐即可；窄屏堆叠时标签在上、搜索在下。
+          alignItems: width >= 760 ? "center" : "stretch",
           justifyContent: "space-between",
           gap: 12,
-          // 下间距放在外层，避免搜索框的内边距让它悬浮，导致与 tab 栏下框线不对齐。
           marginBottom: 12,
         }}
       >
         <View style={{ flex: 1, minWidth: 0 }}>
           <SegmentedTabs counts={counts} active={marketFilter} onChange={setMarketFilter} />
         </View>
-        <View style={{ width: width >= 760 ? 280 : "100%" }}>
+        <View style={{ width: width >= 760 ? 360 : "100%" }}>
           <FilterSearch value={filterQuery} onChange={setFilterQuery} />
         </View>
       </View>

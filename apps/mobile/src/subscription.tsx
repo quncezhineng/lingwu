@@ -875,6 +875,8 @@ export function SubscriptionSheet() {
                   <Text style={[s.metric, s.text, { fontWeight: "600" }]}>
                     {formatMoney(topup.priceFen)}
                   </Text>
+                  {/* 加量包积分自购买起 1 年有效（服务端 TOPUP_DAYS=365） */}
+                  <Text style={s.small}>{t("subscription.topupValidity")}</Text>
                   <Button
                     size="sm"
                     disabled={busy !== ""}

@@ -5,6 +5,64 @@
 
 ## 变更记录
 
+### 2026-12-31 · 自选页筛选区改为胶囊切换器
+
+**背景**
+
+- 「自选与组合」页顶部一行里，左侧是下划线式标签（全部 / A股 / 港股 / 美股 / 基金），
+  右侧是带边框圆角搜索框。两者视觉语言不同（一个靠下划线、一个靠方框），
+  且下划线只在标签宽度内延伸，与外框搜索框并排时显得割裂，用户反馈「有点突兀」。
+
+**处理**
+
+- [watchlist.tsx](../apps/mobile/src/watchlist.tsx)：
+  - `SegmentedTabs`：删掉整条 `borderBottomWidth 1` 底框线与选中项 2px 下划线，
+    改为**胶囊切换器**——`borderRadius radius.full` + 1px 描边，
+    选中态 `colors.sky` 底 + `colors.primary` 边 + `primaryStrong` 文字，
+    未选中 `colors.paper` 底 + `colors.line` 边 + `colors.text` 文字；
+    文字 12→13，计数 10→11，标签间距 24→8。与「组合」页 `SegmentedChips` 同一套语言。
+  - `FilterSearch`：圆角 10→`radius.full`、内距 12→14，未聚焦时底色用 `colors.surface`
+    做「凹陷」感、聚焦后转 `colors.paper` + 蓝边，与选中标签呼应；`minWidth` 240→220。
+  - 外层那行的 `alignItems` 由 `flex-end` 改 `center`：两端已是同高胶囊，
+    不再需要为下划线对齐留出旧注释里说的余量。
+- 「添加自选」弹窗（同一页的 `Sheet`）复用这两个组件，自动同步为新样式。
+
+**验证**
+
+- `npx tsc --noEmit -p apps/mobile/tsconfig.json` 退出码 0；`biome check` 对该文件无告警。
+
+**注意事项**
+
+- 胶囊高度维持 44（移动端触控下限），与搜索框同高，因此两行在多宽窗口下都能对齐。
+- 窄屏（<760）仍是上下堆叠：标签在上、搜索框在下，只是形状统一了。
+
+### 2026-12-31 · 加量包卡片补上积分有效期说明
+
+**背景**
+
+- 套餐订阅页的加量包卡片只有「{N} 积分 / ¥价格 / 购买」三行，用户看不出这批积分能留多久。
+- 服务端规则为 `TOPUP_DAYS = 365`（见 [credits.ts](../apps/server/src/credits.ts) 的
+  `LOT_EXPIRY_DAYS`），即加量包积分自购买起 1 年有效，但前端未展示。
+
+**处理**
+
+- [subscription.tsx](../apps/mobile/src/subscription.tsx)：在价格与「购买」按钮之间插入一行
+  说明小字 `t("subscription.topupValidity")`，复用 `s.small`（caption 11px / `colors.muted`），
+  与卡片其余次要信息同一字阶，不额外增加卡片高度档位。
+- 新增文案 key `subscription.topupValidity`：中文「自购买起 1 年有效」，
+  英文「Valid for 1 year from purchase」（[zh-Hans](../apps/mobile/src/i18n/locales/zh-Hans/subscription.ts)、
+  [en](../apps/mobile/src/i18n/locales/en/subscription.ts) 同步）。
+
+**验证**
+
+- `npx tsc --noEmit -p apps/mobile/tsconfig.json` 退出码 0；`biome check` 对三个改动文件无告警。
+
+**注意事项**
+
+- 文案用「自购买起 1 年」而非具体日期：每张卡在购买前没有起始时间，展示绝对日期会误导；
+  购买后实际到期日由批次 `expiresAt` 在「积分管理」页逐批展示。
+- 若后续 `TOPUP_DAYS` 调整，需同步改这条文案（当前为硬编码的展示口径）。
+
 ### 2026-12-31 · 修复本地部署 CopilotKit 传输模式不匹配（single-route 信封打到 multi-route 运行时）
 
 **背景**

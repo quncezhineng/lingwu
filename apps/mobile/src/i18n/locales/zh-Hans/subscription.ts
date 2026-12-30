@@ -104,6 +104,7 @@ const subscription = {
   "subscription.topupTitle": "加量包",
   "subscription.buy": "购买",
   "subscription.topupCredits": "{count} 积分",
+  "subscription.topupValidity": "自购买起 1 年有效",
 
   // —— 邀请好友 ——
   "subscription.inviteRow": "邀请好友",

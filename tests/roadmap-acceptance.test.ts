@@ -48,11 +48,38 @@ test.skip("P0-1 线程消息可跨设备/跨进程回放（重放顺序与原文
  *       apps/server/src/engine/orchestrator.ts（质检重做分支）
  * ==========================================================================*/
 
-test.skip("P0-2 超时任务自动转为终态，不再被 worker 拾取", async () => {
-  // TODO(实现): AgentTask 增加 deadlineAt；worker tick 里对 running 且
-  // deadlineAt 已过的任务置 failed（含超时原因），并清理租约。
-  //   const due = records.filter(t => t.status === "running" && Date.parse(t.deadlineAt) <= now)
-  assert.fail("待实现：AgentTask 尚无 deadlineAt 字段与超时终态逻辑。");
+test("P0-2 超时任务自动转为终态，不再被 worker 拾取", async () => {
+  // 已实现（见 tests/task-timeout.test.ts 的完整行为覆盖）。
+  // 这里做一条端到端冒烟：running 且 deadlineAt 已过的任务被置 failed。
+  const db = await createStore();
+  const { TaskWorker } = await import("../apps/server/src/engine/worker.ts");
+  await db.put("owner", "tasks", {
+    id: "timed-out",
+    title: "timed-out",
+    prompt: "timed-out",
+    kind: "agent",
+    status: "running",
+    plan: [],
+    evidence: [],
+    input: {},
+    state: {},
+    createdAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+    enqueuedAt: new Date().toISOString(),
+    attempts: 0,
+    leaseId: "stale",
+    leaseUntil: new Date(Date.now() + 60_000).toISOString(),
+    deadlineAt: new Date(Date.now() - 10_000).toISOString(),
+    artifactIds: [],
+  });
+  const worker = new TaskWorker(db, async () => ({ status: "succeeded" }), {
+    pollMs: 10_000,
+    now: () => Date.now(),
+  });
+  await worker.tick();
+  const settled = await db.get("owner", "tasks", "timed-out");
+  assert.equal(settled?.status, "failed", "超时任务应被置 failed");
+  assert.match(settled?.error ?? "", /timed out/i);
 });
 
 test.skip("P0-2 同一任务不会被两个 worker 同时执行", async () => {
@@ -60,6 +87,46 @@ test.skip("P0-2 同一任务不会被两个 worker 同时执行", async () => {
   // 并发测试：两个 worker 同时 tick，断言该任务只被 claim 一次（events 里
   // task_claimed 恰好一条、attempts 只 +1）。
   assert.fail("待实现：跨 worker 并发领取的回归测试尚未编写。");
+});
+
+test("P0-2 重入队次数超限的任务被直接判失败，不再无限重试", async () => {
+  // 已实现（见 tests/task-timeout.test.ts 的完整行为覆盖）。这里做一条冒烟：
+  // queued 且 state.reentryCount 达上限的任务，领取后直接 failed 而非再次执行。
+  const db = await createStore();
+  const { TaskWorker } = await import("../apps/server/src/engine/worker.ts");
+  const { TASK_MAX_REENTRIES } = await import("../packages/domain/src/agent.ts");
+  await db.put("owner", "tasks", {
+    id: "reentry-exhausted",
+    title: "reentry-exhausted",
+    prompt: "reentry-exhausted",
+    kind: "agent",
+    status: "queued",
+    plan: [],
+    evidence: [],
+    input: {},
+    state: { reentryCount: TASK_MAX_REENTRIES },
+    createdAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+    enqueuedAt: new Date().toISOString(),
+    attempts: 0,
+    leaseId: null,
+    leaseUntil: null,
+    artifactIds: [],
+  });
+  const started: string[] = [];
+  const worker = new TaskWorker(
+    db,
+    async (_owner, value) => {
+      started.push(value.id);
+      return { status: "succeeded" };
+    },
+    { pollMs: 10_000, now: () => Date.now() },
+  );
+  await worker.tick();
+  const settled = await db.get("owner", "tasks", "reentry-exhausted");
+  assert.equal(settled?.status, "failed", "重入队超限任务应被置 failed");
+  assert.match(settled?.error ?? "", /re-entry/i);
+  assert.deepEqual(started, [], "超限任务不应再被执行");
 });
 
 test.skip("P0-2 质检不达标的节点被派回原 Agent 重做，而非 skipped", async () => {

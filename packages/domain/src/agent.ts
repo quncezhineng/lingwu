@@ -14,6 +14,37 @@ export type TaskStatus =
   | "succeeded"
   | "failed"
   | "cancelled";
+
+/**
+ * 任务级默认超时（毫秒）。AgentTask.deadlineAt 为空时按 kind 兜底。
+ * 只对「一次领取 → 执行 → 结束」的一次性任务启用：
+ * - 研究/文档/简报等重活给 30 分钟；
+ * - agent / finance / plan 等常规任务给 15 分钟。
+ * monitor 不在此表内：它是周期性任务，靠 nextRunAt + 自有状态机循环，
+ * 任务级 deadline 会误杀其 scheduled 循环（见 monitor-recovery 回归）。
+ * 只有正在 running 且已过期的任务才会被 worker 判超时置 failed；
+ * 排队（queued/scheduled）期间不计时，deadline 从首次 claim 起算。
+ */
+export const TASK_DEFAULT_TIMEOUT_MS: Readonly<Partial<Record<AgentTask["kind"], number>>> = {
+  market_briefing: 30 * 60_000,
+  research: 30 * 60_000,
+  document: 30 * 60_000,
+  finance: 15 * 60_000,
+  plan: 15 * 60_000,
+  agent: 15 * 60_000,
+};
+
+/**
+ * 任务因「租约丢失 / 进程中断」被重新入队的最大次数。
+ *
+ * 超过后 worker 直接判失败，避免同一任务无限「执行 → 中断 → 重入队」占用调度位。
+ *
+ * 注意：此计数存放在 `AgentTask.state.reentryCount`，与 `attempts` 字段**解耦**——
+ * `attempts` 会被 monitor 等周期性任务的 `scheduled` 循环天然累积（每次 claim +1），
+ * 语义是「执行次数」而非「失败重试次数」，不能用于重试上限判定（见 monitor-recovery 回归）。
+ * 只有 worker 在 `catch` 分支真正把 running 任务降级回 `queued` 时才递增 `reentryCount`。
+ */
+export const TASK_MAX_REENTRIES = 3;
 export interface Evidence {
   id: string;
   kind: "mail" | "file" | "web" | "user";
@@ -49,6 +80,9 @@ export interface AgentTask {
   nextRunAt?: string;
   leaseId?: string | null;
   leaseUntil?: string | null;
+  /** 任务级超时（ISO 字符串）。Worker 对 running 且已过期的任务直接置 failed，
+   *  不再无限占用执行位；空值表示不启用超时（如旧数据、人工复核任务）。 */
+  deadlineAt?: string | null;
   attempts: number;
   actionId?: string | null;
   result?: string;
@@ -256,6 +290,8 @@ export const createTaskSchema = z.object({
   goalId: z.string().optional(),
   milestoneId: z.string().min(1).max(200).optional(),
   input: z.record(z.string(), z.unknown()).default({}),
+  /** 任务级超时（ISO 字符串）。缺省按 kind 的默认超时兜底，见 TASK_DEFAULT_TIMEOUT_MS。 */
+  deadlineAt: z.string().optional(),
   /** 多 Agent 编排：子任务归属。 */
   orchestrationId: z.string().optional(),
   parentTaskId: z.string().optional(),
