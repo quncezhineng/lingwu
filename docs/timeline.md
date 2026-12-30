@@ -5,6 +5,40 @@
 
 ## 变更记录
 
+### 2026-12-30 · 修复 CI typecheck（@types/react 双版本导致泛型坍缩）
+
+**背景**
+
+- 上一个提交（`c4b590b`）推送后，`main` 的 `quality` 作业仍卡在 `pnpm typecheck`：CI 全新安装下 [chat.tsx](../apps/mobile/src/chat.tsx) 报 75 条、[PdfReader.native.tsx](../apps/mobile/src/PdfReader.native.tsx) 报 2 条 TS2339，而本机 `pnpm typecheck` 全绿，属「CI 独有」失败。
+
+**根因**
+
+- 仓库同时存在两个 `@types/react`：`18.3.33`（由 `apps/miniprogram` 的 Taro 链 `@tarojs/*` 的 optionalDependencies 引入）与 `19.1.17`（`apps/mobile`）。
+- CI 全新安装时 pnpm 把 **18.3.33** 提升到 `.pnpm/node_modules`；又因 [.npmrc](../.npmrc) 设了 `auto-install-peers=false`，`@copilotkit/react-native` 的 `.d.mts` 内部 `import react` 解析失败后**回退到被提升的 18.3.33**，而 app 自身走 19.1.17 → 两个 React 类型身份冲突。
+- 叠加 `skipLibCheck: true` 静默吞掉声明文件内部的解析失败，最终 `useRenderTool<T>` 的泛型坍缩为 `{}`、`React.ComponentRef<typeof Pdf>` 坍缩为 `never`。
+
+**定位方法**
+
+- 用 `git clone --local` 在 `/tmp` 建干净副本 + `pnpm install --frozen-lockfile`，稳定复现与 CI 完全一致的报错。
+- `tsc --traceResolution` 显示：CI 侧 `@copilotkit/*.d.mts` 解析 `react` 回退到 `.pnpm/node_modules/@types/react@18.3.33`，app 侧解析到 `19.1.17`。
+
+**处理**
+
+- [pnpm-workspace.yaml](../pnpm-workspace.yaml)：`overrides` 新增 `"@types/react": "~19.1.0"`（pnpm 11 中 overrides 的新位置），统一全仓版本、消除提升歧义。
+- [apps/miniprogram/package.json](../apps/miniprogram/package.json)：devDependency `@types/react` 由 `^18.3.0` 同步为 `^19.1.0`，避免清单与解析版本相互矛盾。
+- `pnpm-lock.yaml` 重新生成（99 行变更，均为版本 / peer 规格改写）。
+
+**验证**
+
+- 沙箱（= CI 复刻环境）：提升版本由 18.3.33 → 19.1.17；`pnpm --dir apps/mobile typecheck`、`pnpm typecheck`、`pnpm --dir apps/miniprogram typecheck`、`pnpm --dir apps/worker typecheck`、`expo export --platform web` 全部退出码 0。
+- 真实仓库：`pnpm typecheck` 退出码 0。
+- CI：run `52758700097`（`main`）与 `52758692313`（`multi-agnet`）均 **success**，`quality` 的 6 步全绿，`platform`(web/ios/android) / `browser` / `browser-container` / `computer-container` 亦全绿；Render Auto Deploy 成功。
+
+**注意事项**
+
+- 曾尝试「在 `apps/mobile/tsconfig.json` 的 `paths` 里把 `react` 固定到 `@types/react`」，**被否决**：Expo/Metro 会读取 `tsconfig.paths` 做运行时别名，导致 `expo export` 试图把纯类型包当运行时模块打包而失败（实测退出码 1）。
+- 本次仅调整类型解析层（types-only），不触碰任何运行时依赖版本；`apps/miniprogram` 运行时仍为 `react ^18.3.1`，仅类型统一到 19，其 `typecheck` 已实测通过。
+
 ### 2026-12-30 · CI 质量门禁修复（Biome 首次全绿 + 既有类型错误清零）
 
 **背景**
