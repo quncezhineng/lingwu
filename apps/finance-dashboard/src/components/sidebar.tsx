@@ -2,15 +2,15 @@ import {
   ChevronDown,
   FileBarChart2,
   LayoutDashboard,
-  PiggyBank,
+  type LucideIcon,
   PieChart,
+  PiggyBank,
   ReceiptText,
   RefreshCw,
   Settings2,
   Tags,
   TrendingUp,
   Wallet,
-  type LucideIcon,
 } from "lucide-react";
 import { useState } from "react";
 import { cn } from "../lib/utils";
@@ -65,13 +65,7 @@ const GROUPS: NavGroup[] = [
 
 const ICON_PROPS = { size: 16, strokeWidth: 1.75 } as const;
 
-export function Sidebar({
-  active,
-  onSelect,
-}: {
-  active: string;
-  onSelect: (id: string) => void;
-}) {
+export function Sidebar({ active, onSelect }: { active: string; onSelect: (id: string) => void }) {
   const [open, setOpen] = useState<Record<string, boolean>>(() =>
     Object.fromEntries(GROUPS.map((group) => [group.id, group.defaultOpen])),
   );
@@ -131,7 +125,10 @@ export function Sidebar({
                     >
                       <Icon
                         {...ICON_PROPS}
-                        className={cn("shrink-0", selected ? "text-primary" : "text-muted-foreground")}
+                        className={cn(
+                          "shrink-0",
+                          selected ? "text-primary" : "text-muted-foreground",
+                        )}
                       />
                       <span>{item.label}</span>
                     </button>

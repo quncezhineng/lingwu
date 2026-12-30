@@ -398,7 +398,8 @@ export class ConversationStream {
       void this.flush(state);
     }, this.options.flushMs ?? DEFAULT_FLUSH_MS);
     // Keep a long-lived server process able to exit in tests and on shutdown.
-    state.flushTimer.unref?.();
+    // 类型断言：DOM lib 把全局 setTimeout 的返回推断为 number，Node 运行时实为带 unref 的 Timeout。
+    (state.flushTimer as unknown as { unref?: () => void }).unref?.();
   }
 
   /**

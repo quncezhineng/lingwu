@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
+import { URL } from "node:url";
 import { type BaseEvent, EventType } from "@ag-ui/core";
 import { from, lastValueFrom, toArray } from "rxjs";
 import { coalesceTextChunks } from "../apps/server/src/engine/coalesce-text.ts";

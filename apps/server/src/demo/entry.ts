@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, URL } from "node:url";
 import { intelligenceKeyRequiredMessage, required } from "../config.ts";
 import { createStore } from "../db.ts";
 import { createDemoModel, demoModel } from "./model.ts";
@@ -116,10 +116,11 @@ const stop = () => {
   stopping = true;
   api.kill("SIGTERM");
   browser?.kill("SIGTERM");
+  // 类型断言：全局 setTimeout 在 DOM lib 下被推断为 number，但 Node 运行时实际返回 Timeout。
   const deadline = setTimeout(() => {
     api.kill("SIGKILL");
     browser?.kill("SIGKILL");
-  }, 10_000);
+  }, 10_000) as unknown as NodeJS.Timeout;
   deadline.unref();
 };
 process.on("SIGINT", stop);

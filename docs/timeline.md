@@ -5,6 +5,36 @@
 
 ## 变更记录
 
+### 2026-12-30 · CI 质量门禁修复（Biome 首次全绿 + 既有类型错误清零）
+
+**背景**
+
+- GitHub Actions 的 `quality` 作业长期红灯（近期 100 次运行中 42 次失败），首个卡点是 `pnpm lint`（Biome 报 22 error / 4 warning），其后的 `pnpm typecheck` 还有 12 个 `tsc` 报错。两者全部落在既有文件上，属历史技术债（本次改动前后的错误数量一致，已用 `git stash` 对比确认）。
+
+**处理**
+
+- Lint（Biome）：
+  - [biome.json](../biome.json) 新增 `"css": { "parser": { "tailwindDirectives": true } }`，修掉 `apps/finance-dashboard/src/index.css` 里 Tailwind 指令的 parse 错误（22 个 error 中有 2 个来源于此）。
+  - `npx biome check --write .` 自动修好 import 排序 / `useImportType` / 格式化，涉及 `apps/finance-dashboard/src/{App.tsx,components/sidebar.tsx,components/ui/{badge,button,card}.tsx,lib/utils.ts}`、`apps/mobile/src/{market.ts,quotes.ts,screens.tsx,watchlist.tsx}`、`apps/server/src/engine/market-routes.ts`、`packages/integrations/src/market-data.ts`。
+  - 手动修复：`noNonNullAssertion`（[main.tsx](../apps/finance-dashboard/src/main.tsx) 改为显式判空并抛错）、`useSemanticElements`（[bills-table.tsx](../apps/finance-dashboard/src/components/bills-table.tsx) 的 `div[role=list/listitem]` 改成 `ul` / `li`）、`noArrayIndexKey`（[dot-viz.tsx](../apps/finance-dashboard/src/components/dot-viz.tsx) 2 处、[briefing-card.tsx](../apps/mobile/src/briefing-card.tsx) 1 处，用 `// biome-ignore` 抑制并写明理由；注意该注释必须紧贴在 `key` 属性行的上一行，放在 JSX 元素行前会被判为 `suppressions/unused`）。
+- Typecheck（`tsc`）：
+  - `new URL(...)` 的全局 `URL` 与 `node:fs` 期望的 `URL` 不兼容：在 [browser-fixture-runner.test.ts](../tests/browser-fixture-runner.test.ts)、[coalesce-text.test.ts](../tests/coalesce-text.test.ts)、[supabase-shares-migration.test.ts](../tests/supabase-shares-migration.test.ts)、[conversation-stream-persistence.test.ts](../tests/conversation-stream-persistence.test.ts)、[channel-chat.test.ts](../tests/channel-chat.test.ts) 与 [entry.ts](../apps/server/src/demo/entry.ts) 改为从 `node:url` 显式 `import { URL }`。
+  - `setTimeout` / `setInterval` 的 `.unref()` 被推断为 `number` 上不存在的属性：在 [entry.ts](../apps/server/src/demo/entry.ts)、[stream-routes.ts](../apps/server/src/engine/stream-routes.ts)、[stream.ts](../apps/server/src/engine/stream.ts)、[browser.ts](../apps/worker/src/browser.ts) 共 4 处补 `as unknown as`（`NodeJS.Timeout` / `{ unref?: () => void }`）断言，运行时行为与语义保持不变。
+
+**验证**
+
+- `npx biome check .` / `pnpm lint`：851 个文件，0 error，退出码 0。
+- `pnpm typecheck`（根 `tsc --noEmit` + `apps/mobile` 的 `tsc`）：0 error。
+- `pnpm --dir apps/worker typecheck`：0 error。
+- `pnpm test`：**1784 tests，1774 pass / 0 fail / 10 skipped**。
+- `pnpm build:server`：通过。
+- 至此 `quality` 作业的前 5 步已在本机全部复现为绿。
+
+**注意事项**
+
+- 根 [tsconfig.json](../tsconfig.json) 的 `lib: ["ES2023", "DOM"]` 是这两类报错的共同根因：它会覆盖 `@types/node` 的全局声明，使 `setTimeout` 返回 `number`、全局 `URL` 退化为 DOM 版（`node:timers` / `node:url` 的类型也只是回落到全局，所以「改从 `node:timers` import」并不能解决 `.unref()` 报错）。实测把 `DOM` 从 `lib` 移除会新引出 227 个错误（大量 `document` / `undici` `Request` 等用法），并不可行，因此采用上述定点修复。
+- `quality` 之后的 `platform` / `browser` / `browser-container` / `computer-container` 作业依赖 Expo 导出、Playwright 与 Docker，本次未涉及，仍以各自运行结果为准。
+
 ### 2026-12-30 · 追问建议改为左对齐胶囊样式
 
 **背景**

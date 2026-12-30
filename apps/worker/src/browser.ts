@@ -412,12 +412,13 @@ export async function createBrowserManager(
       throw error;
     }
   }
+  // 类型断言：DOM lib 把全局 setInterval 的返回推断为 number，Node 运行时实为带 unref 的 Timeout。
   const sweeper = setInterval(() => {
     for (const [id, instance] of running)
       if (Date.now() - instance.touched > idleTimeoutMs) {
         void serial(id, () => closeSession(id)).catch(() => {});
       }
-  }, 60_000);
+  }, 60_000) as unknown as NodeJS.Timeout;
   sweeper.unref();
   return {
     list: () => [...sessions.values()],

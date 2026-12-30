@@ -322,8 +322,7 @@ export function formatMarketCap(value: number | undefined, locale: string) {
   if (value === undefined || !Number.isFinite(value) || value <= 0) return undefined;
   const zh = locale.startsWith("zh");
   if (zh) {
-    if (value >= 1_000_000_000_000)
-      return `${(value / 1_000_000_000_000).toFixed(2)}万亿元`;
+    if (value >= 1_000_000_000_000) return `${(value / 1_000_000_000_000).toFixed(2)}万亿元`;
     if (value >= 100_000_000) return `${Math.round(value / 100_000_000)}亿元`;
     return new Intl.NumberFormat(locale).format(value);
   }

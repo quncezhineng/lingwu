@@ -17,9 +17,9 @@ import type { AgentArtifact } from "../../../packages/domain/src/agent";
 import { useAgentWorkspace } from "./agent-workspace";
 import { Text } from "./app-text";
 import {
-  briefingHeadlineIndices,
   briefingEventTime,
   briefingEventTitle,
+  briefingHeadlineIndices,
   briefingInsightView,
   briefingLead,
   briefingRelationDetail,
@@ -268,6 +268,7 @@ function EventsSection({ rows }: { rows: BriefingEvent[] }) {
         const title = briefingEventTitle(row, t);
         return (
           <View
+            // biome-ignore lint/suspicious/noArrayIndexKey: 同类事件可能时间/标题重复，需索引兜底保证 key 唯一
             key={`${time}:${title}:${index}`}
             style={[
               s.row,

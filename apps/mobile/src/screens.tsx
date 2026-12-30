@@ -148,8 +148,7 @@ export function TodayScreen() {
   );
   // ③ 叠加标的底座事件（WK-04）：财报日 / 解禁 / 分红等，同样按日期升序取前几条。
   const marketEvents = useMemo(
-    () =>
-      briefingUpcomingEvents(briefing.briefing?.events ?? [], today, TODAY_FOCUS_EVENT_LIMIT),
+    () => briefingUpcomingEvents(briefing.briefing?.events ?? [], today, TODAY_FOCUS_EVENT_LIMIT),
     [briefing.briefing?.events, today],
   );
   // 只渲染非空分组：没有异动时不出「有异动的标的」，没有待审时不出「待我审批」。

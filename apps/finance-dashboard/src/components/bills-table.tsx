@@ -1,5 +1,5 @@
 import { ArrowUpRight } from "lucide-react";
-import { STATUS_TEXT, type Bill } from "../data";
+import { type Bill, STATUS_TEXT } from "../data";
 import { formatMoney } from "../lib/utils";
 import { StatusBadge } from "./ui/badge";
 import { Button } from "./ui/button";
@@ -16,11 +16,10 @@ export function BillsTable({ bills }: { bills: Bill[] }) {
         </Button>
       </CardHeader>
       <CardContent className="pt-3">
-        <div className="flex flex-col" role="list" aria-label="账单列表">
+        <ul className="flex flex-col" aria-label="账单列表">
           {bills.map((bill) => (
-            <div
+            <li
               key={bill.id}
-              role="listitem"
               className="grid grid-cols-[76px_minmax(0,1fr)_52px_104px] items-center gap-3 rounded-md px-2 py-3 transition-colors hover:bg-muted/60"
             >
               <StatusBadge tone={bill.status}>{STATUS_TEXT[bill.status]}</StatusBadge>
@@ -32,9 +31,9 @@ export function BillsTable({ bills }: { bills: Bill[] }) {
               <span className="num text-right text-[13px] font-medium text-foreground">
                 {formatMoney(bill.amount, true)}
               </span>
-            </div>
+            </li>
           ))}
-        </div>
+        </ul>
       </CardContent>
     </Card>
   );

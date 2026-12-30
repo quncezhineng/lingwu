@@ -118,7 +118,8 @@ export function conversationStreamRoutes(
                 // idle-but-healthy stream as a dead connection.
                 send(`: heartbeat ${Date.now()}\n\n`);
               }, heartbeatMs);
-              heartbeat.unref?.();
+              // 类型断言：DOM lib 把全局 setInterval 的返回推断为 number，Node 运行时实为带 unref 的 Timeout。
+              (heartbeat as unknown as { unref?: () => void }).unref?.();
             })
             .catch((error) => {
               backgroundFailure("conversation.stream.attach", error);

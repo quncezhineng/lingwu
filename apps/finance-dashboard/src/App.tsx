@@ -51,9 +51,7 @@ export default function App() {
         <div className="mx-auto w-full max-w-[1120px] px-6 py-12 lg:px-14 xl:px-16">
           {/* 页头：仅靠留白分区，没有通栏分割线 */}
           <header className="flex h-8 items-center justify-between gap-4">
-            <h1 className="text-[20px] font-medium tracking-[-0.02em] text-foreground">
-              {title}
-            </h1>
+            <h1 className="text-[20px] font-medium tracking-[-0.02em] text-foreground">{title}</h1>
             <Button
               variant="outline"
               size="default"

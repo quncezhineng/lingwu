@@ -59,7 +59,13 @@ import {
   type Watchlist,
   type WatchlistSymbol,
 } from "./market";
-import { defaultCurrency, directionOf, formatPercent, formatPrice, formatRatio } from "./market-format";
+import {
+  defaultCurrency,
+  directionOf,
+  formatPercent,
+  formatPrice,
+  formatRatio,
+} from "./market-format";
 import { ModalOverlay } from "./modal-overlay";
 import { type InvestmentNote, loadNotes, useNotesState } from "./notes";
 import { QuoteCard } from "./quote-card";

@@ -36,7 +36,13 @@ export function marketRoutes(service: AgentService): Hono<Env> {
       return c.json({ symbol, period, bars, generated_at: new Date().toISOString() });
     } catch (error) {
       const kind = error instanceof MarketDataError ? error.kind : "provider_error";
-      return c.json({ symbol, period, bars: [], error: kind, generated_at: new Date().toISOString() });
+      return c.json({
+        symbol,
+        period,
+        bars: [],
+        error: kind,
+        generated_at: new Date().toISOString(),
+      });
     }
   });
   return app;

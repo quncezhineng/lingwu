@@ -104,13 +104,7 @@ export interface BriefingSymbolUpdate {
   alert?: AlertKind;
 }
 
-export type BriefingEventKind =
-  | "earnings"
-  | "agm"
-  | "unlock"
-  | "inquiry"
-  | "dividend"
-  | "other";
+export type BriefingEventKind = "earnings" | "agm" | "unlock" | "inquiry" | "dividend" | "other";
 
 /** 底座事件日历条目的客户端形态（WK-04）；`title` 仅旧形态有，新形态按 `kind` 现渲染。 */
 export interface BriefingEvent {

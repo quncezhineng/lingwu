@@ -5,13 +5,16 @@ import { formatMoney } from "../lib/utils";
 export function DotTrend({ trend }: { trend: number[] }) {
   return (
     <div className="flex flex-col items-end gap-2" role="img" aria-label="近 12 个月余额点状走势">
-      <span className="text-[11px] tracking-[0.04em] text-muted-foreground">近 12 个月 · 余额走势</span>
+      <span className="text-[11px] tracking-[0.04em] text-muted-foreground">
+        近 12 个月 · 余额走势
+      </span>
       <div className="grid grid-flow-col grid-rows-5 gap-2" aria-hidden="true">
         {trend.map((level, col) =>
           Array.from({ length: 5 }, (_, row) => {
             const filled = row >= 5 - level;
             return (
               <span
+                // biome-ignore lint/suspicious/noArrayIndexKey: 装饰性固定网格，列/行索引即点位，顺序不变
                 key={`${col}-${row}`}
                 className="h-1.5 w-1.5 rounded-full"
                 style={{
@@ -46,6 +49,7 @@ export function DotDistribution({ categories }: { categories: CategorySlice[] })
             <div className="flex items-center gap-1.5" aria-hidden="true">
               {Array.from({ length: 10 }, (_, index) => (
                 <span
+                  // biome-ignore lint/suspicious/noArrayIndexKey: 装饰性固定长度点位，索引即位置，顺序不变
                   key={index}
                   className="h-1.5 w-1.5 shrink-0 rounded-full"
                   style={{

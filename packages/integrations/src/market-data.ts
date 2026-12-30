@@ -622,8 +622,7 @@ export class YahooFinanceProvider implements MarketDataProvider {
       }
       bars.push(bar);
     }
-    if (bars.length === 0)
-      throw new MarketDataError("not_found", `No history found for ${symbol}`);
+    if (bars.length === 0) throw new MarketDataError("not_found", `No history found for ${symbol}`);
     return bars;
   }
 }
@@ -1385,8 +1384,7 @@ export class MarketDataService {
    * 注意：周/月聚合只对同一来源的日线做首开、最高、最低、末收与量求和，不引入新数据点。
    */
   async getCandles(symbol: string, period: CandlePeriod): Promise<HistoryBar[]> {
-    if (period === "timeline")
-      return this.getIntradayBars(symbol, "1d", "1m");
+    if (period === "timeline") return this.getIntradayBars(symbol, "1d", "1m");
     if (period === "5d") return this.getIntradayBars(symbol, "5d", "5m");
     const daily = await this.getHistory(symbol, period === "day" ? "1y" : "2y");
     if (period === "day") return daily;
