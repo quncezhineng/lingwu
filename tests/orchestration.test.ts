@@ -215,3 +215,60 @@ test("submit_orchestration schema (parentTaskId omitted) parses model DAG output
     }),
   );
 });
+
+test("recover replays terminal children and finishes a plan after missed callbacks", async () => {
+  const db = await createStore();
+  try {
+    const created: string[] = [];
+    let finalized = 0;
+    const svc = new OrchestratorService(db, {
+      createSubtask: async (owner, _plan, node) => {
+        created.push(node.id);
+        await db.put(owner, "tasks", {
+          id: `task-${node.id}`,
+          title: node.title,
+          prompt: node.prompt,
+          kind: "agent",
+          status: "succeeded",
+          plan: [],
+          evidence: [],
+          input: {},
+          state: {},
+          createdAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+          attempts: 1,
+          leaseId: null,
+          leaseUntil: null,
+          artifactIds: [],
+          result: `result-${node.id}`,
+        });
+        return `task-${node.id}`;
+      },
+      finalize: async () => {
+        finalized += 1;
+        return "recovered-summary";
+      },
+      notifyFailed: async () => undefined,
+    });
+    const plan = await svc.plan("owner", planInput());
+    await svc.submit("owner", plan);
+    // 模拟进程在 a/b 已终态、回调尚未推进计划时退出。
+    await svc.recover("owner", plan.id);
+    const unlocked = await db.get<OrchestrationPlan>("owner", "orchestration_plans", plan.id);
+    assert.deepEqual(
+      unlocked?.nodes.filter((node) => node.status === "succeeded").map((node) => node.id),
+      ["a", "b"],
+    );
+    assert.equal(unlocked?.nodes.find((node) => node.id === "c")?.status, "queued");
+
+    // 下一轮维护补偿处理刚刚发现的终态 c，并完成汇总；不会重复创建 a/b。
+    await svc.recover("owner", plan.id);
+    const recovered = await db.get<OrchestrationPlan>("owner", "orchestration_plans", plan.id);
+    assert.equal(recovered?.status, "succeeded");
+    assert.equal(recovered?.result, "recovered-summary");
+    assert.equal(finalized, 1);
+    assert.deepEqual(created, ["a", "b", "c"]);
+  } finally {
+    await db.close();
+  }
+});

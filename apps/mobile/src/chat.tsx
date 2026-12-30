@@ -66,6 +66,7 @@ import {
   UsedCapabilityChips,
   visibleConnectorOptions,
 } from "./capability-picker";
+import { useChannels } from "./channels";
 import {
   displayUserMessage,
   promptWithAttachments,
@@ -385,6 +386,30 @@ export function WorkspaceTools() {
     ),
   });
   useRenderTool({
+    name: "list_agents",
+    description: "Display the existing Agents available for a team",
+    parameters: displayParameters,
+    render: ({ args, result, status }) => (
+      <ToolStep tool="list_agents" args={args} result={result} status={status} />
+    ),
+  });
+  useRenderTool({
+    name: "create_agent",
+    description: "Display and synchronize a newly created Agent",
+    parameters: displayParameters,
+    render: ({ args, result, status }) => (
+      <AgentManagementStep tool="create_agent" args={args} result={result} status={status} />
+    ),
+  });
+  useRenderTool({
+    name: "create_team_channel",
+    description: "Display and synchronize a newly created team channel",
+    parameters: displayParameters,
+    render: ({ args, result, status }) => (
+      <AgentManagementStep tool="create_team_channel" args={args} result={result} status={status} />
+    ),
+  });
+  useRenderTool({
     name: "delegate_task",
     description: "Display delegated work",
     parameters: displayParameters,
@@ -472,6 +497,78 @@ export function WorkspaceTools() {
   });
   return null;
 }
+const agentManagementResultSchema = z.object({
+  created: z.boolean().optional(),
+  error: z.string().optional(),
+  agent: z.object({ name: z.string() }).optional(),
+  channel: z.object({ name: z.string() }).optional(),
+  members: z.array(z.object({ name: z.string() })).optional(),
+});
+
+function parseAgentManagementResult(value: unknown) {
+  if (typeof value !== "string") return agentManagementResultSchema.safeParse(value);
+  try {
+    return agentManagementResultSchema.safeParse(JSON.parse(value));
+  } catch {
+    return agentManagementResultSchema.safeParse(undefined);
+  }
+}
+
+function AgentManagementStep({
+  tool,
+  args,
+  result,
+  status,
+}: {
+  tool: "create_agent" | "create_team_channel";
+  args: Record<string, unknown>;
+  result: unknown;
+  status: ToolStepStatus;
+}) {
+  const { t } = useTranslation();
+  const { notify } = useWorkspace();
+  const { refresh: refreshAgents } = useAgentSpace();
+  const { refresh: refreshChannels } = useChannels();
+  const synchronized = useRef(false);
+  const parsed = parseAgentManagementResult(result);
+
+  useEffect(() => {
+    if (status !== "complete" || synchronized.current) return;
+    const value = parseAgentManagementResult(result);
+    if (!value.success || value.data.error) return;
+    synchronized.current = true;
+    const synchronize = tool === "create_agent" ? refreshAgents : refreshChannels;
+    void synchronize().catch((error: unknown) => {
+      const reason = error instanceof Error ? error.message : String(error);
+      notify(t("tools.agentManageSyncFailed", { reason }));
+    });
+  }, [notify, refreshAgents, refreshChannels, result, status, t, tool]);
+
+  const value = parsed.success ? parsed.data : undefined;
+  const name = value?.agent?.name ?? value?.channel?.name ?? "";
+  const title = value?.error
+    ? t("tools.agentManageFailed")
+    : tool === "create_agent"
+      ? t(value?.created === false ? "tools.agentCreateExisting" : "tools.agentCreateSuccess")
+      : t(value?.created === false ? "tools.teamCreateExisting" : "tools.teamCreateSuccess");
+  const members = value?.members?.map((member) => member.name).join("、");
+
+  return (
+    <ToolStep tool={tool} args={args} result={result} status={status}>
+      {status === "complete" && value ? (
+        <Card style={{ padding: 16, gap: 8 }}>
+          {name ? <Text style={s.heading}>{name}</Text> : null}
+          <Text style={s.muted}>{title}</Text>
+          {members ? (
+            <Text style={s.muted}>{t("tools.agentManageMembers", { members })}</Text>
+          ) : null}
+          {value.error ? <Text style={s.muted}>{value.error}</Text> : null}
+        </Card>
+      ) : null}
+    </ToolStep>
+  );
+}
+
 function DelegateTaskStep({
   args,
   result,

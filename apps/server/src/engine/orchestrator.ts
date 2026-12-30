@@ -42,11 +42,15 @@ export class OrchestratorService {
   ) {}
 
   /** 顶层任务落盘前，先解析意图产出 DAG 计划（由编排者 Agent 调用）。 */
-  async plan(owner: string, input: OrchestrationPlanInput): Promise<OrchestrationPlan> {
+  async plan(
+    owner: string,
+    input: OrchestrationPlanInput,
+    id: string = randomUUID(),
+  ): Promise<OrchestrationPlan> {
     assertAcyclic(input);
     const now = new Date().toISOString();
     const plan: OrchestrationPlan = {
-      id: randomUUID(),
+      id,
       parentTaskId: input.parentTaskId,
       nodes: input.nodes.map((n) => ({
         id: n.id,
@@ -148,6 +152,33 @@ export class OrchestratorService {
 
     if (ready.length > 0) await this.enqueueReady(owner, { ...updated, nodes: withSkips }, ready);
 
+    await this.maybeFinalize(owner, planId);
+  }
+
+  /**
+   * Reconcile a running plan after a worker/process restart. Terminal child tasks are
+   * replayed through the normal dependency transition; ready nodes and finalization are
+   * also retried, covering exits between any two durable writes.
+   */
+  async recover(owner: string, planId: string): Promise<void> {
+    const plan = await this.db.get<OrchestrationPlan>(owner, "orchestration_plans", planId);
+    if (plan?.status !== "running") return;
+    for (const node of plan.nodes) {
+      if (!node.taskId || NODE_TERMINAL.has(node.status)) continue;
+      const task = await this.db.get<{ status: string }>(owner, "tasks", node.taskId);
+      if (task && ["succeeded", "failed", "cancelled"].includes(task.status))
+        await this.onNodeSettled(owner, planId, node.id);
+    }
+    const latest = await this.db.get<OrchestrationPlan>(owner, "orchestration_plans", planId);
+    if (!latest || PLAN_TERMINAL.has(latest.status)) return;
+    const ready = latest.nodes.filter(
+      (node) =>
+        node.status === "pending" &&
+        node.dependsOn.every(
+          (id) => latest.nodes.find((candidate) => candidate.id === id)?.status === "succeeded",
+        ),
+    );
+    if (ready.length) await this.enqueueReady(owner, latest, ready);
     await this.maybeFinalize(owner, planId);
   }
 

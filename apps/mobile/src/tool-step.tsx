@@ -22,6 +22,7 @@ import {
   Send,
   Target,
   Trash2,
+  Users,
   X,
 } from "./icons";
 import { themed } from "./themed";
@@ -48,6 +49,12 @@ const toolIcons: Record<string, IconComponent> = {
   use_desktop: Monitor,
   present_choices: ListChecks,
   delegate_task: Send,
+  list_agents: Bot,
+  create_agent: Bot,
+  create_team_channel: Users,
+  orchestrate_task: Users,
+  submit_orchestration: Users,
+  SendToAgent: Send,
   agent_status: Activity,
   create_goal: Target,
   watch_page: Bell,
@@ -218,6 +225,33 @@ function toolTitle(tool: string, args: ToolArguments, result: unknown, t: Transl
       return title
         ? t("tools.toolStepDelegateTitle", { title: clip(title) })
         : t("tools.toolStepDelegate");
+    }
+    case "list_agents":
+      return t("tools.toolStepListAgents");
+    case "create_agent": {
+      const title = textArgument(args, "name");
+      return title
+        ? t("tools.toolStepCreateAgentTitle", { title: clip(title) })
+        : t("tools.toolStepCreateAgent");
+    }
+    case "create_team_channel": {
+      const title = textArgument(args, "name");
+      return title
+        ? t("tools.toolStepCreateTeamTitle", { title: clip(title) })
+        : t("tools.toolStepCreateTeam");
+    }
+    case "orchestrate_task":
+    case "submit_orchestration": {
+      const title = textArgument(args, "title") || textArgument(args, "prompt");
+      return title
+        ? t("tools.toolStepOrchestrateTitle", { title: clip(title) })
+        : t("tools.toolStepOrchestrate");
+    }
+    case "SendToAgent": {
+      const title = textArgument(args, "title") || textArgument(args, "target");
+      return title
+        ? t("tools.toolStepSendToAgentTitle", { title: clip(title) })
+        : t("tools.toolStepSendToAgent");
     }
     case "agent_status":
       return t("tools.toolStepAgentStatus");

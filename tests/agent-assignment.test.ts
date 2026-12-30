@@ -70,9 +70,9 @@ test("resolveAgentForAssignment matches by template, id, and threadId", async ()
     assert.equal(byId?.threadId, "thread-macro");
     assert.equal(byId?.role, "宏观分析师");
 
-    // 按 threadId 匹配。
+    // 按 threadId 匹配，并返回持久化编排所需的真实 Agent ID。
     const byThreadId = await resolveAgentForAssignment(db, "owner", "thread-researcher");
-    assert.equal("id" in (byThreadId ?? {}), false);
+    assert.equal(byThreadId?.id, "researcher-1");
     assert.equal(byThreadId?.threadId, "thread-researcher");
 
     // 未命中返回 undefined。

@@ -8,7 +8,10 @@ import {
   eventDraftSchema,
   ORCHESTRATION_REQUIRED_MARKER,
 } from "../../../../packages/domain/src/index.ts";
-import { orchestrationPlanInputSchema } from "../../../../packages/domain/src/orchestration.ts";
+import {
+  type OrchestrationPlan,
+  orchestrationPlanInputSchema,
+} from "../../../../packages/domain/src/orchestration.ts";
 import { agentMailInstructions, createAgentMailTools } from "../agent-mail/tools.ts";
 import { agentModelForThread } from "../agent-space.ts";
 import { computerInstructions, computerTools } from "../computer-tools.ts";
@@ -23,6 +26,7 @@ import { CREDITS_EXHAUSTED_TASK_NOTICE, CreditsService } from "../credits.ts";
 import { logPromptReport } from "../log.ts";
 import { searchDescription, searchInputSchema, searchInstructions } from "../search.ts";
 import { recordSkillUsage } from "../usage.ts";
+import { sendToAgentInputSchema } from "./agent-collaboration.ts";
 import { loadPromptContext } from "./agent-context.ts";
 import { agentPersonaGuidance, chatIdentity } from "./agent-persona.ts";
 import {
@@ -134,6 +138,8 @@ export async function executeModelTask(
     await checkpoint();
     return result;
   };
+  const isSubtask = Boolean(initial.orchestrationId);
+  const isAgentReply = initial.input?.origin === "agent_reply";
   const tools: ToolDefinition<z.ZodTypeAny>[] = [
     ...computerTools(service.computer, service.files, owner, `task:${task.id}`, {
       signal: ctx.signal,
@@ -385,27 +391,82 @@ export async function executeModelTask(
         return { complete: true };
       },
     ),
-    tool(
-      "submit_orchestration",
-      "Decompose a broad, multi-dimensional research/investment request into a DAG of specialist sub-tasks, then run them in parallel or sequence. USE THIS whenever the request is a team/collaborative research effort that names multiple expert Agents (a channel roster), or spans several distinct analytical dimensions that call for different expertise — for example a full company research report needing company fundamentals, industry/competitive landscape, financials & valuation, and risk assessment as separate specialist workstreams. Assign each node's agentTemplate to the matching specialist: use the member's id from the supplied roster when one is given, otherwise use one of: general, market, asset, research, earnings, macro, risk, review, custom. Keep each node's prompt a concise execution brief (at most ~2000 characters, no nested sub-plans). Declare dependsOn edges so a summary node waits for its inputs; leaves (no deps) run first. DO NOT use for a simple single-question or single-step request that one specialist can finish directly.",
-      orchestrationPlanInputSchema.omit({ parentTaskId: true }),
-      async (plan) => {
-        await ctx.guard();
-        const full = await service.orchestrator.plan(owner, {
-          parentTaskId: task.id,
-          nodes: plan.nodes,
-        });
-        await service.orchestrator.submit(owner, full);
-        // 记录编排计划 id 到任务，供子任务终态回调时驱动解锁与汇总。
-        task = await ctx.checkpoint({
-          orchestrationId: full.id,
-          state: { ...task.state, orchestrationPlanId: full.id },
-        });
-        // 顶层任务转入「等待子任务」：子任务全部终态后由 finalizeOrchestration 回填结果。
-        outcome = { status: "waiting_input" };
-        return { planId: full.id, nodeCount: full.nodes.length, status: "submitted" };
-      },
-    ),
+    ...(!isSubtask
+      ? [
+          tool(
+            "submit_orchestration",
+            "Decompose a broad, multi-dimensional research/investment request into a DAG of specialist sub-tasks, then run them in parallel or sequence. USE THIS whenever the request is a team/collaborative research effort that names multiple expert Agents (a channel roster), or spans several distinct analytical dimensions that call for different expertise — for example a full company research report needing company fundamentals, industry/competitive landscape, financials & valuation, and risk assessment as separate specialist workstreams. Assign each node's agentTemplate to the matching specialist's exact id from the supplied Agent roster. Keep each node's prompt a concise execution brief (at most ~2000 characters, no nested sub-plans). Declare dependsOn edges so a summary node waits for its inputs; leaves (no deps) run first. DO NOT use for a simple single-question or single-step request that one specialist can finish directly.",
+            orchestrationPlanInputSchema.omit({ parentTaskId: true }),
+            async (plan) => {
+              await ctx.guard();
+              const planId = createHash("sha256").update(`orchestration:${task.id}`).digest("hex");
+              const existing = await service.db.get<OrchestrationPlan>(
+                owner,
+                "orchestration_plans",
+                planId,
+              );
+              const full =
+                existing ??
+                (await service.orchestrator.plan(
+                  owner,
+                  { parentTaskId: task.id, nodes: plan.nodes },
+                  planId,
+                ));
+              if (!existing) await service.orchestrator.submit(owner, full);
+              // 同一父任务永远复用一张计划；模型重试不会重复创建子任务。
+              task = await ctx.checkpoint({
+                orchestrationId: full.id,
+                state: { ...task.state, orchestrationPlanId: full.id },
+              });
+              outcome = { status: "waiting_input" };
+              return {
+                planId: full.id,
+                nodeCount: full.nodes.length,
+                status: existing ? full.status : "submitted",
+                reused: Boolean(existing),
+              };
+            },
+          ),
+        ]
+      : []),
+    ...(isAgentReply
+      ? []
+      : [
+          tool(
+            "SendToAgent",
+            "Asynchronously assign a self-contained piece of work to another existing Agent. The call returns as soon as the durable recipient task is accepted; do not wait for its result. The recipient works in its own context and its short report arrives later as a separate reply task. target must be an exact Agent id, threadId or unambiguous name from the supplied roster. Do not use this to answer an agent_reply delivery.",
+            sendToAgentInputSchema,
+            async (args) => {
+              const fromAgentId = promptCtx.agent?.id;
+              if (!fromAgentId)
+                return {
+                  error: "The current task is not bound to an Agent; choose an Agent thread first.",
+                };
+              const idempotencyKey = createHash("sha256")
+                .update(`${task.id}:SendToAgent:${JSON.stringify(args)}`)
+                .digest("hex");
+              const result = await service.sendToAgent(
+                owner,
+                args,
+                fromAgentId,
+                idempotencyKey,
+                task.id,
+              );
+              return {
+                asynchronous: true,
+                message: result.message,
+                recipient: result.recipient,
+                task: {
+                  id: result.task.id,
+                  title: result.task.title,
+                  status: result.task.status,
+                  threadId: result.task.threadId,
+                  assignedAgent: result.task.assignedAgent,
+                },
+              };
+            },
+          ),
+        ]),
   ];
   // 统一读取上下文：账户身份、所属 Agent（后台任务/编排子任务的执行者）、所在频道
   // （频道投研把 member 子任务投到频道里，此时 task.threadId 即该成员线程，channelId 由 input 下传）。
@@ -555,7 +616,6 @@ export async function executeModelTask(
       : "No long-term memory was preloaded this turn to save context. Call recall_memory when earlier saved context may matter.";
   // 子任务（有 orchestrationId）是编排 DAG 里的「专家执行者」，只负责完成派给自己的
   // 单一维度，绝不能再拆解或调用 submit_orchestration；只有顶层任务（编排者）才拆解 DAG。
-  const isSubtask = Boolean(initial.orchestrationId);
   // 强制编排标记（M2）：频道投研用结构化 input.forceOrchestration 显式声明；文本标记
   // 作为兜底（兼容经 ask 文本链路传入的场景）。检测到后，顶层任务必须第一步就拆解 DAG，
   // 不得自行串行完成——这是对「模型倾向自己做」的程序化兜底，而非仅靠模型自觉判断。
@@ -563,10 +623,19 @@ export async function executeModelTask(
     initial.input?.forceOrchestration === true ||
     initial.prompt.includes(ORCHESTRATION_REQUIRED_MARKER);
   const orchestrationGuidance = isSubtask
-    ? "You are a specialist executor inside a larger multi-agent research effort. Focus ONLY on the single dimension assigned to you; complete it thoroughly, then finish_task. Do NOT call submit_orchestration, do NOT delegate, and do NOT try to re-plan the overall project."
+    ? "You are a specialist executor inside a larger multi-agent research effort. Focus ONLY on the single dimension assigned to you; complete it thoroughly, then finish_task with a short report. Do NOT call submit_orchestration or re-plan the overall project. SendToAgent is available only for a distinct piece that genuinely requires another existing Agent; it is asynchronous, so do not wait for the recipient."
     : forceOrchestration
       ? "This task is marked as a REQUIRED multi-agent collaboration. You MUST call submit_orchestration as your very first action to decompose the work into a DAG and assign each node to the matching specialist from the supplied roster (use each member's id as the node's agentTemplate). Do NOT search or answer the question yourself first, do NOT do the work sequentially, and do NOT skip orchestration. Only after the orchestration completes and results are synthesized should you finish_task."
-      : "Multi-agent collaboration: when a task requires a full, multi-dimensional research report that spans several specialist domains at once (for example company fundamentals AND industry/competitive landscape AND financials/valuation AND risk, all in one deliverable), use submit_orchestration to split the work into a DAG of specialist sub-tasks rather than doing everything yourself sequentially — parallel specialists produce a more thorough, better-grounded report, and their results are automatically synthesized for you. Use submit_orchestration for broad research deliverables; do not use it for a narrow, single-focus question.";
+      : "Multi-agent collaboration: when a task requires a full, multi-dimensional research report that spans several specialist domains at once (for example company fundamentals AND industry/competitive landscape AND financials/valuation AND risk, all in one deliverable), use submit_orchestration to split the work into a DAG of specialist sub-tasks rather than doing everything yourself sequentially — parallel specialists produce a more thorough, better-grounded report, and their results are automatically synthesized for you. Use submit_orchestration for broad research deliverables; do not use it for a narrow, single-focus question. Use SendToAgent for a one-off asynchronous assignment to another Agent; never wait for its reply in this run.";
+  const agentRoster = `Available Agent roster (use exact id values for assignments): ${JSON.stringify(
+    (promptCtx.space?.agents ?? []).map((agent) => ({
+      id: agent.id,
+      threadId: agent.threadId,
+      name: agent.name,
+      role: agent.role,
+      system: agent.system,
+    })),
+  )}`;
   // The abort listener below cannot fire for an already-aborted signal. A task
   // paused or cancelled during these reads must not start a model run.
   ctx.signal.throwIfAborted();
@@ -601,7 +670,7 @@ export async function executeModelTask(
     },
     { key: "persona", text: agentPersonaGuidance(promptCtx.agent) },
     { key: "channel", text: channelText },
-    { key: "mode-format", text: orchestrationGuidance },
+    { key: "mode-format", text: `${orchestrationGuidance}\n${agentRoster}` },
     {
       key: "tools",
       text:

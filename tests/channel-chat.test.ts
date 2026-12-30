@@ -41,8 +41,8 @@ function collectRequestText(value: unknown): string {
   return "";
 }
 
-/** 频道成员共用的 agent-space 固定数据：系统 Agent + 甲 / 乙 / 丙。 */
-function agentSpace() {
+/** 频道成员共用的 agent-space 固定数据：系统 Agent + 指定数量的业务成员。 */
+function agentSpace(memberCount = 3) {
   const agent = (id: string, name: string, system: boolean) => ({
     id,
     threadId: `${id}-thread`,
@@ -62,9 +62,9 @@ function agentSpace() {
     currentAgentId: "system-agent",
     agents: [
       agent("system-agent", "系统", true),
-      agent("agent-a", "甲", false),
-      agent("agent-b", "乙", false),
-      agent("agent-c", "丙", false),
+      ...["甲", "乙", "丙", "丁", "戊", "己", "庚", "辛", "壬", "癸"]
+        .slice(0, memberCount)
+        .map((name, index) => agent(`agent-${String.fromCharCode(97 + index)}`, name, false)),
     ],
     preferences: { name: "", risk: "", markets: [], areas: [], goal: "", horizon: "" },
     onboardingDone: true,
@@ -76,7 +76,6 @@ function agentSpace() {
 async function textModelFixture(t: TestContext) {
   const prompts: string[] & { maxWorkOverlap: number } = Object.assign([], { maxWorkOverlap: 0 });
   let parallelWorkInFlight = 0;
-  let releaseParallelWork: (() => void) | undefined;
   const server = createServer(async (request, response) => {
     let body = "";
     for await (const chunk of request) body += chunk;
@@ -134,9 +133,13 @@ async function textModelFixture(t: TestContext) {
               : body.includes("WORK_PART")
                 ? "@甲 这一份做完了。"
                 : body.includes("ASSIGN_ONLY")
-                  ? body.includes("FORCE_PARALLEL")
-                    ? "@乙 看港股。\n@丙 看美股。"
-                    : "@乙 看港股。"
+                  ? body.includes("FORCE_ALL")
+                    ? ["乙", "丙", "丁", "戊", "己", "庚", "辛", "壬", "癸"]
+                        .map((name) => `@${name} 分头分析。`)
+                        .join("\n")
+                    : body.includes("FORCE_PARALLEL")
+                      ? "@乙 看港股。\n@丙 看美股。"
+                      : "@乙 看港股。"
                   : "先看需求，再给结论。";
     if (toolOnly) {
       // 只调工具、不出字：output 里只有一个 function_call，没有任何 output_text。
@@ -168,16 +171,7 @@ async function textModelFixture(t: TestContext) {
     if (body.includes("WORK_PART") && body.includes("FORCE_PARALLEL")) {
       parallelWorkInFlight += 1;
       prompts.maxWorkOverlap = Math.max(prompts.maxWorkOverlap, parallelWorkInFlight);
-      if (parallelWorkInFlight >= 2) releaseParallelWork?.();
-      else {
-        await new Promise<void>((resolve) => {
-          const timer = setTimeout(resolve, 1_500);
-          releaseParallelWork = () => {
-            clearTimeout(timer);
-            resolve();
-          };
-        });
-      }
+      await new Promise((resolve) => setTimeout(resolve, 20));
     }
     emit("response.created", { response: { ...base, status: "in_progress" } });
     emit("response.output_item.added", {
@@ -230,6 +224,7 @@ async function textModelFixture(t: TestContext) {
         },
       },
     });
+    if (body.includes("WORK_PART") && body.includes("FORCE_PARALLEL")) parallelWorkInFlight -= 1;
     response.end("data: [DONE]\n\n");
   });
   server.listen(0, "127.0.0.1");
@@ -926,13 +921,14 @@ test("channel chat replies with one member, keeps history, and a mention selects
       .filter((event) => event.event === "member_start")
       .map((event) => event.data.agentId),
     ["agent-a", "agent-b", "agent-c", "agent-a"],
-    "分工说完后两个组员一起开始，汇总仍在最后",
+    "分工后两个组员按频道顺序逐一发言，汇总仍在最后",
   );
-  assert.ok(prompts.maxWorkOverlap >= 2, "两个组员的 work 在对方结束前都已启动");
+  assert.equal(prompts.maxWorkOverlap, 1, "同一频道不并行唤醒两个组员");
   const parallelPrompts = prompts.slice(beforeParallel);
   const workPrompts = parallelPrompts.filter((prompt) => prompt.includes("WORK_PART"));
   assert.equal(workPrompts.length, 2);
-  assert.ok(workPrompts.every((prompt) => !prompt.includes("这一份做完了")));
+  assert.ok(!workPrompts[0]?.includes("这一份做完了"));
+  assert.ok(workPrompts[1]?.includes("这一份做完了"), "后发言者能看到前一位的公开回复");
   const summaryAt = parallelPrompts.findIndex((prompt) => prompt.includes("SUMMARIZE_ONLY"));
   const firstWork = parallelPrompts.findIndex((prompt) => prompt.includes("WORK_PART"));
   const secondWork = parallelPrompts.findIndex(
@@ -1129,6 +1125,52 @@ test("channel chat replies with one member, keeps history, and a mention selects
     kept.some((message) => message.role === "member" && message.text.includes("已经说到这里")),
     "断开后已经说出的内容要留下",
   );
+});
+
+test("a full channel stops at three stages and ten public member messages", async (t) => {
+  const prompts = await textModelFixture(t);
+  const space = agentSpace(10);
+  assert.equal(
+    (
+      await server.app.request("/api/agent-space", {
+        method: "PUT",
+        headers: headers(),
+        body: JSON.stringify(space),
+      })
+    ).status,
+    200,
+  );
+  const agentIds = space.agents.filter((agent) => !agent.system).map((agent) => agent.id);
+  const created = await server.app.request("/api/channels", {
+    method: "POST",
+    headers: headers(),
+    body: JSON.stringify({ name: "十人讨论上限", agentIds }),
+  });
+  assert.equal(created.status, 201);
+  const channel = (await created.json()) as Channel;
+  const before = prompts.length;
+  const response = await server.app.request(`/api/channels/${channel.id}/chat`, {
+    method: "POST",
+    headers: headers(),
+    body: JSON.stringify({ text: "全组分工 FORCE_ASSIGN FORCE_ALL FORCE_PARALLEL" }),
+  });
+  assert.equal(response.status, 200);
+  const events = await readSse(response);
+  const speakers = events
+    .filter((event) => event.event === "member_start")
+    .map((event) => event.data.agentId);
+  assert.deepEqual(
+    speakers,
+    ["agent-a", ...agentIds.slice(1, 9), "agent-a"],
+    "分工、8 名成员依次执行、汇总共三阶段十条公开消息",
+  );
+  assert.equal(speakers.includes("agent-j"), false, "达到名额后不再唤醒最后一名成员");
+  assert.equal(prompts.maxWorkOverlap, 1, "满员频道仍严格串行发言");
+  const turn = prompts.slice(before);
+  assert.equal(turn.filter((prompt) => prompt.includes("WORK_PART")).length, 8);
+  assert.equal(turn.filter((prompt) => prompt.includes("SUMMARIZE_ONLY")).length, 1);
+  const messages = await listMessages(channel.id);
+  assert.equal(messages.filter((message) => message.role === "member").length, 10);
 });
 
 test("channel live deltas stay on the speaker's own bubble", () => {

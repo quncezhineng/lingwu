@@ -3,7 +3,18 @@ import { createHash, randomUUID } from "node:crypto";
 import { AbstractAgent } from "@ag-ui/client";
 import { type BaseEvent, EventType, type RunAgentInput } from "@ag-ui/core";
 import { defineTool } from "@copilotkit/runtime/v2";
-import { from, mergeMap, Observable } from "rxjs";
+import {
+  catchError,
+  concatWith,
+  defer,
+  EMPTY,
+  finalize,
+  from,
+  ignoreElements,
+  mergeMap,
+  Observable,
+  throwError,
+} from "rxjs";
 import { z } from "zod";
 import {
   type AgentMemoryV2,
@@ -20,6 +31,13 @@ import { calendarRangeSchema } from "../../../../packages/domain/src/index.ts";
 import { jevActionPrefix, parseJevAction } from "../../../../packages/domain/src/jev.ts";
 import type { BatchQuoteItem } from "../../../../packages/integrations/src/market-data.ts";
 import { agentMailInstructions, createAgentMailTools } from "../agent-mail/tools.ts";
+import {
+  createAgentInSpace,
+  createAgentToolInputSchema,
+  createTeamChannelInSpace,
+  createTeamChannelToolInputSchema,
+  listAgentsInSpace,
+} from "../agent-management.ts";
 import { agentIdForThread, agentModelForThread } from "../agent-space.ts";
 import { computerInstructions, computerTools } from "../computer-tools.ts";
 import {
@@ -43,6 +61,7 @@ import { backgroundFailure, logPromptReport } from "../log.ts";
 import type { ResolvedModel } from "../model-settings.ts";
 import { searchDescription, searchInputSchema, searchInstructions } from "../search.ts";
 import { recordSkillUsage } from "../usage.ts";
+import { sendToAgentInputSchema } from "./agent-collaboration.ts";
 import { loadPromptContext, type PromptContext } from "./agent-context.ts";
 import { agentPersonaGuidance, chatIdentity } from "./agent-persona.ts";
 import {
@@ -219,53 +238,82 @@ export class ConversationAgent extends AbstractAgent {
   run(input: RunAgentInput): Observable<BaseEvent> {
     this.activeThreadId = input.threadId;
     this.stopped = false;
-    return from(
-      Promise.all([
-        // 一次读齐 Agent 空间 / 账户身份 / 目标 Agent：提示词构建与常驻解析共用同一份上下文。
-        loadPromptContext({ db: this.service.db, owner: this.owner, threadId: input.threadId }),
-        // 每个 Agent 可以指定自己的模型；未指定时按用户默认模型解析。
-        agentModelForThread(this.service.db, this.owner, input.threadId),
-        // 平台技能策略（锁定 / 常驻），60 秒缓存；用于解析生效技能与常驻正文。
-        loadSkillPolicy(this.service.db),
-        connectionGuidance(this.service.db, this.owner),
-        // 本线程长文卡片的清单：摘要常驻，全文按需 read_artifact 回读。
-        // 取最近 6 张；预算降级时由 longformGuide(limit) 在同一份数据上截到 3 张。
-        threadLongformArtifacts(this.service.db, this.owner, input.threadId, 6),
-      ]),
-    ).pipe(
-      mergeMap(([ctx, agentModel, policy, connectionGuide, longformArtifacts]) => {
-        // 长文卡片清单按张数渲染（设计 §9.3 第 4 步：6 → 3 张），只读一次库。
-        const longformGuide = (limit: number) =>
-          longformContextFrom(longformArtifacts.slice(0, limit));
-        if (this.stopped) return this.stoppedRun(input);
-        return this.config.agentBackend === "model"
-          ? from(this.service.workspace.models.resolve(this.owner, agentModel)).pipe(
-              mergeMap((model) =>
-                this.stopped
-                  ? this.stoppedRun(input)
-                  : from(this.modelAllowed(model)).pipe(
-                      mergeMap((allowed) =>
-                        allowed
-                          ? from(this.compactHistory(input, model)).pipe(
-                              mergeMap(({ input: prepared, note }) =>
-                                this.runInternal(
-                                  prepared,
-                                  ctx,
-                                  policy,
-                                  false,
-                                  model,
-                                  connectionGuide,
-                                  longformGuide,
-                                  note,
-                                ),
-                              ),
-                            )
-                          : this.blockedRun(input),
-                      ),
-                    ),
-              ),
-            )
-          : this.runInternal(input, ctx, policy, false, undefined, connectionGuide, longformGuide);
+    return from(this.service.prioritizeConversation(this.owner, input.threadId)).pipe(
+      mergeMap((release) => {
+        // 正常完成和异常退出都先释放私聊优先级，再向调用方发出终止信号；
+        // finalize 只负责取消订阅的兜底，release 自身保证重复调用安全。
+        const releasePriority = () =>
+          defer(() => from(release())).pipe(
+            catchError((error) => {
+              backgroundFailure("conversation.priority.release", error);
+              return EMPTY;
+            }),
+            ignoreElements(),
+          );
+        return from(
+          Promise.all([
+            // 一次读齐 Agent 空间 / 账户身份 / 目标 Agent：提示词构建与常驻解析共用同一份上下文。
+            loadPromptContext({ db: this.service.db, owner: this.owner, threadId: input.threadId }),
+            // 每个 Agent 可以指定自己的模型；未指定时按用户默认模型解析。
+            agentModelForThread(this.service.db, this.owner, input.threadId),
+            // 平台技能策略（锁定 / 常驻），60 秒缓存；用于解析生效技能与常驻正文。
+            loadSkillPolicy(this.service.db),
+            connectionGuidance(this.service.db, this.owner),
+            // 本线程长文卡片的清单：摘要常驻，全文按需 read_artifact 回读。
+            // 取最近 6 张；预算降级时由 longformGuide(limit) 在同一份数据上截到 3 张。
+            threadLongformArtifacts(this.service.db, this.owner, input.threadId, 6),
+          ]),
+        ).pipe(
+          mergeMap(([ctx, agentModel, policy, connectionGuide, longformArtifacts]) => {
+            // 长文卡片清单按张数渲染（设计 §9.3 第 4 步：6 → 3 张），只读一次库。
+            const longformGuide = (limit: number) =>
+              longformContextFrom(longformArtifacts.slice(0, limit));
+            if (this.stopped) return this.stoppedRun(input);
+            return this.config.agentBackend === "model"
+              ? from(this.service.workspace.models.resolve(this.owner, agentModel)).pipe(
+                  mergeMap((model) =>
+                    this.stopped
+                      ? this.stoppedRun(input)
+                      : from(this.modelAllowed(model)).pipe(
+                          mergeMap((allowed) =>
+                            allowed
+                              ? from(this.compactHistory(input, model)).pipe(
+                                  mergeMap(({ input: prepared, note }) =>
+                                    this.runInternal(
+                                      prepared,
+                                      ctx,
+                                      policy,
+                                      false,
+                                      model,
+                                      connectionGuide,
+                                      longformGuide,
+                                      note,
+                                    ),
+                                  ),
+                                )
+                              : this.blockedRun(input),
+                          ),
+                        ),
+                  ),
+                )
+              : this.runInternal(
+                  input,
+                  ctx,
+                  policy,
+                  false,
+                  undefined,
+                  connectionGuide,
+                  longformGuide,
+                );
+          }),
+          concatWith(releasePriority()),
+          catchError((error) => releasePriority().pipe(concatWith(throwError(() => error)))),
+          finalize(() => {
+            void release().catch((error) =>
+              backgroundFailure("conversation.priority.release", error),
+            );
+          }),
+        );
       }),
     );
   }
@@ -478,6 +526,16 @@ export class ConversationAgent extends AbstractAgent {
           }
         },
       });
+    const canManageAgents = ctx.agent?.system !== false;
+    const agentManagement = async (execute: () => Promise<unknown>) => {
+      browserAbort.signal.throwIfAborted();
+      try {
+        return await execute();
+      } catch (error) {
+        browserAbort.signal.throwIfAborted();
+        return { error: error instanceof Error ? error.message : "Agent management failed" };
+      }
+    };
     const tools = [
       ...computerTools(
         this.service.computer,
@@ -699,6 +757,81 @@ export class ConversationAgent extends AbstractAgent {
             }),
           ]
         : []),
+      ...(canManageAgents
+        ? [
+            defineTool({
+              name: "list_agents",
+              description:
+                "List the owner's existing Agents with their exact names, IDs, roles and system status. Use before creating a team when member names or IDs need to be checked. Read-only.",
+              parameters: z.object({}),
+              execute: async () =>
+                agentManagement(() => listAgentsInSpace(this.service.db, this.owner)),
+            }),
+            defineTool({
+              name: "create_agent",
+              description:
+                "Actually create a durable custom Agent in the owner's Agent space. Use whenever the user asks to create or add an Agent, rather than giving manual instructions. Only a name is required; infer a useful role and persona when omitted. Repeating the same name returns the existing Agent instead of creating a duplicate. Does not switch the current conversation.",
+              parameters: createAgentToolInputSchema,
+              execute: async (args) =>
+                agentManagement(async () => {
+                  const result = await createAgentInSpace(
+                    this.service.db,
+                    this.owner,
+                    args,
+                    input.threadId,
+                  );
+                  if (result.created) {
+                    await this.service.agentMail
+                      ?.reconcile(this.owner)
+                      .catch((error) => backgroundFailure("agent mail reconcile", error));
+                  }
+                  return result;
+                }),
+            }),
+            defineTool({
+              name: "create_team_channel",
+              description:
+                "Actually combine existing Agents into a durable team and create its multi-Agent channel. members contains at least two Agent names or IDs returned by list_agents; duplicate display names require IDs. Unknown members return an error and nothing is created. Repeating the same team returns its existing channel. Does not switch the current conversation.",
+              parameters: createTeamChannelToolInputSchema,
+              execute: async (args) =>
+                agentManagement(() => createTeamChannelInSpace(this.service.db, this.owner, args)),
+            }),
+            defineTool({
+              name: "orchestrate_task",
+              description:
+                "Start a durable main-Agent orchestration for a broad goal that should be decomposed into specialist subtasks. The background main Agent creates the DAG, assigns exact Agent IDs, waits for short reports and synthesizes the result. Use this instead of doing all the specialist work inline. Returns after the parent task is accepted.",
+              parameters: z.object({
+                prompt: z.string().trim().min(1).max(12_000),
+                title: z.string().trim().min(1).max(160).optional(),
+              }),
+              execute: async (args) =>
+                this.dispatchTask(
+                  input,
+                  await this.service.createTask(
+                    this.owner,
+                    {
+                      ...args,
+                      kind: "agent",
+                      input: { forceOrchestration: true, origin: "orchestration" },
+                    },
+                    key("orchestration", args),
+                    false,
+                    input.threadId,
+                  ),
+                ),
+            }),
+          ]
+        : []),
+      defineTool({
+        name: "SendToAgent",
+        description:
+          "Asynchronously assign work to another existing Agent by exact ID, threadId or unambiguous name. Returns as soon as the recipient's durable task is accepted; never wait for its answer in this chat. The recipient uses its own context and sends a short report back later as a separate task.",
+        parameters: sendToAgentInputSchema,
+        execute: async (args) => {
+          if (!ctx.agent?.id) return { error: "This conversation is not bound to an Agent." };
+          return this.service.sendToAgent(this.owner, args, ctx.agent.id, key("SendToAgent", args));
+        },
+      }),
       defineTool({
         name: "delegate_task",
         description:
@@ -1052,6 +1185,10 @@ export class ConversationAgent extends AbstractAgent {
     // 平台基础规则：自单聊原有硬编码文本逐字搬移，只按段拆分，不改措辞。
     const platformText =
       "Turn other requested jobs into durable delegated work using delegate_task; do not merely explain steps the person could do. Read agent_status for current evidence, list_reminders when the person asks what reminders or alerts they have, and recall_memory when earlier saved context may matter. " +
+      (canManageAgents
+        ? "When the user asks to create an Agent, call create_agent immediately with the requested name and any supplied role or instructions; never substitute a task, manual steps, or a verbal claim of success. To form a team, use list_agents when needed and then call create_team_channel with the existing members and requested channel name. You may create several requested Agents and then their team channel in one run. For a broad multi-specialist goal, call orchestrate_task so the durable main Agent decomposes and assigns the work instead of doing every specialist piece inline. Only report creation after a successful tool result; explain returned errors precisely. created=false means the requested Agent or channel already exists. Stay in the current conversation after creation. "
+        : "") +
+      "SendToAgent asynchronously assigns a self-contained piece to another existing Agent; it returns after acceptance and the short report arrives later, so never claim the recipient has finished and never wait for its reply in the current chat. " +
       (goalsEnabled
         ? "Goals are outcomes, tasks are jobs, monitors are recurring condition checks. "
         : "Tasks are jobs, monitors are recurring condition checks. ") +

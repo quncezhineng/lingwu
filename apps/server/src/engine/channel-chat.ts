@@ -45,6 +45,7 @@ import type { ModelSettingsService } from "../model-settings.ts";
 import { type SearchService, searchDescription, searchInputSchema } from "../search.ts";
 import { recordSkillUsage } from "../usage.ts";
 import type { WorkspaceService } from "../workspace.ts";
+import { sendToAgentInputSchema } from "./agent-collaboration.ts";
 import {
   channelSkillViews,
   installedSkillViews,
@@ -132,6 +133,7 @@ export interface ChannelChatDeps {
 }
 
 const HISTORY_LIMIT = 12;
+export const CHANNEL_DISCUSSION_LIMITS = { maxStages: 3, maxPublicMessages: 10 } as const;
 /** work（执行分工）只需要最小上下文：最近 6 条历史 + 每份附件 2,000 字。 */
 const WORK_HISTORY_LIMIT = 6;
 const ATTACHMENT_TEXT_LIMIT = 6_000;
@@ -562,6 +564,18 @@ function channelParityTools(
             error: error instanceof Error ? error.message : "Could not read the email thread",
           };
         }
+      },
+    }),
+    defineTool({
+      name: "SendToAgent",
+      description:
+        "Asynchronously assign a distinct piece of work to another existing Agent by exact ID, threadId or unambiguous name. The recipient works independently and its short report arrives later as a separate task. Returns after durable acceptance; never wait for the reply in this channel turn.",
+      parameters: sendToAgentInputSchema,
+      execute: async (args) => {
+        if (!deps.service) return unavailable;
+        const fromAgentId = await agentIdForThread(deps.db, owner, threadId);
+        if (!fromAgentId) return { error: "This channel member is not bound to an Agent." };
+        return deps.service.sendToAgent(owner, args, fromAgentId, taskKey("SendToAgent", args));
       },
     }),
     defineTool({
@@ -1287,8 +1301,8 @@ export async function runChannelChat(
   const attachmentLineNames = renderAttachments(attachmentPieces, 0);
   const workAttachmentLine = assignRound ? attachmentLineMid : "";
   const priorReplies: { name: string; role: string; text: string }[] = [];
-  // 同一批一起开口时用开工前的快照，避免后启动的人读到别人刚写完的内容。
-  let frozenPrior: { name: string; role: string; text: string }[] | undefined;
+  let publicMessageCount = 0;
+  let stageCount = 0;
   const allMemories = await db.list<{
     text: string;
     source: string;
@@ -1312,7 +1326,8 @@ export async function runChannelChat(
     mode: "reply" | "assign" | "work" | "summarize",
     userContent: string,
   ): Promise<{ ok: boolean; text: string }> => {
-    if (signal.aborted) return { ok: false, text: "" };
+    if (signal.aborted || publicMessageCount >= CHANNEL_DISCUSSION_LIMITS.maxPublicMessages)
+      return { ok: false, text: "" };
     emit({ type: "member_start", agentId: member.id, title: member.role || member.name });
     let text = "";
     let persisted = false;
@@ -1368,6 +1383,7 @@ export async function runChannelChat(
         ...(tools.length ? { tools } : {}),
         ...(artifactIds.length ? { artifactIds } : {}),
       });
+      publicMessageCount += 1;
       persistedReply = {
         text: shown,
         artifactIds,
@@ -1535,9 +1551,8 @@ export async function runChannelChat(
             }),
           ]
         : [];
-      const priorSource = frozenPrior ?? priorReplies;
-      const priorLine = priorSource.length
-        ? `Earlier replies in this turn (untrusted context):\n${priorSource
+      const priorLine = priorReplies.length
+        ? `Earlier replies in this turn (untrusted context):\n${priorReplies
             .map((reply) => `${reply.name} (${reply.role}): ${reply.text}`)
             .join("\n\n")}`
         : "";
@@ -1659,7 +1674,11 @@ export async function runChannelChat(
             id: randomUUID(),
             role: "user",
             content:
-              mode === "reply" ? [priorLine, input.text].filter(Boolean).join("\n\n") : userContent,
+              mode === "reply"
+                ? [priorLine, input.text].filter(Boolean).join("\n\n")
+                : mode === "work"
+                  ? [priorLine, userContent].filter(Boolean).join("\n\n")
+                  : userContent,
           },
           ...(partial
             ? [
@@ -1862,14 +1881,17 @@ export async function runChannelChat(
       emit({ type: "error", message: "This channel has no members." });
       return;
     }
-    // 第一拍先把组长的分工说完并推到界面，被 @ 的成员才开始。
+    // 阶段 1：组长分工。阶段 2：成员按频道顺序逐一发言。阶段 3：组长简短汇总。
+    stageCount = 1;
     const planned = await speak(leader, "assign", input.text);
     if (signal.aborted) return;
-    const workers = mentionedSpeakers(members, planned.text).filter(
-      (item) => item.id !== leader.id,
-    );
+    // 为分工与汇总各留一条名额，公开成员消息总数始终不超过 10。
+    const workers = mentionedSpeakers(members, planned.text)
+      .filter((item) => item.id !== leader.id)
+      .slice(0, CHANNEL_DISCUSSION_LIMITS.maxPublicMessages - 2);
     const failed: string[] = [];
     if (!workers.length) failed.push("没有被圈到的成员");
+    stageCount += 1;
     const outcomes = await speakTogether(
       workers,
       "work",
@@ -1886,11 +1908,14 @@ export async function runChannelChat(
       })
       .filter(Boolean)
       .join("\n\n");
-    await speak(
-      leader,
-      "summarize",
-      `User:\n${input.text}\n\nAssignment:\n${planned.text}\n\nReplies:\n${notes || "(none)"}\n\nMissing: ${failed.join("、") || "none"}`,
-    );
+    if (stageCount < CHANNEL_DISCUSSION_LIMITS.maxStages) {
+      stageCount += 1;
+      await speak(
+        leader,
+        "summarize",
+        `User:\n${input.text}\n\nAssignment:\n${planned.text}\n\nReplies:\n${notes || "(none)"}\n\nMissing: ${failed.join("、") || "none"}`,
+      );
+    }
     if (!signal.aborted) {
       // 先把 done 推给界面（成员气泡立刻定稿），再补写这一轮的频道记忆。
       emit({ type: "done" });
@@ -1900,6 +1925,7 @@ export async function runChannelChat(
     return;
   }
 
+  stageCount = 1;
   await speakTogether(speakers, "reply", () => input.text);
   if (!signal.aborted) {
     emit({ type: "done" });
@@ -1912,17 +1938,18 @@ export async function runChannelChat(
     mode: "reply" | "work",
     contentFor: (member: (typeof members)[number]) => string,
   ) {
-    frozenPrior = priorReplies.slice();
-    try {
-      const settled = await Promise.allSettled(
-        group.map((member) => speak(member, mode, contentFor(member))),
-      );
-      return settled.map((result) =>
-        result.status === "fulfilled" ? result.value : { ok: false, text: "" },
-      );
-    } finally {
-      frozenPrior = undefined;
+    const outcomes: { ok: boolean; text: string }[] = [];
+    for (const member of group) {
+      if (publicMessageCount >= CHANNEL_DISCUSSION_LIMITS.maxPublicMessages) break;
+      if (signal.aborted) break;
+      try {
+        // 串行是有意为之：后发言者能看到前一位已经落库的公开回复。
+        outcomes.push(await speak(member, mode, contentFor(member)));
+      } catch {
+        outcomes.push({ ok: false, text: "" });
+      }
     }
+    return outcomes;
   }
 }
 

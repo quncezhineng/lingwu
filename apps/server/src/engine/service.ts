@@ -56,9 +56,11 @@ import { resolveTaskNotifications, visibleNotifications } from "../notifications
 import { SearchService } from "../search.ts";
 import type { WorkspaceService } from "../workspace.ts";
 import { ActionLogService } from "./action-log.ts";
+import { AgentCollaborationService, type SendToAgentInput } from "./agent-collaboration.ts";
 import { AnnouncementsService } from "./announcements.ts";
 import { createBriefingScheduler } from "./briefing-scheduler.ts";
 import { ConnectorFilings } from "./connector-filings.ts";
+import { ConversationPriorityService } from "./conversation-priority.ts";
 import { detectDealSignals } from "./deal-signal.ts";
 import { DossiersService } from "./dossier.ts";
 import { EventCalendarService } from "./event-calendar.ts";
@@ -240,6 +242,10 @@ export class AgentService {
   readonly priceAlerts: PriceAlertsService;
   /** 多 Agent 编排（M2）：拆解 DAG、依赖调度、汇总。 */
   readonly orchestrator: OrchestratorService;
+  /** 同级 Agent 的持久异步消息与延迟回复。 */
+  readonly collaboration: AgentCollaborationService;
+  /** 用户私聊优先：暂停并在私聊结束后恢复同 Agent 的后台任务。 */
+  readonly conversationPriority: ConversationPriorityService;
   /** 多 Agent 记忆引擎（Hindsight），未配置时降级为本地关键词召回。 */
   readonly memory: HindsightClient;
   /** 事件两级判级 + 信息流（R2）：push 进通知收件箱，其余进信息流。 */
@@ -342,9 +348,15 @@ export class AgentService {
           })
           .then(() => undefined),
     });
+    this.collaboration = new AgentCollaborationService(db, (owner, input, key, held, threadId) =>
+      this.createTask(owner, input, key, held, threadId),
+    );
     this.worker = new TaskWorker(db, (owner, task, context) => this.execute(owner, task, context), {
       settled: (owner, task) => this.onTaskSettled(owner, task),
     });
+    this.conversationPriority = new ConversationPriorityService(db, (taskId) =>
+      this.worker.abort(taskId),
+    );
     this.orchestrator = new OrchestratorService(db, {
       createSubtask: (owner, plan, node) => this.createSubtask(owner, plan, node),
       finalize: (owner, plan) => this.finalizeOrchestration(owner, plan),
@@ -386,6 +398,29 @@ export class AgentService {
     if (this.refreshing) return;
     this.refreshing = true;
     try {
+      // 进程在私聊中途退出时，租约到期后恢复被抢占的任务，不留下永久暂停。
+      await this.conversationPriority.recoverStale();
+      // 子任务已终态、但进程在解锁下游或汇总前退出时，按持久计划补做推进。
+      for (const { owner, value } of await this.db.scanByStatuses<Pick<OrchestrationPlan, "id">>(
+        "orchestration_plans",
+        ["running"],
+        ["id"],
+      ))
+        await this.orchestrator
+          .recover(owner, value.id)
+          .catch((error) => backgroundFailure("orchestration recovery", error));
+      // Agent 接收任务已完成、但回复任务尚未登记时，补建同一条幂等回复任务。
+      for (const { owner, value } of await this.db.scan<{
+        taskId: string;
+        replyTaskId?: string;
+      }>("agent_messages", ["taskId", "replyTaskId"])) {
+        if (value.replyTaskId) continue;
+        const task = await this.db.get<AgentTask>(owner, "tasks", value.taskId);
+        if (task)
+          await this.collaboration
+            .settle(owner, task)
+            .catch((error) => backgroundFailure("agent message recovery", error));
+      }
       // 过期的复核不再等你的答复：收尾之后，它就不该继续点亮「通知」上的提示。
       for (const { owner, value } of await this.actions.expireStale())
         await resolveTaskNotifications(this.db, owner, value.taskId);
@@ -577,6 +612,20 @@ export class AgentService {
       ),
     };
   }
+  async sendToAgent(
+    owner: string,
+    input: SendToAgentInput,
+    fromAgentId: string,
+    idempotencyKey?: string,
+    parentTaskId?: string,
+  ) {
+    return this.collaboration.send(owner, input, fromAgentId, idempotencyKey, parentTaskId);
+  }
+
+  async prioritizeConversation(owner: string, threadId: string) {
+    return this.conversationPriority.begin(owner, threadId);
+  }
+
   async createTask(
     owner: string,
     raw: unknown,
@@ -606,6 +655,10 @@ export class AgentService {
         .length >= 100
     )
       throw new AppError("Finish or cancel some tasks before adding more", 409);
+    const preemptedGeneration =
+      !held && goal?.status !== "paused" && threadId
+        ? await this.conversationPriority.active(owner, threadId)
+        : undefined;
     const titles =
       input.kind === "document"
         ? [
@@ -642,13 +695,24 @@ export class AgentService {
       goalId: input.goalId,
       milestoneId: input.milestoneId,
       threadId: threadId || undefined,
-      status: held || goal?.status === "paused" ? "paused" : "queued",
+      status:
+        held || goal?.status === "paused" || preemptedGeneration !== undefined
+          ? "paused"
+          : "queued",
       plan: titles.map((title, i) => ({ id: String(i), title, status: "pending" })),
       evidence: [],
       input: input.input,
       state: {
         connectionId: (await this.workspace.connection(owner))?.id ?? null,
         ...(held && input.kind === "monitor" ? { initializingMonitor: true } : {}),
+        ...(preemptedGeneration !== undefined
+          ? {
+              conversationPreemption: {
+                generation: preemptedGeneration,
+                previousStatus: "queued",
+              },
+            }
+          : {}),
       },
       createdAt: date(),
       updatedAt: date(),
@@ -658,14 +722,10 @@ export class AgentService {
       leaseId: null,
       leaseUntil: null,
       artifactIds: [],
-      ...(input.orchestrationId
-        ? {
-            orchestrationId: input.orchestrationId,
-            parentTaskId: input.parentTaskId,
-            delegatedBy: input.delegatedBy,
-            assignedAgent: input.assignedAgent,
-          }
-        : {}),
+      ...(input.orchestrationId ? { orchestrationId: input.orchestrationId } : {}),
+      ...(input.parentTaskId ? { parentTaskId: input.parentTaskId } : {}),
+      ...(input.delegatedBy ? { delegatedBy: input.delegatedBy } : {}),
+      ...(input.assignedAgent ? { assignedAgent: input.assignedAgent } : {}),
     };
     await this.ensure(owner);
     const inserted = await this.db.insertIfAbsent(owner, "tasks", task);
@@ -2190,6 +2250,9 @@ export class AgentService {
   /** 任务终态统一入口：先走原有 outcome 发布，再驱动编排依赖解锁。 */
   private async onTaskSettled(owner: string, task: AgentTask): Promise<void> {
     await this.publishOutcome(owner, task);
+    await this.collaboration
+      .settle(owner, task)
+      .catch((error) => backgroundFailure("agent message settled", error));
     if (task.kind === "agent" && task.input?.origin === "email" && this.emailTaskSettled) {
       await this.emailTaskSettled(owner, task).catch((error) =>
         backgroundFailure("agent mail task settled", error),
@@ -2247,7 +2310,7 @@ export class AgentService {
         orchestrationId: plan.id,
         parentTaskId: plan.parentTaskId,
         delegatedBy: plan.parentTaskId,
-        assignedAgent: node.agentTemplate,
+        assignedAgent: assigned?.id ?? node.agentTemplate,
         input: {
           orchestrationNodeId: node.id,
           ...(channelId ? { channelId } : {}),

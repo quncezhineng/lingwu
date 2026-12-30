@@ -27,6 +27,8 @@ type TaskQueueEntry = Pick<
   | "leaseUntil"
   | "actionId"
   | "attempts"
+  | "threadId"
+  | "assignedAgent"
 >;
 const QUEUE_FIELDS: (keyof TaskQueueEntry)[] = [
   "id",
@@ -38,7 +40,17 @@ const QUEUE_FIELDS: (keyof TaskQueueEntry)[] = [
   "leaseUntil",
   "actionId",
   "attempts",
+  "threadId",
+  "assignedAgent",
 ];
+
+/** One execution identity per Agent; legacy unassigned tasks retain global FIFO behavior. */
+function agentExecutionKey(task: Pick<AgentTask, "threadId" | "assignedAgent">): string {
+  if (task.threadId) return `thread:${task.threadId}`;
+  if (task.assignedAgent) return `agent:${task.assignedAgent}`;
+  return "";
+}
+
 export interface TaskContext {
   signal: AbortSignal;
   guard(): Promise<void>;
@@ -57,6 +69,8 @@ export class TaskWorker {
   private active = new Map<string, AbortController>();
   // Tasks this worker has started and not yet settled, including ones still being claimed.
   private inFlight = new Set<string>();
+  // A single Agent never executes two tasks at once; other Agents can still use free slots.
+  private activeAgentKeys = new Set<string>();
   lastTickAt?: string;
   /**
    * worker 只关心处于活跃状态的任务：
@@ -146,8 +160,11 @@ export class TaskWorker {
             t.status === "waiting_approval"),
       );
       const eligible = [];
+      const eligibleAgentKeys = new Set(this.activeAgentKeys);
       for (const record of due) {
         if (this.inFlight.size + eligible.length >= 3) break;
+        const agentKey = agentExecutionKey(record.value);
+        if (agentKey && eligibleAgentKeys.has(agentKey)) continue;
         if (record.value.status === "waiting_approval") {
           const action = record.value.actionId
             ? await this.db.get<{ status: string; expiresAt?: string }>(
@@ -171,6 +188,7 @@ export class TaskWorker {
           else if (action && ["awaiting_review", "executing"].includes(action.status)) continue;
         }
         eligible.push(record);
+        if (agentKey) eligibleAgentKeys.add(agentKey);
       }
       // Runs outlive the tick, so a long task does not stop later ticks from starting queued work.
       for (const { owner, value } of eligible) {
@@ -184,8 +202,16 @@ export class TaskWorker {
           (task.leaseUntil ?? null) !== (value.leaseUntil ?? null)
         )
           continue;
+        const agentKey = agentExecutionKey(task);
+        if (agentKey && this.activeAgentKeys.has(agentKey)) continue;
+        if (agentKey) this.activeAgentKeys.add(agentKey);
         this.inFlight.add(task.id);
-        started.push(this.run(owner, task).finally(() => this.inFlight.delete(task.id)));
+        started.push(
+          this.run(owner, task).finally(() => {
+            this.inFlight.delete(task.id);
+            if (agentKey) this.activeAgentKeys.delete(agentKey);
+          }),
+        );
       }
     } finally {
       this.ticking = false;

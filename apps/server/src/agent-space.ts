@@ -319,6 +319,7 @@ export async function resolveAgentForAssignment(
   assignedAgent?: string | null,
 ): Promise<
   | {
+      id: string;
       threadId: string;
       role?: string;
       persona?: string;
@@ -339,6 +340,7 @@ export async function resolveAgentForAssignment(
   );
   if (!byId) return undefined;
   return {
+    id: byId.id,
     threadId: byId.threadId,
     role: byId.role,
     persona: byId.persona,

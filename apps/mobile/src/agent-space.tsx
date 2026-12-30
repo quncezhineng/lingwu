@@ -74,6 +74,8 @@ type AgentSpaceContextValue = {
   preferences: AgentUserPreferences;
   loading: boolean;
   needsOnboarding: boolean;
+  /** Re-read the authoritative server space after a conversation tool creates an Agent. */
+  refresh: () => Promise<void>;
   /** 备份里包含的 Agent 数量：> 当前 Agent 数时说明可能有智能体被覆盖丢失，可提示还原。 */
   backupAgents: number;
   /** 从服务端备份还原整个空间（整份写回并同步市场），还原后直接采用服务端返回的状态。 */
@@ -287,6 +289,22 @@ export function AgentSpaceProvider({
       active = false;
     };
   }, [api, storageKey]);
+
+  const refresh = useCallback(async () => {
+    // Invalidate an older initial read and cancel snapshots that have not started
+    // writing. Waiting for the current write chain prevents its response from
+    // arriving after the authoritative re-read below.
+    const request = ++remoteRequest.current;
+    commitGeneration.current += 1;
+    persistEpoch.current += 1;
+    await putChain.current;
+    const remote = await api.request<AgentSpaceState | null>("/api/agent-space");
+    if (request !== remoteRequest.current) return;
+    const resolved = resolveRemoteAgentSpace(remote, mainId);
+    stateRef.current = resolved;
+    setState(resolved);
+    setRemoteLoad({ storageKey, request, writable: true });
+  }, [api, mainId, storageKey]);
 
   const restoreBackup = useCallback(async () => {
     // 还原会把备份整份写回主记录；服务端返回还原后的状态，直接用同一套归一化逻辑采纳。
@@ -636,6 +654,7 @@ export function AgentSpaceProvider({
       selection,
       preferences: state.preferences,
       loading: !agentSpaceRemoteSettled(remoteLoad, storageKey, remoteRequest.current),
+      refresh,
       needsOnboarding: !state.onboardingDone,
       backupAgents,
       restoreBackup,
@@ -668,6 +687,7 @@ export function AgentSpaceProvider({
       current,
       selection,
       remoteLoad,
+      refresh,
       backupAgents,
       restoreBackup,
       selectAgent,
