@@ -5,6 +5,30 @@
 
 ## 变更记录
 
+### 2026-12-31 · 修复本地部署 CopilotKit 传输模式不匹配（single-route 信封打到 multi-route 运行时）
+
+**背景**
+
+- 本地部署（后端 `http://127.0.0.1:8787`、Expo Web 前端 `http://127.0.0.1:8081`）打开应用时，[App.tsx](../apps/mobile/App.tsx) 里的 CopilotKit 报错：
+  `Received a single-route request envelope ({ method: "..." }) but this runtime is mounted in multi-route mode, so the request matched no route.`
+
+**根因**
+
+- 后端 [agent.ts](../apps/server/src/agent.ts) 用 `createCopilotHonoHandler` 挂载运行时且**未传 `mode`，默认即 multi-route**（`/info`、`/agent/<id>/run`、`/threads/*`、`/inspector-metadata` 各自独立，与小程序、桌面端共用）。
+- 前端 provider 原本**未显式指定传输**，`@copilotkit/react-native` 会取 `runtimeTransport: "auto"`：先 `GET ${runtimeUrl}/info`，**只有当响应状态是 2xx 才判定为 REST**；任何非 2xx（如刚启动时鉴权头未就绪的 401、模型未配置的 503、瞬时 5xx）都会**静默回退成 single-route**，改为向 `${runtimeUrl}` 本身 `POST { method: "info" }` 信封。
+- 该信封打到 multi-route 后端后匹配不到任何路由 → 返回 404 诊断错误 `single_route_envelope_against_multi_route_runtime`。
+
+**处理**
+
+- [App.tsx](../apps/mobile/App.tsx)：在 `<CopilotKitProvider>` 上显式加 `useSingleEndpoint={false}`，**强制固定 REST 传输**、不再走 SDK 的自动协商，并附中文注释说明原因。
+- 选择前端固定 REST 而非「把后端改成 single-route」：项目大量依赖 `/threads/*`、`/agent/<id>/run`、`/inspector-metadata` 等独立端点（小程序端亦如此），改后端会破坏既有集成。
+
+**验证**
+
+- 后端行为（curl 闭环）：带 token `GET /api/copilotkit/info` → 200（`version "1.70.1"`、agents `default`/`channel-mirror`）；带 token `POST /api/copilotkit`（`{"method":"info"}`）→ 404 + 上述诊断错误；`OPTIONS` 预检 → 204 头正确 → 确认后端 multi-route 完全正常。
+- 前端（Chrome DevTools 隔离上下文，注入 `#token=` 登录后抓网络）：全程为 REST 形态 —— `GET /api/copilotkit/info [200]`、`GET /api/copilotkit/inspector-metadata [200]`、`OPTIONS /api/copilotkit/threads?agentId=default [204]`，**无 single 信封 `POST /api/copilotkit`、无 404**。
+- `pnpm --dir apps/mobile typecheck`、`pnpm lint`（Biome 851 文件）均退出码 0。
+
 ### 2026-12-30 · 修复 CI typecheck（@types/react 双版本导致泛型坍缩）
 
 **背景**
@@ -82,13 +106,15 @@
 - [follow-up-suggestions.tsx](../apps/mobile/src/follow-up-suggestions.tsx)：
   - 去掉左侧 `CornerDownRight` 图标与 `icon` 样式，每条建议只留一行文字。
   - `row` 改为浅灰描边 + 纸面底色胶囊：`borderWidth 1` / `borderColor colors.line` /
-    `backgroundColor colors.paper` / `borderRadius 22`（新增文件级常量 `PILL_RADIUS`），
-    内距 `paddingVertical space.sm(12)` + `paddingHorizontal space.md(16)`，单行高度约 48px。
+    `backgroundColor colors.paper` / `borderRadius 16`（新增文件级常量 `PILL_RADIUS`）。
+  - **尺寸再收一档**（首版偏大，用户要求缩小）：文字由 `typography.body`（15/24）降到
+    13/19；内距由 `12/16` 收到 `paddingVertical space.xs(8)` + `paddingHorizontal space.sm(12)`，
+    单行高度从约 50px 降到约 37px（含 1px 描边）。
   - 列表 `alignItems: "flex-start"`，胶囊按文字宽度收窄、左对齐纵向堆叠（不再撑满整行）；
     `row` 加 `maxWidth: "100%"`，超长文案在容器内换行而不是溢出。
-  - 文字改用 `typography.body`（15/24）+ `colors.text`（深色正文），深色模式自动取反色；
+  - 文字颜色用 `colors.text`（深色正文），深色模式自动取反色；
     按压态由 `colors.overlay1` 换成 `colors.surfaceSoft`。
-  - 列表与条目间距统一为 `space.sm`，比原先的 6/2 更透气。
+  - 列表内条目间距 `space.xs(8)`，与自身外间距 `space.sm(12)` 拉开层级。
 
 **验证**
 

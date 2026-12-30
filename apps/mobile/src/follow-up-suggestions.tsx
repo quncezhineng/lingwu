@@ -14,7 +14,7 @@ import { Pressable, StyleSheet, View } from "react-native";
 import type { LingWuApi } from "./api";
 import { Text } from "./app-text";
 import { useTranslation } from "./i18n";
-import { colors, space, typography } from "./theme";
+import { colors, space } from "./theme";
 import { themed } from "./themed";
 
 /** 一轮对话内容，与服务端 `/api/suggestions` 的入参保持一致。 */
@@ -27,7 +27,7 @@ export interface FollowUpTurn {
 const MAX_TURNS = 6;
 
 /** 胶囊圆角：单行时接近半圆，换行变高后退化为大圆角矩形（与设计稿一致）。 */
-const PILL_RADIUS = 22;
+const PILL_RADIUS = 16;
 
 /** 依据最近几轮内容算一个签名，内容没变就不重复请求（避免每次渲染都打一次模型）。 */
 function turnsSignature(turns: readonly FollowUpTurn[]): string {
@@ -105,14 +105,14 @@ const styles = themed(() =>
   StyleSheet.create({
     list: {
       marginTop: space.sm,
-      gap: space.sm,
+      gap: space.xs,
       // 胶囊按文字宽度收窄、左对齐堆叠，而不是撑满整行。
       alignItems: "flex-start",
     },
     row: {
       maxWidth: "100%",
-      paddingVertical: space.sm,
-      paddingHorizontal: space.md,
+      paddingVertical: space.xs,
+      paddingHorizontal: space.sm,
       borderRadius: PILL_RADIUS,
       borderWidth: 1,
       borderColor: colors.line,
@@ -122,7 +122,8 @@ const styles = themed(() =>
       backgroundColor: colors.surfaceSoft,
     },
     text: {
-      ...typography.body,
+      fontSize: 13,
+      lineHeight: 19,
       color: colors.text,
     },
   }),
