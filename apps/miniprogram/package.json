@@ -27,7 +27,7 @@
     "@tarojs/cli": "4.3.3",
     "@tarojs/taro-loader": "4.3.3",
     "@tarojs/webpack5-runner": "4.3.3",
-    "@types/react": "^18.3.0",
+    "@types/react": "^19.1.0",
     "@types/webpack-env": "^1.18.0",
     "babel-preset-taro": "4.3.3",
     "postcss": "^8.4.38",

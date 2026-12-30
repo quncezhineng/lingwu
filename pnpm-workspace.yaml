@@ -27,6 +27,9 @@ minimumReleaseAgeExclude:
 
 overrides:
   "image-size": "2.0.4"
+  # 统一 @types/react 版本：避免 Taro(miniprogram) 的 18.x 被 pnpm 提升后，
+  # 使 @copilotkit/*.d.mts 解析回退到 React 18 类型，导致 mobile 端泛型坍缩（{} / never）。
+  "@types/react": "~19.1.0"
 
 patchedDependencies:
   metro@0.83.3: patches/metro@0.83.3.patch
