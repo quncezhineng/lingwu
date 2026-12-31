@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import {
   type ActionProposal,
   type CalendarEvent,
+  type GoogleActionInput,
   type ProposalInput,
   proposalSchema,
 } from "../../../packages/domain/src/index.ts";
@@ -12,13 +13,13 @@ import { backgroundFailure } from "./log.ts";
 interface Options {
   execute: (
     owner: string,
-    input: ProposalInput,
+    input: GoogleActionInput,
     connectionId?: string,
     targetVersion?: string,
   ) => Promise<string>;
   prepare?: (
     owner: string,
-    input: ProposalInput,
+    input: GoogleActionInput,
     connectionId?: string,
   ) => Promise<{
     input: ProposalInput;
@@ -27,6 +28,15 @@ interface Options {
   }>;
   connected: (owner: string) => Promise<boolean>;
   connection?: (owner: string) => Promise<{ id: string; account: string } | null>;
+  /**
+   * 「使用需确认」审批（P1）：`credential.use` 的独立执行器。与 `execute`/`connection`
+   * 解耦——它不依赖 Google 连接，而是解密保险箱里的凭据并把明文注入任务态。
+   * 仅在 `kind === "credential.use"` 时被调用；未提供则 credential 审批在批准时报错。
+   */
+  executeCredential?: (
+    owner: string,
+    input: Extract<ProposalInput, { kind: "credential.use" }>,
+  ) => Promise<string>;
   /**
    * 复核有结果后回调（已批准、已拒绝、已过期）。通知清理失败不能影响复核本身。
    */
@@ -56,17 +66,23 @@ export class ActionService {
       if (existing) return existing;
     }
     const parsed = proposalSchema.parse(raw);
-    const connection = await this.options.connection?.(owner);
-    if (this.options.connection && !connection)
+    // credential.use 是保险箱审批，与 Google 无关：跳过连接校验与 prepare。
+    const isCredentialUse = parsed.kind === "credential.use";
+    const connection = isCredentialUse ? null : await this.options.connection?.(owner);
+    if (!isCredentialUse && this.options.connection && !connection)
       throw new AppError("Connect Google before preparing an action", 409);
-    const prepared = await this.options.prepare?.(owner, parsed, connection?.id);
+    const prepared = isCredentialUse
+      ? undefined
+      : await this.options.prepare?.(owner, parsed, connection?.id);
     const input = proposalSchema.parse(prepared?.input ?? parsed);
     const title =
       input.kind === "email.send"
         ? `Send “${input.data.subject}”`
-        : input.kind === "calendar.delete"
-          ? `Delete ${input.data.title}`
-          : `${input.kind === "calendar.create" ? "Create" : "Update"} ${input.data.title}`;
+        : input.kind === "credential.use"
+          ? `Use “${input.data.name}”`
+          : input.kind === "calendar.delete"
+            ? `Delete ${input.data.title}`
+            : `${input.kind === "calendar.create" ? "Create" : "Update"} ${input.data.title}`;
     const createdAt = new Date(this.now()).toISOString();
     const proposal: ActionProposal = {
       id,
@@ -139,19 +155,21 @@ export class ActionService {
       await this.resolveReview(owner, expired);
       throw new AppError("This review expired. Create a fresh proposal.", 409);
     }
-    if (decision === "approve" && !(await this.options.connected(owner)))
-      throw new AppError("Google is disconnected. Reconnect before approving this action.", 409);
-    if (decision === "approve" && this.options.connection) {
-      const connection = await this.options.connection(owner);
-      if (
-        !connection ||
-        connection.id !== proposal.connectionId ||
-        connection.account !== proposal.account
-      )
-        throw new AppError(
-          "Google account or connection changed. Prepare a new action for the connected account.",
-          409,
-        );
+    if (decision === "approve" && proposal.kind !== "credential.use") {
+      if (!(await this.options.connected(owner)))
+        throw new AppError("Google is disconnected. Reconnect before approving this action.", 409);
+      if (this.options.connection) {
+        const connection = await this.options.connection(owner);
+        if (
+          !connection ||
+          connection.id !== proposal.connectionId ||
+          connection.account !== proposal.account
+        )
+          throw new AppError(
+            "Google account or connection changed. Prepare a new action for the connected account.",
+            409,
+          );
+      }
     }
     const claimed = await this.db.claim<ActionProposal>(
       owner,
@@ -190,12 +208,10 @@ export class ActionService {
     let finished: ActionProposal;
     try {
       const input = proposalSchema.parse({ kind: claimed.kind, data: claimed.data });
-      const result = await this.options.execute(
-        owner,
-        input,
-        claimed.connectionId,
-        claimed.targetVersion,
-      );
+      const result =
+        input.kind === "credential.use"
+          ? await this.executeCredential(owner, input)
+          : await this.options.execute(owner, input, claimed.connectionId, claimed.targetVersion);
       finished = { ...claimed, status: "succeeded", result };
     } catch (error) {
       const unknown =
@@ -211,6 +227,17 @@ export class ActionService {
     await this.db.put(owner, "actions", finished);
     await this.record(owner, finished, finished.result ?? finished.error ?? finished.status);
     return finished;
+  }
+  private async executeCredential(
+    owner: string,
+    input: Extract<ProposalInput, { kind: "credential.use" }>,
+  ): Promise<string> {
+    if (!this.options.executeCredential)
+      throw new AppError(
+        "Credential use requires an approved executor; vault is not wired for this deployment",
+        503,
+      );
+    return this.options.executeCredential(owner, input);
   }
   private async record(owner: string, action: ActionProposal, detail: string) {
     await this.db.put(owner, "activity", {

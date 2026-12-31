@@ -9,3 +9,6 @@ process.env.COPILOTKIT_TELEMETRY_DISABLED = "true";
 // reaching the live API. Tests that need the client pass an explicit FinanceDbClient.
 process.env.FINANCEDB_API_KEY = "";
 process.env.FINANCEDB_API_BASE = "";
+// 记忆引擎同理：把 .env 里真实 Hindsight 地址清空，避免 forgetMemory 等路径在测试里
+// 误发真实 HTTP 请求（双库一致语义要求删除失败不吞错，测试环境必须让 Hindsight 关闭）。
+process.env.HINDSIGHT_BASE_URL = "";

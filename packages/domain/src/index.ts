@@ -199,6 +199,19 @@ export const eventDraftSchema = z
       ctx.addIssue({ code: "custom", message: "Invalid time zone", path: ["timeZone"] });
     }
   });
+/**
+ * 凭据保险箱的「使用需确认」审批（P1）：模型不直接读明文，而是声明要使用某条凭据
+ * 并给出用途，等待用户批准后由 `CredentialVaultService.reveal()` 解密注入，明文只在
+ * 经审批的调用点短暂存在，不落库、不进工具输入输出。
+ */
+export const credentialUseSchema = z.object({
+  credentialId: z.string().min(1),
+  /** 审批界面展示的凭据名（冗余一份，避免审批时还需回查保险箱）。 */
+  name: z.string().trim().min(1).max(80),
+  /** 模型声明本次使用的目的，供用户判断是否放行。 */
+  purpose: z.string().trim().min(1).max(500),
+});
+
 export const proposalSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("email.send"), data: emailDraftSchema }),
   z.object({ kind: z.literal("calendar.create"), data: eventDraftSchema }),
@@ -210,10 +223,13 @@ export const proposalSchema = z.discriminatedUnion("kind", [
     kind: z.literal("calendar.delete"),
     data: z.object({ calendarId: z.string(), eventId: z.string().min(1), title: z.string() }),
   }),
+  z.object({ kind: z.literal("credential.use"), data: credentialUseSchema }),
 ]);
 export type EmailDraft = z.infer<typeof emailDraftSchema>;
 export type EventDraft = z.infer<typeof eventDraftSchema>;
 export type ProposalInput = z.infer<typeof proposalSchema>;
+/** Google 专属的 action 输入（排除保险箱审批 `credential.use`）。 */
+export type GoogleActionInput = Exclude<ProposalInput, { kind: "credential.use" }>;
 export interface ActionProposal {
   target?: CalendarEvent;
   targetVersion?: string;

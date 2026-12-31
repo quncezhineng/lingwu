@@ -15,6 +15,7 @@ import {
   type DesktopDriver,
   type DesktopInfo,
   type DesktopRunOptions,
+  describeDesktopAction,
   desktopActionSchema,
   desktopCommand,
   desktopInput,
@@ -737,6 +738,24 @@ test("each desktop action maps to one xdotool call; coordinates and keys are val
   );
   assert.equal(input({ action: "scroll", scroll_direction: "down" }), "xdotool click --repeat 3 5");
   assert.equal(input({ action: "wait", duration: 2 }), "sleep 2");
+  // 界面自愈（P1-3）：可选 expect 预期态被接受并写入 describe（不参与 xdotool 输入）。
+  assert.ok(
+    desktopActionSchema.safeParse({
+      action: "left_click",
+      coordinate: [640, 400],
+      expect: "a Preferences dialog is visible",
+    }).success,
+  );
+  assert.match(
+    describeDesktopAction(
+      desktopActionSchema.parse({
+        action: "left_click",
+        coordinate: [640, 400],
+        expect: "a Preferences dialog is visible",
+      }),
+    ),
+    /expect "a Preferences dialog is visible"/,
+  );
   for (const bad of [
     { action: "mouse_move" },
     { action: "type" },
@@ -1058,6 +1077,9 @@ test("a delivered input with a lost response returns a durable uncertain receipt
         text.warning,
         /outcome is unknown.*before repeating.*do not automatically retry/,
       );
+      // 界面自愈（P1-3）：uncertain 时返回结构化 recovery 提示，指引模型先截图重定位，
+      // 而非盲目重试（绝不自动重放 send/submit/sign-in 类输入）。
+      assert.match(text.recovery ?? "", /re-locate/i);
       const receipt = await db.get<ComputerCommand>(
         owner,
         "computer-desktop-actions",

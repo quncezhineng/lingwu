@@ -216,7 +216,7 @@ export function computerTools(
       ? [
           tool(
             "use_desktop",
-            `See and operate the computer's graphical desktop. Actions: screenshot, left_click, double_click, right_click, mouse_move, type, key, scroll, wait. Coordinates are [x, y] pixels in the ${resolution.join("x")} screenshot. Every action returns a new screenshot. Fails when the computer is stopped; start it first.`,
+            `See and operate the computer's graphical desktop. Actions: screenshot, left_click, double_click, right_click, mouse_move, type, key, scroll, wait. Coordinates are [x, y] pixels in the ${resolution.join("x")} screenshot. Every action returns a new screenshot. Fails when the computer is stopped; start it first. Optionally set "expect" to state the screen you expect after the action; compare the returned screenshot against it, and if the effect is missing, take a fresh screenshot to re-locate before the next action (never blindly repeat a send/submit/sign-in action).`,
             desktopActionSchema.safeExtend({ operationId: z.string().min(1).max(120) }),
             async ({ operationId, ...action }) => {
               const shot = await computer.desktopAction(owner, action, {
@@ -224,6 +224,7 @@ export function computerTools(
               });
               // A text part plus an image part: the model sees the screenshot in this
               // run, while chat history keeps only the text (see tanstack-agent.ts).
+              const uncertain = shot.receipt.status === "interrupted";
               return [
                 {
                   type: "text" as const,
@@ -236,6 +237,12 @@ export function computerTools(
                       ? "attached as an image for this step only"
                       : "unavailable",
                     warning: shot.warning,
+                    ...(uncertain
+                      ? {
+                          recovery:
+                            "Outcome unknown; the coordinates may have drifted or the effect did not land. Take a fresh screenshot, compare it against your expected state, and re-locate before the next action. Never blindly repeat a send/submit/sign-in action.",
+                        }
+                      : {}),
                   }),
                 },
                 ...(shot.data

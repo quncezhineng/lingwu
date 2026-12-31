@@ -393,3 +393,50 @@ test("a review past its expiry stops waiting for the person", async () => {
     "a review still inside its window keeps waiting",
   );
 });
+
+test("credential.use approval decrypts via the vault executor, not the Google path", async () => {
+  // 「使用需确认」审批（P1）：credential.use 走独立的 executeCredential 执行器，
+  // 不要求 Google 连接，也不走 execute（Google）回调。
+  let googleCalls = 0;
+  let revealed: string | undefined;
+  const service = new ActionService(db, {
+    // 故意让 connected 恒 false 且 connection 恒 null，验证 credential.use 不受影响。
+    connected: async () => false,
+    connection: async () => null,
+    execute: async () => {
+      googleCalls++;
+      return "google-sent";
+    },
+    executeCredential: async (_owner, input) => {
+      revealed = input.data.credentialId;
+      return "secret-value";
+    },
+  });
+  const proposal = await service.propose("credential-user", {
+    kind: "credential.use",
+    data: { credentialId: "cred-1", name: "站点登录", purpose: "登录内部后台拉取数据" },
+  });
+  assert.equal(proposal.status, "awaiting_review");
+  assert.equal(proposal.title, "Use “站点登录”");
+  assert.equal(proposal.account, undefined, "credential.use 不绑定 Google 账户");
+
+  const decided = await service.decide("credential-user", proposal.id, proposal.hash, "approve");
+  assert.equal(decided.status, "succeeded");
+  assert.equal(decided.result, "secret-value");
+  assert.equal(revealed, "cred-1");
+  assert.equal(googleCalls, 0, "credential.use 不得触发 Google 执行器");
+});
+
+test("credential.use without an executor fails closed on approval", async () => {
+  const service = new ActionService(db, {
+    connected: async () => false,
+    execute: async () => "unused",
+  });
+  const proposal = await service.propose("no-vault-user", {
+    kind: "credential.use",
+    data: { credentialId: "cred-1", name: "站点登录", purpose: "登录" },
+  });
+  const decided = await service.decide("no-vault-user", proposal.id, proposal.hash, "approve");
+  assert.equal(decided.status, "failed");
+  assert.match(decided.error ?? "", /executor/i);
+});

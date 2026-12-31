@@ -934,8 +934,8 @@ function AccountMenu({
   email: string;
   avatarUrl?: string;
   compact: boolean;
-  /** 手机首页把头像菜单贴在左上角圆钮下方。不传时仍贴在底栏头像上方。 */
-  anchor?: { top: number; left: number };
+  /** 手机首页把头像菜单贴在左下角头像上方（坐标随头像行位置传入）。不传时仍贴在底栏头像上方。 */
+  anchor?: { bottom: number; left: number };
   onClose: () => void;
   onProfile: () => void;
   onSettings: () => void;
@@ -967,7 +967,7 @@ function AccountMenu({
           style={{
             position: "absolute",
             ...(anchor
-              ? { top: anchor.top, left: anchor.left }
+              ? { bottom: anchor.bottom, left: anchor.left }
               : { left: compact ? space.md : space.sm, bottom: compact ? 72 : 58 }),
             width: menuWidth,
             padding: space.compact,
@@ -2725,13 +2725,15 @@ export function AgentProductShell({
             </SafeAreaView>
           </View>
         )}
+        {/* 头像已移到手机首页左下角，弹窗贴着它向上展开：
+            16 = 悬浮控件外边距（edge），44 = 头像直径（MOBILE_CONTROL），10 = 与头像的间距。 */}
         {phone && mobileAccountMenu && (
           <AccountMenu
             name={workspace.profile.name.trim() || t("agentSpace.account")}
             email={workspace.profile.email}
             avatarUrl={workspace.profile.avatarUrl}
             compact
-            anchor={{ top: insets.top + 16 + 44 + 10, left: 16 }}
+            anchor={{ bottom: insets.bottom + 16 + 44 + 10, left: 16 }}
             onClose={() => setMobileAccountMenu(false)}
             onProfile={() => {
               setMobileAccountMenu(false);

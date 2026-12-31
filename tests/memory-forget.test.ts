@@ -62,3 +62,30 @@ test("forgetMemory returns false and skips Hindsight when missing", async () => 
     await db.close();
   }
 });
+
+test("forgetMemory rolls back local deletion when Hindsight delete fails", async () => {
+  // 双库一致（P1-3）：Hindsight 删除失败时本地记录保留、整个操作抛错，
+  // 不再「本地删了、Hindsight 残留孤儿」。
+  const db = await createStore();
+  try {
+    const mock = makeMemoryMock();
+    mock.deleteDocument = async () => {
+      throw new Error("Hindsight DELETE failed: 503");
+    };
+    const service = makeService(db, mock);
+    await db.put("owner", "memories", {
+      id: "mem-1",
+      agentId: "agent-a",
+      kind: "fact",
+      text: "偏好",
+      source: "test",
+      createdAt: "2026-01-01T00:00:00.000Z",
+    } satisfies AgentMemoryV2);
+    await assert.rejects(() => service.forgetMemory("owner", "mem-1"), /Hindsight DELETE failed/);
+    // 本地记录必须保留，不能出现「本地删了、远端还在」的孤儿。
+    const still = await db.get("owner", "memories", "mem-1");
+    assert.ok(still, "Hindsight 删除失败时本地记录应回滚保留");
+  } finally {
+    await db.close();
+  }
+});

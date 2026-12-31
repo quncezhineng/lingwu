@@ -42,7 +42,17 @@ import {
   mergeMissingAgentFields,
   type PersistedAgentSpace,
 } from "./agent-space.ts";
+import {
+  appPermissionsSchema,
+  readAppPermissions,
+  writeAppPermissions,
+} from "./app-permissions.ts";
 import { createAppleAuth } from "./apple-auth.ts";
+import {
+  approvalSettingsSchema,
+  readApprovalSettings,
+  writeApprovalSettings,
+} from "./approval-settings.ts";
 import { createAuth } from "./auth.ts";
 import { BrowserService } from "./browser.ts";
 import { ChannelMirror } from "./channel-mirror.ts";
@@ -50,6 +60,7 @@ import { ComputerService, type DockerRunner } from "./computer.ts";
 import { computerRoutes } from "./computer-routes.ts";
 import { assertApiDeploymentConfig, type Config } from "./config.ts";
 import { appConnectorRoutes } from "./connectors/routes.ts";
+import { listConnectors } from "./connectors/service.ts";
 import { type ArchivedMessage, ConversationArchive } from "./conversation-archive.ts";
 import {
   ConversationHistory,
@@ -544,6 +555,7 @@ export async function createApp(
   // 分享是「对外承诺长期有效」的链接，单独一套持久化：本地库 + Supabase 双写，
   // 避免数据目录重建后已发出去的链接集体失效（见 share-store.ts）。
   const shares = createShareStore({ db, config });
+  const vault = new CredentialVaultService(db, config);
   const actions = new ActionService(db, {
     execute: (owner, input, connectionId, targetVersion) =>
       workspace.execute(owner, input, connectionId, targetVersion),
@@ -551,10 +563,11 @@ export async function createApp(
     connected: (owner) => workspace.connected(owner),
     connection: (owner) => workspace.connection(owner),
     decided: (owner, action) => resolveTaskNotifications(db, owner, action.taskId),
+    // 「使用需确认」审批（P1）：批准后解密保险箱凭据并注入任务态，明文只在这一调用点短暂存在。
+    executeCredential: (owner, input) => vault.reveal(owner, input.data.credentialId),
   });
   const browser = new BrowserService(db, config, auth, files);
   const computer = new ComputerService(db, config, options.docker);
-  const vault = new CredentialVaultService(db, config);
   const agent = new AgentService(
     db,
     config,
@@ -1063,6 +1076,31 @@ export async function createApp(
     await next();
   });
   appConnectorRoutes(app, { db, config, files });
+  // 应用权限：账户级 app（连接器）授权清单。GET 返回已连接 app + 授权状态，
+  // PUT 保存停用清单（只存显式停用的 slug，缺省即授权）。
+  app.get("/api/app-permissions", async (c) => {
+    const owner = c.get("owner");
+    const [connectors, permissions] = await Promise.all([
+      listConnectors({ db, config, files }, owner),
+      readAppPermissions(db, owner),
+    ]);
+    const connected = connectors.filter((item) => item.connected);
+    return c.json({
+      items: connected.map((item) => ({
+        slug: item.slug,
+        name: item.name,
+        toolCount: item.toolCount,
+        enabled: !permissions.disabled.includes(item.slug),
+      })),
+      disabled: permissions.disabled,
+    });
+  });
+  app.put("/api/app-permissions", async (c) => {
+    const owner = c.get("owner");
+    const permissions = appPermissionsSchema.parse(await c.req.json());
+    await writeAppPermissions(db, owner, permissions);
+    return c.json({ ok: true });
+  });
   // 账号级 IM 通知连接：与「连接」页的只读 MCP 连接、多 Agent 群聊的「频道」都不同。
   notifyConnectionRoutes(app, { service: notify, dispatcher: notifyDispatcher });
   // 设置页「意见反馈」：用户提交的建议/问题落库保存，按 owner 隔离。
@@ -1668,6 +1706,16 @@ export async function createApp(
   app.route("/api/conversation/stream", conversationStreamRoutes(conversationStream));
   app.route("/api/computer", computerRoutes(computer, files));
   app.route("/api/credential-vault", credentialVaultRoutes(vault));
+  // 智能体权限（审批）设置：读取/保存审批模式与「始终询问 / 无需询问即允许」规则。
+  app.get("/api/approval-settings", async (c) =>
+    c.json(await readApprovalSettings(db, c.get("owner"))),
+  );
+  app.put("/api/approval-settings", async (c) => {
+    const owner = c.get("owner");
+    const settings = approvalSettingsSchema.parse(await c.req.json());
+    await writeApprovalSettings(db, owner, settings);
+    return c.json({ ok: true });
+  });
   // 对话分享：`POST /api/shares` 需登录，`GET /s/:id` 是给收件人看的公开页面。
   app.route("/api/shares", shareApiRoutes({ shares, config }));
   app.route("/s", sharePageRoutes({ shares, config }));

@@ -609,6 +609,55 @@ export class Store {
     return state;
   }
   /**
+   * 事件订阅驱动（P1-2）的基础设施：读全局事件序号游标。
+   *
+   * events 的 seq 是 BIGSERIAL 全局单调递增（跨 stream）。维护补偿用「记住上次消费到
+   * 的 seq、下次只读更大 seq 的增量」替代对 records 的全表扫描，把 Egress 从「全量
+   * 拉回」降到「只拉新落的事件」。
+   */
+  async latestEventSeq(): Promise<string> {
+    const result = await this.db.query("SELECT COALESCE(MAX(seq), 0) AS seq FROM events");
+    const row = result.rows[0] as unknown as { seq?: string | number };
+    return String(row.seq ?? "0");
+  }
+  /**
+   * 按全局 seq 增量读事件（跨 stream），按 seq 升序返回，用于事件订阅式维护补偿。
+   * `afterSeq` 之后的、至多 `limit` 条；调用方推进游标到返回结果的最后一条 seq。
+   */
+  async readEventsSince(
+    afterSeq: string,
+    limit = 500,
+  ): Promise<
+    {
+      seq: string;
+      owner: string;
+      streamKind: string;
+      streamId: string;
+      version: number;
+      eventType: string;
+      payload: Record<string, unknown>;
+    }[]
+  > {
+    const result = await this.db.query(
+      `SELECT seq::text AS seq, owner, stream_kind AS "streamKind", stream_id AS "streamId",
+              version, event_type AS "eventType", payload
+       FROM events WHERE seq > $1::bigint ORDER BY seq ASC LIMIT $2`,
+      [afterSeq, limit],
+    );
+    return result.rows.map(
+      (row) =>
+        row as unknown as {
+          seq: string;
+          owner: string;
+          streamKind: string;
+          streamId: string;
+          version: number;
+          eventType: string;
+          payload: Record<string, unknown>;
+        },
+    );
+  }
+  /**
    * 追加（或覆盖同 seq 的）对话流事件，一条 SQL 写完一批。
    *
    * 回放窗口原先每 400ms 把整个事件数组（最多 2000 条 / 8MB）重写成 records 里的一行；

@@ -4,6 +4,7 @@ import { defineTool, type ToolDefinition } from "@copilotkit/runtime/v2";
 import { z } from "zod";
 import type { AgentTask } from "../../../../packages/domain/src/agent.ts";
 import {
+  credentialUseSchema,
   emailDraftSchema,
   eventDraftSchema,
   ORCHESTRATION_REQUIRED_MARKER,
@@ -14,6 +15,7 @@ import {
 } from "../../../../packages/domain/src/orchestration.ts";
 import { agentMailInstructions, createAgentMailTools } from "../agent-mail/tools.ts";
 import { agentModelForThread } from "../agent-space.ts";
+import { isAppEnabled, readAppPermissions } from "../app-permissions.ts";
 import { computerInstructions, computerTools } from "../computer-tools.ts";
 import {
   defaultMemoryTopK,
@@ -362,6 +364,32 @@ export async function executeModelTask(
       },
     ),
     tool(
+      "use_credential",
+      "Request to use a stored credential (from the credential vault) for this task. This pauses the task for a separate user approval; the secret itself is NEVER returned to you — after approval it is injected into saved task state for the continuing run. Only call this when a concrete step genuinely needs the secret, and state a clear purpose so the user can decide.",
+      credentialUseSchema,
+      async (data) => {
+        const key = createHash("sha256")
+          .update(JSON.stringify({ kind: "credential.use", data }))
+          .digest("hex");
+        const action = await service.prepare(
+          owner,
+          task,
+          { kind: "credential.use", data },
+          key,
+          ctx,
+        );
+        if (action.status === "succeeded") {
+          task = await ctx.checkpoint({
+            state: { ...task.state, approvalResult: action.result },
+            actionId: null,
+          });
+          return { status: "succeeded", actionId: action.id, result: action.result };
+        }
+        outcome = { status: "waiting_approval", actionId: action.id };
+        return { status: "waiting_approval", actionId: action.id };
+      },
+    ),
+    tool(
       "ask_user",
       "Pause for a fact or decision that is missing",
       z.object({ question: z.string().min(1).max(2000) }),
@@ -583,14 +611,19 @@ export async function executeModelTask(
         tool: z.string().trim().min(1).max(80).optional(),
         arguments: z.record(z.string(), z.unknown()).optional(),
       }),
-      async ({ slug, tool: toolName, arguments: toolArgs }) =>
-        invokeConnection(
+      async ({ slug, tool: toolName, arguments: toolArgs }) => {
+        // 账户级「应用权限」：用户停用的 app，Agent 不能再调它的工具。
+        const permissions = await readAppPermissions(service.db, owner);
+        if (!isAppEnabled(permissions, slug))
+          return { error: "这个应用已被你在「权限 → 应用权限」里停用。重新开启后才能使用。" };
+        return invokeConnection(
           { db: service.db, config, files: service.files },
           owner,
           slug,
           toolName,
           toolArgs ?? {},
-        ),
+        );
+      },
     ),
   );
   // 记忆按「任务作用域」读取并取 Top-K（T09）：账户级共享 + 执行 Agent 私有 + 任务所在

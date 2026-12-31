@@ -40,6 +40,9 @@ export type Detail =
   | { type: "delegate"; goalId?: string; milestoneId?: string; kind?: AgentTask["kind"] }
   | { type: "notifications" }
   | { type: "computer" }
+  | { type: "credentials" }
+  | { type: "permissions" }
+  | { type: "app-permissions" }
   | { type: "archived" }
   | { type: "model-settings" }
   | { type: "notify-connections" }

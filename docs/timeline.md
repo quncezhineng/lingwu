@@ -5,6 +5,63 @@
 
 ## 变更记录
 
+### 2026-12-31 · 移动端首页账户弹窗改为贴着左下角头像展开
+
+**背景**
+
+- 手机首页悬浮控件里，用户头像上一轮从左上角移到了左下角（见下一条记录）。
+- 但点击头像弹出的账户菜单 `AccountMenu` 仍固定贴在**左上角**原位置
+  （`anchor={{ top: insets.top + 16 + 44 + 10, left: 16 }}`），头像挪走后弹窗与头像相距一整屏，
+  用户反馈「点击左下角的用户头像，弹窗要靠近这个头像」。
+
+**处理**
+
+- [agent-product.tsx](../apps/mobile/src/agent-product.tsx)：
+  - `AccountMenu` 的 `anchor` 由 `{ top; left }` 改为 `{ bottom; left }`，
+    取 `bottom` 时弹窗底边贴锚点向上展开，正好落在头像上方；不传时仍回退到原底栏位置
+    （`left: compact ? space.md : space.sm, bottom: compact ? 72 : 58`），行为不变。
+  - 手机首页调用处改为 `anchor={{ bottom: insets.bottom + 16 + 44 + 10, left: 16 }}`：
+    `insets.bottom` 补安全区，`16` 为悬浮控件外边距（edge），`44` 为头像直径（`MOBILE_CONTROL`），
+    `10` 为弹窗与头像的间距，与头像列同一套坐标。
+- 仅改定位，弹窗内容、尺寸、交互不变。
+
+**验证**
+
+- `npx tsc --noEmit -p apps/mobile/tsconfig.json` 退出码 0；`biome check` 对该文件无告警。
+
+**注意事项**
+
+- 头像列靠屏幕底部且左侧对齐，因此弹窗向上展开后左侧与头像左缘对齐（`left: 16`）、
+  底边在头像上方 10px；窗口高度不足以容纳弹窗时仍是同一起点。
+- 若后续再调整头像在悬浮列中的位置，需同步更新这里的 `16 / 44 / 10` 三个常量。
+
+### 2026-12-31 · 移动端首页左侧栏：用户头像与通知/搜索按钮互换位置
+
+**背景**
+
+- 手机宽度的 bots 首页（`MobileBotsHome`）左侧沿竖向排着一列悬浮控件：
+  上方是用户头像（进「我的」），左下角是通知（铃铛）与搜索两个圆形按钮。
+- 用户希望把这两组功能对调：头像移到左下角，通知 + 搜索移到左上角。
+
+**处理**
+
+- [mobile-bots-home.tsx](../apps/mobile/src/mobile-bots-home.tsx)，只调整两处悬浮行的内容，其余控件不动：
+  - 顶部行：原「用户头像」换成「通知 + 搜索」两个圆形按钮（`mobileGlassStyle` + `floatingControl`），
+    行内补 `gap: 10` 让两个圆钮间距与底部行一致；右上角的「新建（+）」保持不动。
+  - 底部行：原「通知 + 搜索」换成「用户头像」（`AccountAvatar`，尺寸 `MOBILE_CONTROL`）放在最左，
+    其后仍是「今天」入口（受 `todayEnabled` 开关控制）与「连接应用」按钮。
+- 两个按钮的 `testID` / `accessibilityLabel` / `onPress` 均随元素一起搬迁，功能与可访问性不变。
+
+**验证**
+
+- `npx tsc --noEmit -p apps/mobile/tsconfig.json` 退出码 0；`biome check` 对该文件无告警。
+
+**注意事项**
+
+- 底部行里「连接应用」仍是 `flex: 1`：头像占用原本两个圆钮的位置后，该按钮会相应变宽、
+  起点更靠左，这是同一行内的自然回流，未额外加留白。
+- 若后续恢复 `todayEnabled`，「今天」胶囊会插在头像与「连接应用」之间。
+
 ### 2026-12-31 · 自选页筛选区改为胶囊切换器
 
 **背景**

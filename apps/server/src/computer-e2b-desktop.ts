@@ -271,6 +271,15 @@ export const desktopActionSchema = z
     scroll_direction: z.enum(["up", "down", "left", "right"]).optional(),
     scroll_amount: z.number().int().min(1).max(15).optional().describe("Wheel clicks, default 3"),
     duration: z.number().min(0.1).max(10).optional().describe("Seconds to wait, default 1"),
+    expect: z
+      .string()
+      .min(1)
+      .max(500)
+      .optional()
+      .describe(
+        "Optional expected state after this action (e.g. 'a dialog titled Preferences is visible'). " +
+          "Not auto-verified; inspect the returned screenshot against this and re-locate coordinates if the effect is missing.",
+      ),
   })
   .superRefine((value, ctx) => {
     const need = (field: "coordinate" | "text" | "scroll_direction", present: boolean) => {
@@ -305,6 +314,7 @@ export function describeDesktopAction(action: DesktopAction) {
     action.text && JSON.stringify(action.text.slice(0, 200)),
     action.scroll_direction && `${action.scroll_direction} ${action.scroll_amount ?? 3}`,
     action.action === "wait" && `${action.duration ?? 1}s`,
+    action.expect && `expect ${JSON.stringify(action.expect.slice(0, 120))}`,
   ]
     .filter(Boolean)
     .join(" ");

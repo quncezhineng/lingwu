@@ -8,8 +8,8 @@ import type {
   CalendarEvent,
   CapabilityInstall,
   Deliverable,
+  GoogleActionInput,
   Mail,
-  ProposalInput,
   ResearchSpace,
   Workspace,
 } from "../../../packages/domain/src/index.ts";
@@ -468,7 +468,7 @@ export class WorkspaceService {
       files,
     };
   }
-  async prepare(owner: string, input: ProposalInput, connectionId?: string) {
+  async prepare(owner: string, input: GoogleActionInput, connectionId?: string) {
     if (input.kind === "email.send") {
       for (const id of input.data.attachmentIds) await this.files.get(owner, id);
       return { input };
@@ -489,7 +489,7 @@ export class WorkspaceService {
   }
   async execute(
     owner: string,
-    input: ProposalInput,
+    input: GoogleActionInput,
     connectionId?: string,
     targetVersion?: string,
   ): Promise<string> {

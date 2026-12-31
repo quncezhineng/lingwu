@@ -647,59 +647,10 @@ export function MobileBotsHome({
           right: edge,
           flexDirection: "row",
           alignItems: "center",
-        }}
-      >
-        <Pressable
-          testID="mobile-bots-account"
-          accessibilityRole="button"
-          accessibilityLabel={t("agentSpace.personalCenter")}
-          onPress={onAccount}
-          style={({ pressed }) => ({
-            borderRadius: radius.full,
-            opacity: pressed ? 0.86 : 1,
-            ...shadow.composer,
-          })}
-        >
-          <AccountAvatar
-            avatarUrl={workspace.profile.avatarUrl}
-            name={nickname}
-            size={MOBILE_CONTROL}
-            borderRadius={MOBILE_CONTROL / 2}
-          />
-        </Pressable>
-        <View pointerEvents="none" style={{ flex: 1 }} />
-        <View ref={createButtonRef}>
-          <Pressable
-            testID="mobile-bots-create"
-            accessibilityRole="button"
-            accessibilityLabel={t("agentSpace.createEntry")}
-            onPress={() =>
-              createButtonRef.current?.measureInWindow((x, y, width, height) => {
-                setCreateMenuAnchor({ x, y, width, height });
-              })
-            }
-            style={({ pressed }) => [
-              mobileGlassStyle(pressed),
-              floatingControl,
-              { borderRadius: radius.full },
-            ]}
-          >
-            <Plus size={22} color={colors.text} />
-          </Pressable>
-        </View>
-      </View>
-      <View
-        pointerEvents="box-none"
-        style={{
-          position: "absolute",
-          left: edge,
-          right: edge,
-          bottom: edge,
-          flexDirection: "row",
-          alignItems: "center",
           gap: 10,
         }}
       >
+        {/* 左上角：通知 + 搜索（原在左下角，与用户头像交换）。 */}
         <Pressable
           testID="mobile-bots-notifications"
           accessibilityRole="button"
@@ -741,6 +692,58 @@ export function MobileBotsHome({
           ]}
         >
           <Search size={18} color={colors.text} />
+        </Pressable>
+        <View pointerEvents="none" style={{ flex: 1 }} />
+        <View ref={createButtonRef}>
+          <Pressable
+            testID="mobile-bots-create"
+            accessibilityRole="button"
+            accessibilityLabel={t("agentSpace.createEntry")}
+            onPress={() =>
+              createButtonRef.current?.measureInWindow((x, y, width, height) => {
+                setCreateMenuAnchor({ x, y, width, height });
+              })
+            }
+            style={({ pressed }) => [
+              mobileGlassStyle(pressed),
+              floatingControl,
+              { borderRadius: radius.full },
+            ]}
+          >
+            <Plus size={22} color={colors.text} />
+          </Pressable>
+        </View>
+      </View>
+      <View
+        pointerEvents="box-none"
+        style={{
+          position: "absolute",
+          left: edge,
+          right: edge,
+          bottom: edge,
+          flexDirection: "row",
+          alignItems: "center",
+          gap: 10,
+        }}
+      >
+        {/* 左下角：用户头像（原在左上角，与通知/搜索交换）。 */}
+        <Pressable
+          testID="mobile-bots-account"
+          accessibilityRole="button"
+          accessibilityLabel={t("agentSpace.personalCenter")}
+          onPress={onAccount}
+          style={({ pressed }) => ({
+            borderRadius: radius.full,
+            opacity: pressed ? 0.86 : 1,
+            ...shadow.composer,
+          })}
+        >
+          <AccountAvatar
+            avatarUrl={workspace.profile.avatarUrl}
+            name={nickname}
+            size={MOBILE_CONTROL}
+            borderRadius={MOBILE_CONTROL / 2}
+          />
         </Pressable>
         {/* 「今天」入口由 features.ts 的 todayEnabled 开关控制：默认隐藏渲染，
             today 页面与 navigate("today") 逻辑保留，恢复时把开关改成 true 即可。 */}

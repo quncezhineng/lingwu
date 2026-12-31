@@ -258,3 +258,29 @@ test("service: createTask appends task_created and control appends pause/resume 
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test("event subscription cursor reads incrementally by global seq across streams", async () => {
+  // 事件订阅驱动（P1-2）基础设施：latestEventSeq 返回全局最大 seq，
+  // readEventsSince 只返回比游标更大的事件（跨 stream），按 seq 升序。
+  const db = await createStore();
+  try {
+    assert.equal(await db.latestEventSeq(), "0");
+    await db.appendEvent(owner, "task", "t1", "task_created", { id: "t1" });
+    await db.appendEvent(owner, "task", "t1", "task_completed", { status: "succeeded" });
+    await db.appendEvent(owner, "mail", "m1", "mail_received", { id: "m1" });
+    const max = await db.latestEventSeq();
+    assert.ok(Number(max) >= 3, "latestEventSeq 应反映已落的事件总数");
+
+    const since = await db.readEventsSince("1", 100);
+    assert.ok(since.length >= 2, "应从 seq>1 起读回后续事件");
+    assert.deepEqual(since.map((e) => e.seq).slice(0, 2), ["2", "3"], "按全局 seq 升序返回");
+    assert.equal(since[0]?.eventType, "task_completed");
+    assert.equal(since[1]?.eventType, "mail_received");
+
+    // 推进游标后不再读回旧事件。
+    const after = await db.readEventsSince(String(Number(max)), 100);
+    assert.equal(after.length, 0, "游标推进后不重复消费");
+  } finally {
+    await db.close();
+  }
+});

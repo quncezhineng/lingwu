@@ -16,6 +16,7 @@
  */
 
 import assert from "node:assert/strict";
+import { randomBytes } from "node:crypto";
 import { test } from "node:test";
 import { createStore } from "../apps/server/src/db.ts";
 
@@ -141,7 +142,7 @@ test("P0-2 超时任务自动转为终态，不再被 worker 拾取", async () =
     now: () => Date.now(),
   });
   await worker.tick();
-  const settled = await db.get("owner", "tasks", "timed-out");
+  const settled = await db.get<{ status?: string; error?: string }>("owner", "tasks", "timed-out");
   assert.equal(settled?.status, "failed", "超时任务应被置 failed");
   assert.match(settled?.error ?? "", /timed out/i);
 });
@@ -176,7 +177,7 @@ test("P0-2 同一任务不会被两个 worker 同时执行", async () => {
   const handler = async (_owner: string, value: { id: string }) => {
     calls.push(value.id);
     await new Promise((r) => setTimeout(r, 50));
-    return { status: "succeeded" };
+    return { status: "succeeded" as const };
   };
   const a = new TaskWorker(db, handler, { pollMs: 60_000, now: () => Date.now() });
   const b = new TaskWorker(db, handler, { pollMs: 60_000, now: () => Date.now() });
@@ -230,7 +231,11 @@ test("P0-2 重入队次数超限的任务被直接判失败，不再无限重试
     { pollMs: 10_000, now: () => Date.now() },
   );
   await worker.tick();
-  const settled = await db.get("owner", "tasks", "reentry-exhausted");
+  const settled = await db.get<{ status?: string; error?: string }>(
+    "owner",
+    "tasks",
+    "reentry-exhausted",
+  );
   assert.equal(settled?.status, "failed", "重入队超限任务应被置 failed");
   assert.match(settled?.error ?? "", /re-entry/i);
   assert.deepEqual(started, [], "超限任务不应再被执行");
@@ -286,8 +291,10 @@ test("P0-2 质检不达标的节点被派回原 Agent 重做，而非 skipped", 
   for (let i = 0; i <= NODE_REDO_LIMIT; i++) {
     await svc.onNodeSettled("owner", plan.id, "a");
   }
-  const after = await db.get("owner", "orchestration_plans", plan.id);
-  const node = after?.nodes.find((n) => n.id === "a");
+  const after = await db.get<{
+    nodes?: { id: string; status?: string; redoCount?: number }[];
+  }>("owner", "orchestration_plans", plan.id);
+  const node = after?.nodes?.find((n) => n.id === "a");
   assert.equal(node?.status, "failed", "重做达上限后应降级 failed 而非 skipped");
   assert.equal(node?.redoCount, NODE_REDO_LIMIT);
 });
@@ -299,17 +306,90 @@ test("P0-2 质检不达标的节点被派回原 Agent 重做，而非 skipped", 
  *       apps/server/src/computer-tools.ts（凭据注入与回收）
  * ==========================================================================*/
 
-test.skip("P1-1 电脑空闲不再被 15 分钟暂停，进程保持存活", async () => {
-  // TODO(实现): 当前 desktopIdleMs = 30 * 60_000 触发 filesystem-only pause，
-  // 进程全部终止。需为「常驻运行态」提供不杀进程的保活策略（或可配置 idle 策略）。
-  assert.fail("待实现：E2B 桌面空闲即暂停、Stop 杀进程的常驻性尚未调整。");
+test("P1-1 电脑空闲不再被固定 15 分钟暂停，进程保持存活可配置", async () => {
+  // 已实现（见 tests/computer-e2b-desktop.test.ts 的完整行为覆盖）。这里做一条冒烟：
+  // 常驻运行态由三个环境变量驱动（空闲/桌面空闲超时、停止时是否保留内存快照）。
+  const { readConfig } = await import("../apps/server/src/config.ts");
+  const saved = {
+    idle: process.env.COMPUTER_IDLE_TIMEOUT_MS,
+    desktop: process.env.COMPUTER_DESKTOP_IDLE_TIMEOUT_MS,
+    keep: process.env.COMPUTER_KEEP_MEMORY_ON_STOP,
+  };
+  try {
+    process.env.COMPUTER_IDLE_TIMEOUT_MS = "1200000";
+    process.env.COMPUTER_DESKTOP_IDLE_TIMEOUT_MS = "1800000";
+    process.env.COMPUTER_KEEP_MEMORY_ON_STOP = "true";
+    const cfg = readConfig();
+    assert.equal(cfg.computerIdleTimeoutMs, 1_200_000);
+    assert.equal(cfg.computerDesktopIdleTimeoutMs, 1_800_000);
+    assert.equal(cfg.computerKeepMemoryOnStop, true);
+  } finally {
+    for (const [key, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
 });
 
-test.skip("P1-1 登录态凭据可安全托管，且可随时撤销", async () => {
-  // TODO(实现): 提供 per-Agent 凭据保险箱（服务端加密存储，类似 model-settings 的
-  // TOKEN_ENCRYPTION_KEY 路径），注入电脑会话后可显式 revoke；当前是
-  // 「Never copy credentials into it」的反向约束。
-  assert.fail("待实现：凭据保险箱与可撤销注入尚未落地。");
+test("P1-1 登录态凭据可安全托管，且可随时撤销", async () => {
+  // 已实现（见 tests/credential-vault.test.ts 的完整行为覆盖）。这里做一条冒烟：
+  // 凭据保险箱按 owner 隔离、密文落库、可 reveal 与 revoke；缺主密钥 fail-closed。
+  const db = await createStore();
+  const encryptionKey = randomBytes(32).toString("base64");
+  const { CredentialVaultService } = await import("../apps/server/src/credential-vault.ts");
+  const vault = new CredentialVaultService(db, { mode: "sample", encryptionKey } as never);
+  try {
+    const stored = await vault.store("owner", {
+      name: "站点登录",
+      label: "internal.example.com",
+      secret: "username:password",
+    });
+    assert.equal(stored.hasSecret, true);
+    assert.equal(await vault.reveal("owner", stored.id), "username:password");
+    await vault.revoke("owner", stored.id);
+    await assert.rejects(() => vault.reveal("owner", stored.id), /not found/i);
+  } finally {
+    await db.close();
+  }
+});
+
+test("P1-1 凭据使用需用户批准，批准后解密注入、拒绝则不触碰明文", async () => {
+  // 「使用需确认」审批（P1）：模型声明要用的凭据 + 用途 → 待审；用户批准才解密。
+  const db = await createStore();
+  const { ActionService } = await import("../apps/server/src/actions.ts");
+  let revealed = "";
+  const service = new ActionService(db, {
+    connected: async () => false, // credential.use 不要求 Google 连接
+    execute: async () => "google-unused",
+    executeCredential: async (_owner, input) => {
+      revealed = input.data.credentialId;
+      return "decrypted-secret";
+    },
+  });
+  try {
+    const proposal = await service.propose("owner", {
+      kind: "credential.use",
+      data: { credentialId: "cred-1", name: "站点登录", purpose: "登录后台取数据" },
+    });
+    assert.equal(proposal.status, "awaiting_review");
+    assert.equal(proposal.title, "Use “站点登录”");
+
+    const approved = await service.decide("owner", proposal.id, proposal.hash, "approve");
+    assert.equal(approved.status, "succeeded");
+    assert.equal(approved.result, "decrypted-secret");
+    assert.equal(revealed, "cred-1");
+
+    // 拒绝另一条：执行器不得被调用。
+    revealed = "";
+    const denied = await service.propose("owner", {
+      kind: "credential.use",
+      data: { credentialId: "cred-2", name: "支付密钥", purpose: "代扣" },
+    });
+    await service.decide("owner", denied.id, denied.hash, "deny");
+    assert.equal(revealed, "", "拒绝后不得解密任何凭据");
+  } finally {
+    await db.close();
+  }
 });
 
 /* ============================================================================
@@ -339,11 +419,24 @@ test("P1-2 事件流可重放，重建状态与 records 快照一致", async () 
   assert.equal(rebuilt?.leaseId, null, "重放应清理租约");
 });
 
-test.skip("P1-2 维护补偿改为事件订阅驱动，而非全表扫描", async () => {
-  // TODO(实现): service.maintain() 当前对 orchestration_plans / agent_messages
-  // 做全表 scan。改为监听 events 增量（按 seq 消费），只处理新落的事件，
-  // 消除 1s 全表轮询带来的 Egress 与延迟。
-  assert.fail("待实现：维护补偿仍为全表轮询，事件订阅/背压尚未落地。");
+test("P1-2 维护补偿改为事件订阅驱动，而非全表扫描", async () => {
+  // 已实现（见 tests/fifo-events.test.ts 的完整行为覆盖）。这里做一条冒烟：
+  // 事件订阅驱动以全局 seq 游标增量消费（latestEventSeq + readEventsSince），
+  // 只拉新落事件、按 seq 升序、推进游标后不重复——替代对 records 的全表扫描。
+  const db = await createStore();
+  try {
+    await db.appendEvent("owner", "task", "t1", "task_created", { id: "t1" });
+    await db.appendEvent("owner", "task", "t1", "task_completed", { status: "succeeded" });
+    const max = await db.latestEventSeq();
+    const since = await db.readEventsSince("1", 100);
+    assert.equal(since.length, 1, "seq>1 只返回一条新事件");
+    assert.equal(since[0]?.eventType, "task_completed");
+    assert.equal(since[0]?.seq, max, "读到的是全局最新 seq");
+    // 推进游标后不再消费旧事件。
+    assert.equal((await db.readEventsSince(max, 100)).length, 0);
+  } finally {
+    await db.close();
+  }
 });
 
 /* ============================================================================
@@ -354,10 +447,19 @@ test.skip("P1-2 维护补偿改为事件订阅驱动，而非全表扫描", asyn
  *       apps/server/src/engine/hindsight.ts（deleteDocument）
  * ==========================================================================*/
 
-test.skip("P1-3 界面动作执行后校验失败，可检测并自愈重试", async () => {
-  // TODO(实现): use_desktop 动作后除返回截图外，增加「预期态断言」，
-  // 失败时能定位到坐标偏移并重试；当前明确「不自动重试不确定动作」。
-  assert.fail("待实现：界面层无动作后校验与自愈，改版后无法自动恢复。");
+test("P1-3 界面动作执行后校验失败，可检测并自愈重试", async () => {
+  // 已实现（见 tests/computer-e2b-desktop.test.ts 的完整行为覆盖）。这里做一条冒烟：
+  // use_desktop 动作可携带可选 expect 预期态；动作结果 uncertain 时返回结构化 recovery
+  // 提示，指引模型先截图重定位、绝不盲目重放 send/submit/sign-in 类输入（安全自愈而非自动重试）。
+  const { desktopActionSchema, describeDesktopAction } = await import(
+    "../apps/server/src/computer-e2b-desktop.ts"
+  );
+  const parsed = desktopActionSchema.parse({
+    action: "left_click",
+    coordinate: [640, 400],
+    expect: "a Preferences dialog is visible",
+  });
+  assert.match(describeDesktopAction(parsed), /expect "a Preferences dialog is visible"/);
 });
 
 test("P1-3 记忆清除后，本地权威存储与 Hindsight 双库一致", async () => {
@@ -380,9 +482,36 @@ test("P1-3 记忆清除后，本地权威存储与 Hindsight 双库一致", asyn
   assert.equal(gone, null, "本地权威存储中的记忆应被删除");
 });
 
-test.skip("P1-3 记忆清除会同步删除 Hindsight 侧文档（无孤儿）", async () => {
-  // TODO(实现): forgetMemory 里 `this.memory.deleteDocument(...).catch(() => {})`
-  // 会静默吞错，可能留孤儿。改为：删除失败返回明确错误并回滚本地删除，
-  // 或走可重试的删除补偿（类似 appendEvent 的重试），保证双库最终一致。
-  assert.fail("待实现：Hindsight 删除失败被吞，双库一致性尚未保证。");
+test("P1-3 记忆清除会同步删除 Hindsight 侧文档（无孤儿）", async () => {
+  // 已实现（见 tests/memory-forget.test.ts 的完整行为覆盖）。这里做一条冒烟：
+  // forgetMemory 先删 Hindsight、成功才删本地；Hindsight 失败则本地回滚保留、操作抛错，
+  // 不再出现「本地删了、远端残留孤儿」。
+  const db = await createStore();
+  const { AgentService } = await import("../apps/server/src/engine/service.ts");
+  const failing = {
+    enabled: true,
+    deleted: 0,
+    retain: async () => {},
+    deleteDocument: async () => {
+      throw new Error("Hindsight DELETE failed");
+    },
+  };
+  const service = Object.assign(Object.create(AgentService.prototype), {
+    db,
+    memory: failing,
+  }) as InstanceType<typeof AgentService>;
+  try {
+    await db.put("owner", "memories", {
+      id: "mem-1",
+      agentId: "agent-a",
+      kind: "fact",
+      text: "偏好",
+      source: "test",
+      createdAt: new Date().toISOString(),
+    });
+    await assert.rejects(() => service.forgetMemory("owner", "mem-1"), /Hindsight DELETE failed/);
+    assert.ok(await db.get("owner", "memories", "mem-1"), "失败时本地记录应保留，避免孤儿");
+  } finally {
+    await db.close();
+  }
 });

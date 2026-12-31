@@ -48,6 +48,7 @@ import {
   type PersistedAgentSpace,
   resolveAgentForAssignment,
 } from "../agent-space.ts";
+import { readApprovalSettings, shouldRequireApproval } from "../approval-settings.ts";
 import type { BrowserService } from "../browser.ts";
 import { ComputerService } from "../computer.ts";
 import type { Config } from "../config.ts";
@@ -274,6 +275,8 @@ export class AgentService {
   private maintenance?: ReturnType<typeof setInterval>;
   private refreshing = false;
   private readonly briefInflight = new Map<string, Promise<AgentArtifact>>();
+  /** 事件订阅驱动（P1-2）的消费游标：已消费到的最新全局事件 seq，进程内状态。 */
+  private eventCursorSeq = "";
   constructor(
     readonly db: Store,
     readonly config: Config,
@@ -434,10 +437,9 @@ export class AgentService {
       for (const { owner, value } of await this.actions.expireStale())
         await resolveTaskNotifications(this.db, owner, value.taskId);
       // Recover publications if the process exited after committing an outcome.
-      // 只取「已成功且未打发布标记」的任务 id：正常情况为空，重启补偿也只拉少量数据。
-      // 已发布的任务在 publishOutcome 里打了 publishedAt，因此不再被反复拉回。
-      for (const { owner, id } of await this.db.scanPendingOutcomeTaskIds())
-        await this.publishOutcome(owner, { id });
+      // 事件订阅驱动（P1-2）：优先按全局 seq 增量消费 task_completed 事件触发发布，
+      // 只处理新落的事件；全表扫描保留为进程重启/游标缺失时的兜底（幂等，publishedAt 去重）。
+      await this.publishPendingOutcomes();
       for (const { owner, value } of await this.db.scan<Pick<Monitor, "status" | "taskId">>(
         "monitors",
         ["status", "taskId"],
@@ -1079,14 +1081,16 @@ export class AgentService {
   }
 
   /**
-   * 删除一条记忆：从 records 移除，并同步删除 Hindsight 里对应的 document。
-   * Hindsight 删除失败不阻断本地删除（静默降级，Hindsight 侧残留由迁移幂等兜底）。
+   * 删除一条记忆：先同步删除 Hindsight 侧 document，成功后再从 records 移除本地记录。
+   * Hindsight 删除失败则整个操作失败、本地记录保留，避免「本地删了、Hindsight 残留」的
+   * 双库不一致（孤儿）。未启用 Hindsight 时直接删本地。
    */
   async forgetMemory(owner: string, id: string): Promise<boolean> {
-    const memory = await this.db.take<AgentMemoryV2>(owner, "memories", id);
+    const memory = await this.db.get<AgentMemoryV2>(owner, "memories", id);
     if (!memory) return false;
     const agentId = (memory.agentId ?? "").trim() || "default";
-    await this.memory.deleteDocument(owner, agentId, id).catch(() => {});
+    await this.memory.deleteDocument(owner, agentId, id);
+    await this.db.take<AgentMemoryV2>(owner, "memories", id);
     return true;
   }
 
@@ -1931,12 +1935,15 @@ export class AgentService {
     context: TaskContext,
   ) {
     await context.guard();
-    const connection = await this.workspace.connection(owner);
-    if (connection?.id !== task.state.connectionId)
-      throw new AppError(
-        "Google connection changed during this task. Start a new task using the current account.",
-        409,
-      );
+    // credential.use 是保险箱审批，与 Google 连接无关，跳过连接一致性校验。
+    if (input.kind !== "credential.use") {
+      const connection = await this.workspace.connection(owner);
+      if (connection?.id !== task.state.connectionId)
+        throw new AppError(
+          "Google connection changed during this task. Start a new task using the current account.",
+          409,
+        );
+    }
     const proposal = await this.actions.propose(owner, input, `${task.id}:${key}`, task.id);
     if (proposal.status === "succeeded") return proposal;
     if (proposal.status !== "awaiting_review" && proposal.status !== "executing")
@@ -1944,6 +1951,15 @@ export class AgentService {
         `Reviewed action ${proposal.status}: ${proposal.error ?? "No further action was taken"}`,
         409,
       );
+    // 智能体权限（审批）决策：命中「全部运行」或「无需询问即允许」规则时，跳过人工复核，
+    // 直接自动批准并执行。凭据使用默认仍每次询问，除非用户显式放行对应规则。
+    if (proposal.status === "awaiting_review") {
+      const settings = await readApprovalSettings(this.db, owner);
+      if (!shouldRequireApproval(settings, input.kind, input.data as Record<string, unknown>)) {
+        const auto = await this.actions.decide(owner, proposal.id, proposal.hash, "approve");
+        if (auto.status === "succeeded") return auto;
+      }
+    }
     try {
       await context.checkpoint({ actionId: proposal.id });
     } catch (error) {
@@ -1959,7 +1975,9 @@ export class AgentService {
       await context.event(
         "approval",
         proposal.title,
-        `Review prepared for ${proposal.account ?? "the connected account"}`,
+        input.kind === "credential.use"
+          ? `Review prepared for using credential “${input.data.name}”`
+          : `Review prepared for ${proposal.account ?? "the connected account"}`,
       );
     return proposal;
   }
@@ -2138,6 +2156,40 @@ export class AgentService {
       result,
       plan: task.plan.map((s) => ({ ...s, status: "succeeded" as const })),
     };
+  }
+  /**
+   * 事件订阅驱动（P1-2）：按全局 seq 增量消费 task_completed 事件触发结果发布，
+   * 替代对 records 的 scanPendingOutcomeTaskIds 全表扫描。
+   *
+   * - 游标为进程内字段 `eventCursorSeq`：每个 maintain tick 推进到消费到的最大 seq。
+   * - 只处理 `stream_kind = 'task'` 且 `event_type = 'task_completed'` 的事件；其余事件
+   *   只推进游标不处理，保证不重复、不遗漏。
+   * - 进程重启后游标归零，首次 tick 走全表扫描兜底补发积压（publishOutcome 幂等），
+   *   再以当前最大 seq 起跑——双轨保证不丢。
+   */
+  private async publishPendingOutcomes() {
+    if (!this.eventCursorSeq) {
+      // 首跑/重启：全表扫描兜底补发积压，再以当前最大 seq 起跑增量消费。
+      for (const { owner, id } of await this.db.scanPendingOutcomeTaskIds())
+        await this.publishOutcome(owner, { id });
+      this.eventCursorSeq = await this.db.latestEventSeq();
+      return;
+    }
+    // 增量消费：只拉 seq 更大（新落）的事件，逐条推进游标。
+    let batch = await this.db.readEventsSince(this.eventCursorSeq, 500);
+    while (batch.length) {
+      for (const event of batch) {
+        this.eventCursorSeq = event.seq;
+        if (event.streamKind === "task" && event.eventType === "task_completed") {
+          const id = event.streamId;
+          await this.publishOutcome(event.owner, { id }).catch((error) =>
+            backgroundFailure("event-driven outcome publish", error),
+          );
+        }
+      }
+      if (batch.length < 500) break;
+      batch = await this.db.readEventsSince(this.eventCursorSeq, 500);
+    }
   }
   private async publishOutcome(owner: string, saved: { id: string }) {
     const task = await this.getTask(owner, saved.id);

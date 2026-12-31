@@ -33,6 +33,7 @@ import { artifactHasHtmlPreview, formatStamp, renderArtifactHtml } from "./artif
 import BrowserConsole from "./BrowserConsole";
 import { browserAddress, browserSite } from "./browser-address";
 import { ComputerSheet } from "./computer";
+import { CredentialsSheet } from "./credential-vault";
 import DateTimeEditor from "./DateTimeEditor";
 import { localDateTime, zonedInstant } from "./date-time";
 import { fileExtension, fileKind, fileMimeType } from "./file-kind";
@@ -71,6 +72,7 @@ import {
   RotateCw,
   Save,
   // Send 图标原用于「附加到邮件」按钮（已暂时隐藏，见文件预览区），恢复该功能时需重新导入。
+  ShieldAlert,
   ShieldCheck,
   Sparkles,
   Star,
@@ -93,6 +95,7 @@ import { NoteEditorSheet } from "./note-ui";
 import { NotifyConnectionsSheet } from "./notify-connections";
 import { markdownPreviewDocument } from "./open-html-document";
 import PdfReader from "./PdfReader";
+import { AppPermissionsSheet, PermissionsSheet } from "./permissions";
 import { toggleSavedInsight, useSavedInsightIds } from "./saved-insights";
 import { AboutSheet, ContactSheet, FeedbackSheet, SUPPORT_ICONS } from "./settings-extras";
 import {
@@ -137,6 +140,9 @@ export function Details({ detail }: { detail: Detail }) {
   const { t } = useTranslation();
   const { close, navigate } = useWorkspace();
   if (detail.type === "computer") return <ComputerSheet />;
+  if (detail.type === "credentials") return <CredentialsSheet />;
+  if (detail.type === "permissions") return <PermissionsSheet />;
+  if (detail.type === "app-permissions") return <AppPermissionsSheet />;
   if (detail.type === "task") return <TaskDetail taskId={detail.taskId} />;
   if (detail.type === "goal")
     return goalsEnabled ? <GoalDetailSheet goalId={detail.goalId} /> : null;
@@ -326,6 +332,22 @@ export function SettingsScreen() {
               }}
             />
           )}
+          <LinkRow
+            icon={ShieldCheck}
+            title={t("details.credentialVaultTitle")}
+            detail={t("details.credentialVaultDetail")}
+            onPress={() => {
+              open({ type: "credentials" });
+            }}
+          />
+          <LinkRow
+            icon={ShieldAlert}
+            title={t("details.settingsPermissionsTitle")}
+            detail={t("details.settingsPermissionsDetail")}
+            onPress={() => {
+              open({ type: "permissions" });
+            }}
+          />
         </Card>
       </View>
       <View style={{ gap: 8 }}>
@@ -982,6 +1004,7 @@ function ReviewDetail({ initial }: { initial: ActionProposal }) {
     }
   }
   const email = action.kind === "email.send";
+  const credentialUse = action.kind === "credential.use";
   return (
     <Sheet
       title={pending ? t("details.oneLastLook") : action.title}
@@ -1000,7 +1023,13 @@ function ReviewDetail({ initial }: { initial: ActionProposal }) {
       </View>
       <Card style={{ gap: 13 }}>
         <ReviewLine label={t("details.account")} value={action.account || w.profile.email} />
-        {email ? (
+        {credentialUse ? (
+          <>
+            <ReviewLine label={t("details.credentialLabel")} value={String(d.name || "")} />
+            <ReviewLine label={t("details.credentialPurpose")} value={String(d.purpose || "")} />
+            <Text style={s.small}>{t("details.credentialUseNote")}</Text>
+          </>
+        ) : email ? (
           <>
             <ReviewLine label={t("details.to")} value={arrayText(d.to)} />
             <ReviewLine label={t("details.cc")} value={arrayText(d.cc) || t("details.none")} />
@@ -1105,9 +1134,11 @@ function ReviewDetail({ initial }: { initial: ActionProposal }) {
                 ? t("details.approveLocally")
                 : email
                   ? t("details.approveAndSend")
-                  : t("details.approveChange")}
+                  : credentialUse
+                    ? t("details.approveUse")
+                    : t("details.approveChange")}
             </Button>
-            {action.kind !== "calendar.delete" && (
+            {action.kind !== "calendar.delete" && !credentialUse && (
               <Button icon={Edit3} disabled={busy} onPress={() => void edit()}>
                 {t("details.editDetails")}
               </Button>
