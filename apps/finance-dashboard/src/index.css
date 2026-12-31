@@ -16,36 +16,36 @@
   --color-border: var(--border);
   --color-input: var(--input);
   --color-ring: var(--ring);
-  --radius-sm: 6px;
-  --radius-md: 8px;
-  --radius-lg: 12px;
+  --radius-sm: 5px;
+  --radius-md: 7px;
+  --radius-lg: 10px;
   --font-sans: "Inter", "Noto Sans SC", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
 }
 
 :root {
-  /* shadcn token convention：暖灰纸面 + 单一冷静蓝强调，无红绿大面积色块 */
-  --background: #f7f7f4;
-  --foreground: #1c1c1a;
-  --card: #ffffff;
-  --card-foreground: #1c1c1a;
-  --primary: #2f5ba8;
-  --primary-foreground: #ffffff;
-  --secondary: #f0f0ec;
-  --secondary-foreground: #30302d;
-  --muted: #f2f2ee;
-  --muted-foreground: #767671;
-  --accent: #ebebe6;
-  --accent-foreground: #1c1c1a;
-  --border: #e6e6e0;
-  --input: #e6e6e0;
-  --ring: #2f5ba8;
-  --sidebar: #f2f2ee;
+  /* 暖灰纸面 + 低饱和雾蓝强调：整体压低对比度，去掉高饱和纯色 */
+  --background: #f7f6f3;
+  --foreground: #2b2b28;
+  --card: #fdfdfb;
+  --card-foreground: #2b2b28;
+  --primary: #4a6a94;
+  --primary-foreground: #fbfbfa;
+  --secondary: #f0efeb;
+  --secondary-foreground: #3a3a35;
+  --muted: #f1f0ec;
+  --muted-foreground: #807f79;
+  --accent: #eae9e4;
+  --accent-foreground: #2b2b28;
+  --border: #e7e6e0;
+  --input: #e7e6e0;
+  --ring: #4a6a94;
+  --sidebar: #f2f1ed;
 
-  /* 唯一间距节奏：8 / 12 / 16px；外层留白单独拉开 */
+  /* 唯一间距节奏：8 / 12 / 16px；外层留白单独克制 */
   --space-tight: 8px;
   --space-base: 12px;
   --space-loose: 16px;
-  --space-canvas: 48px;
+  --space-canvas: 40px;
 }
 
 @layer base {

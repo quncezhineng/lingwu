@@ -7,9 +7,9 @@ const badgeVariants = cva(
   {
     variants: {
       tone: {
-        settled: "text-[#4f6357]",
-        scheduled: "text-[#6b6b66]",
-        due: "text-[#8a665c]",
+        settled: "text-[#556a5d]",
+        scheduled: "text-[#706f6a]",
+        due: "text-[#8d6d64]",
       },
     },
     defaultVariants: {
@@ -21,9 +21,9 @@ const badgeVariants = cva(
 const dotVariants = cva("h-1.5 w-1.5 shrink-0 rounded-full", {
   variants: {
     tone: {
-      settled: "bg-[#6f9a80]",
-      scheduled: "bg-[#a8a8a1]",
-      due: "bg-[#c08b7d]",
+      settled: "bg-[#7f9d8a]",
+      scheduled: "bg-[#b0afa9]",
+      due: "bg-[#bd9387]",
     },
   },
   defaultVariants: {

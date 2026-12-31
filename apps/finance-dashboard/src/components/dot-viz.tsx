@@ -18,7 +18,7 @@ export function DotTrend({ trend }: { trend: number[] }) {
                 key={`${col}-${row}`}
                 className="h-1.5 w-1.5 rounded-full"
                 style={{
-                  backgroundColor: filled ? "var(--primary)" : "#dcdcd5",
+                  backgroundColor: filled ? "var(--primary)" : "#e4e3dd",
                   opacity: filled ? 0.35 + (row / 4) * 0.55 : 1,
                 }}
               />
@@ -53,7 +53,7 @@ export function DotDistribution({ categories }: { categories: CategorySlice[] })
                   key={index}
                   className="h-1.5 w-1.5 shrink-0 rounded-full"
                   style={{
-                    backgroundColor: index < filled ? "var(--primary)" : "#e2e2db",
+                    backgroundColor: index < filled ? "var(--primary)" : "#e6e5df",
                     opacity: index < filled ? 0.35 + (index / 9) * 0.5 : 1,
                   }}
                 />

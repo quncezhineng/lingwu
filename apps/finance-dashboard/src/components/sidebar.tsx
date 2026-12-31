@@ -1,25 +1,25 @@
-import {
-  ChevronDown,
-  FileBarChart2,
-  LayoutDashboard,
-  type LucideIcon,
-  PieChart,
-  PiggyBank,
-  ReceiptText,
-  RefreshCw,
-  Settings2,
-  Tags,
-  TrendingUp,
-  Wallet,
-} from "lucide-react";
+import { ChevronDown } from "lucide-react";
 import { useState } from "react";
 import { cn } from "../lib/utils";
+import {
+  IconAccounts,
+  IconBills,
+  IconBudget,
+  IconCategories,
+  IconHoldings,
+  IconOverview,
+  IconPreferences,
+  IconReports,
+  IconSavings,
+  IconSync,
+  type NavIcon,
+} from "./icons";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "./ui/collapsible";
 
 interface NavItem {
   id: string;
   label: string;
-  icon: LucideIcon;
+  icon: NavIcon;
 }
 
 interface NavGroup {
@@ -35,10 +35,10 @@ const GROUPS: NavGroup[] = [
     title: "工作台",
     defaultOpen: true,
     items: [
-      { id: "overview", label: "总览", icon: LayoutDashboard },
-      { id: "bills", label: "账单", icon: ReceiptText },
-      { id: "budget", label: "预算", icon: PieChart },
-      { id: "reports", label: "报表", icon: FileBarChart2 },
+      { id: "overview", label: "总览", icon: IconOverview },
+      { id: "bills", label: "账单", icon: IconBills },
+      { id: "budget", label: "预算", icon: IconBudget },
+      { id: "reports", label: "报表", icon: IconReports },
     ],
   },
   {
@@ -46,9 +46,9 @@ const GROUPS: NavGroup[] = [
     title: "资产",
     defaultOpen: true,
     items: [
-      { id: "accounts", label: "账户", icon: Wallet },
-      { id: "savings", label: "储蓄目标", icon: PiggyBank },
-      { id: "holdings", label: "投资持仓", icon: TrendingUp },
+      { id: "accounts", label: "账户", icon: IconAccounts },
+      { id: "savings", label: "储蓄目标", icon: IconSavings },
+      { id: "holdings", label: "投资持仓", icon: IconHoldings },
     ],
   },
   {
@@ -56,14 +56,14 @@ const GROUPS: NavGroup[] = [
     title: "设置",
     defaultOpen: false,
     items: [
-      { id: "categories", label: "分类管理", icon: Tags },
-      { id: "sync", label: "数据同步", icon: RefreshCw },
-      { id: "preferences", label: "偏好设置", icon: Settings2 },
+      { id: "categories", label: "分类管理", icon: IconCategories },
+      { id: "sync", label: "数据同步", icon: IconSync },
+      { id: "preferences", label: "偏好设置", icon: IconPreferences },
     ],
   },
 ];
 
-const ICON_PROPS = { size: 16, strokeWidth: 1.75 } as const;
+const ICON_PROPS = { strokeWidth: 1.6 } as const;
 
 export function Sidebar({ active, onSelect }: { active: string; onSelect: (id: string) => void }) {
   const [open, setOpen] = useState<Record<string, boolean>>(() =>
@@ -124,6 +124,7 @@ export function Sidebar({ active, onSelect }: { active: string; onSelect: (id: s
                       )}
                     >
                       <Icon
+                        size={16}
                         {...ICON_PROPS}
                         className={cn(
                           "shrink-0",

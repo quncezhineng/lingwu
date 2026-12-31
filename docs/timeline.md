@@ -5,6 +5,37 @@
 
 ## 变更记录
 
+### 2026-12-31 · 财务总览（finance-dashboard）界面去「AI 味」（配色 / 圆角 / 图标 / 数据层次 / 列表细节 / 留白）
+
+**背景**
+
+- [apps/finance-dashboard](../apps/finance-dashboard) 此前整体观感偏「模板化」：高饱和纯色强调、所有容器统一大圆角、侧栏用 lucide 通用占位图标、数据字号层级扁平、账单列表只有占位式信息（无到期日 / 渠道）。
+- 用户要求参照 FinTrack 做一轮视觉去「AI 味」，共 6 条方向：① 配色改柔和低对比；② 圆角更自然、避免统一大圆角；③ 导航图标改扁平但有辨识度、不用通用占位图标；④ 数据排版拉开层次（重要数字放大加粗、次要信息缩小降透明度）；⑤ 列表项补真实细节（到期日、状态标签）；⑥ 留白更克制、模块之间用间距而非分割线。
+
+**处理**
+
+- 配色（方向 ①）：
+  - [index.css](../apps/finance-dashboard/src/index.css)：`:root` 整套 token 换成低饱和暖灰纸面 + 雾蓝强调——`--background #f7f6f3`、`--foreground #2b2b28`、`--card #fdfdfb`、`--primary #4a6a94`、`--secondary #f0efeb`、`--muted #f1f0ec`、`--muted-foreground #807f79`、`--accent #eae9e4`、`--border/--input #e7e6e0`、`--sidebar #f2f1ed`，取代原先的高饱和纯色。
+  - [badge.tsx](../apps/finance-dashboard/src/components/ui/badge.tsx)：三档状态文字色与圆点色整体提亮降饱和（`#556a5d / #706f6a / #8d6d64`、`#7f9d8a / #b0afa9 / #bd9387`）。
+  - [dot-viz.tsx](../apps/finance-dashboard/src/components/dot-viz.tsx)：点阵未填充底色对齐更浅的新背景（`#e4e3dd` / `#e6e5df`）。
+- 圆角（方向 ②）：[index.css](../apps/finance-dashboard/src/index.css) 半径由 `6 / 8 / 12px` 收紧为 `--radius-sm 5px / --radius-md 7px / --radius-lg 10px`，卡片、按钮、列表行按各自语义取用，不再一律大圆角（按钮 `h-8 rounded-md` 由 token 承接，未改组件）。
+- 导航图标（方向 ③）：新增 [icons.tsx](../apps/finance-dashboard/src/components/icons.tsx)，手绘 10 个扁平几何图标（总览 / 账单 / 预算 / 报表 / 账户 / 储蓄目标 / 投资持仓 / 分类管理 / 数据同步 / 偏好设置），统一 `viewBox="0 0 24 24"`、`stroke="currentColor"`、`strokeWidth 1.6`、圆头端点、密集点位用实心圆点；[sidebar.tsx](../apps/finance-dashboard/src/components/sidebar.tsx) 删除 10 个 lucide 导入（仅保留 `ChevronDown`）改用自绘图标，`NavItem.icon` 类型由 `LucideIcon` 改为 `NavIcon`。
+- 数据层次（方向 ④）：[App.tsx](../apps/finance-dashboard/src/App.tsx) 指标标签降为 `11px / 0.03em / muted-foreground 75%`、数值升为 `26px font-semibold tracking-[-0.025em]`；主余额大数字升为 `60px font-bold tracking-[-0.04em] leading-[1.02]`；[bills-table.tsx](../apps/finance-dashboard/src/components/bills-table.tsx) 标题 `13px font-medium`、副信息 `11px muted-foreground/80`、到期日 `12px`、金额 `14px font-semibold`，全部走 `.num`（`tabular-nums`）。
+- 列表细节（方向 ⑤）：[data.ts](../apps/finance-dashboard/src/data.ts) 的 `Bill` 新增 `dueDate`（结算 / 扣款 / 到期日）与 `method`（支付渠道），新增 `STATUS_DATE_LABEL`（`结算日 / 扣款日 / 到期日`）；`2026-12` 账单重排并补一条「视频会员 · 年度续费」（待扣款 · 支付宝 · 01/05）。[bills-table.tsx](../apps/finance-dashboard/src/components/bills-table.tsx) 行栅格改为 `[68px_minmax(0,1fr)_72px_104px]`，标题下补「分类 · 渠道」，日期列改为「到期日数字 + 语义标签」两行。
+- 留白（方向 ⑥）：[card.tsx](../apps/finance-dashboard/src/components/ui/card.tsx) 去掉 `border border-border`，模块之间只用间距与底色区分；[index.css](../apps/finance-dashboard/src/index.css) `--space-canvas` 由 `48px → 40px`；[App.tsx](../apps/finance-dashboard/src/App.tsx) 外层 `py-12 → py-10`、各段 `mt-12 → mt-10`，卡片区加 `items-start` 让右侧「支出构成」卡不再被拉伸成大片空白。
+
+**验证**
+
+- `pnpm --dir apps/finance-dashboard build`（`tsc --noEmit && vite build`）退出码 0，`✓ built in 222ms`。
+- `pnpm exec biome check apps/finance-dashboard/src`：13 个文件，0 error / 0 warning，`No fixes applied`。
+- Chrome 实测（dev `http://127.0.0.1:5175/`）：1280px 宽下右侧卡片 565px、账单标题列 237px 不截断；1200px 以下改为单列，卡片 849px、标题列 521px；截图确认配色柔和、卡片无边框、余额大数字与三指标层次分明、账单行呈现「结算日 / 扣款日」标签与「分类 · 渠道」二级信息。
+
+**注意事项**
+
+- 卡片区拆分断点由 `lg:` 上移到 `xl:`：`lg`（1024px）时侧栏已占用 224px，账单卡会被压到约 420px、标题列仅约 104px 导致新增副信息截断；改为 `xl` 后中等宽度走单列堆叠，反而更宽松。
+- 侧栏图标全部为自绘 SVG，后续若新增导航项需同步在 [icons.tsx](../apps/finance-dashboard/src/components/icons.tsx) 补几何，勿再退回通用图标库。
+- 账单 `dueDate` / `method` 为演示数据，接入真实数据源时需在数据层补齐同名字段，否则列表会回落到空白。
+
 ### 2026-12-31 · 移动端首页账户弹窗改为贴着左下角头像展开
 
 **背景**

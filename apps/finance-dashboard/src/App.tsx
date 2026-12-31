@@ -25,9 +25,9 @@ const MONTH_ORDER: MonthKey[] = ["2026-12", "2026-11", "2026-10"];
 
 function Metric({ label, value }: { label: string; value: number }) {
   return (
-    <div className="flex flex-col gap-2">
-      <span className="text-[12px] text-muted-foreground">{label}</span>
-      <span className="num text-[22px] font-medium tracking-[-0.02em] text-foreground">
+    <div className="flex flex-col gap-1.5">
+      <span className="text-[11px] tracking-[0.03em] text-muted-foreground/75">{label}</span>
+      <span className="num text-[26px] font-semibold tracking-[-0.025em] text-foreground">
         {formatMoney(value)}
       </span>
     </div>
@@ -48,7 +48,7 @@ export default function App() {
       </div>
 
       <main className="min-w-0 flex-1 overflow-y-auto">
-        <div className="mx-auto w-full max-w-[1120px] px-6 py-12 lg:px-14 xl:px-16">
+        <div className="mx-auto w-full max-w-[1120px] px-6 py-10 lg:px-14 xl:px-16">
           {/* 页头：仅靠留白分区，没有通栏分割线 */}
           <header className="flex h-8 items-center justify-between gap-4">
             <h1 className="text-[20px] font-medium tracking-[-0.02em] text-foreground">{title}</h1>
@@ -66,28 +66,34 @@ export default function App() {
           </header>
 
           {/* 主余额：核心大数字独撑视觉重心，右侧只用点阵点缀 */}
-          <section className="mt-12 flex flex-col gap-12 sm:flex-row sm:items-end sm:justify-between">
+          <section className="mt-10 flex flex-col gap-10 sm:flex-row sm:items-end sm:justify-between">
             <div className="flex flex-col gap-2">
-              <span className="text-[12px] text-muted-foreground">可用余额</span>
-              <div className="num text-[56px] font-semibold leading-[1.05] tracking-[-0.035em] text-foreground">
+              <span className="text-[11px] tracking-[0.06em] text-muted-foreground/75">
+                可用余额
+              </span>
+              <div className="num text-[60px] font-bold leading-[1.02] tracking-[-0.04em] text-foreground">
                 {formatMoney(summary.balance)}
               </div>
-              <span className="num text-[12px] text-muted-foreground">
-                较上月 +{formatMoney(summary.delta)} · 已同步至 {summary.syncedAt}
+              <span className="num text-[12px] text-muted-foreground/80">
+                较上月{" "}
+                <span className="font-medium text-foreground/75">
+                  +{formatMoney(summary.delta)}
+                </span>
+                {" · "}已同步至 {summary.syncedAt}
               </span>
             </div>
             <DotTrend trend={summary.trend} />
           </section>
 
           {/* 收入 / 支出 / 储蓄：同一基线、克制字号，不套卡片与色块 */}
-          <section className="mt-12 grid grid-cols-3 gap-4" aria-label="本月收支概览">
+          <section className="mt-10 grid grid-cols-3 gap-4" aria-label="本月收支概览">
             <Metric label="本月收入" value={summary.income} />
             <Metric label="本月支出" value={summary.expense} />
             <Metric label="本月储蓄" value={summary.savings} />
           </section>
 
-          {/* 卡片区：统一 16px 边界与 16px 栅格间距 */}
-          <section className="mt-12 grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1.7fr)_minmax(0,1fr)]">
+          {/* 卡片区：模块之间只用间距分区，不画分割线 */}
+          <section className="mt-10 grid grid-cols-1 items-start gap-4 xl:grid-cols-[minmax(0,1.7fr)_minmax(0,1fr)]">
             <BillsTable bills={summary.bills} />
             <Card className="min-w-0">
               <CardHeader>
@@ -96,9 +102,9 @@ export default function App() {
               </CardHeader>
               <CardContent className="pt-3">
                 <DotDistribution categories={summary.categories} />
-                <div className="mt-4 flex items-center justify-between text-[12px] text-muted-foreground">
+                <div className="mt-4 flex items-baseline justify-between text-[11px] text-muted-foreground/75">
                   <span>本月合计</span>
-                  <span className="num font-medium text-foreground">
+                  <span className="num text-[15px] font-semibold tracking-[-0.01em] text-foreground">
                     {formatMoney(summary.expense)}
                   </span>
                 </div>
