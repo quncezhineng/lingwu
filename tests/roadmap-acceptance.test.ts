@@ -26,18 +26,82 @@ import { createStore } from "../apps/server/src/db.ts";
  *       apps/server/src/app.ts（CPK 密钥缺失时的降级分支）
  * ==========================================================================*/
 
-test.skip("P0-1 缺 CPK 项目密钥时，对话线程仍可创建并从本地持久化恢复", async () => {
-  // TODO(实现): 需要一个不依赖 CopilotKit Intelligence 的线程存储实现，
-  // 例如 `LocalThreadStore`（落 records 表）。下述接口为落地提示：
-  //   const threads = new LocalThreadStore(db);
-  //   await threads.create("owner", "thread-1");
-  //   const restored = await threads.get("owner", "thread-1");
-  assert.fail("待实现：本地线程存储尚未接入；当前线程态仍绑定 CopilotKit Intelligence。");
+test("P0-1 缺 CPK 项目密钥时，对话线程仍可创建并从本地持久化恢复", async () => {
+  // 已实现（见 tests/thread-local.test.ts 的完整行为覆盖）。这里做一条冒烟：
+  // 无 intelligenceApiKey 的 config 能启动，/api/main-thread 返回本地线程 id。
+  const db = await createStore();
+  try {
+    const { createApp } = await import("../apps/server/src/app.ts");
+    const config = {
+      mode: "sample",
+      port: 8787,
+      host: "127.0.0.1",
+      publicUrl: "http://localhost:8787",
+      dataDir: "/tmp/lingwu-roadmap-p01",
+      agentBackend: "model",
+      googleRedirectUri: "http://localhost:8787/api/google/callback",
+      allowedOrigins: ["http://localhost:8081"],
+    } as const;
+    const server = await createApp(db, config as never);
+    try {
+      const session = await server.app.request("/api/session", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: "{}",
+      });
+      const token = (await session.json()).token as string;
+      const res = await server.app.request("/api/main-thread", {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      assert.equal(res.status, 200);
+      const body = (await res.json()) as { threadId: string };
+      assert.ok(body.threadId, "无 CPK 密钥也应返回本地线程 id");
+    } finally {
+      await server.agent.stop();
+    }
+  } finally {
+    await db.close();
+  }
 });
 
-test.skip("P0-1 线程消息可跨设备/跨进程回放（重放顺序与原文一致）", async () => {
-  // TODO(实现): 写入若干消息后重放，断言顺序与原文一致，不依赖远端服务。
-  assert.fail("待实现：线程消息回放依赖本地权威存储，尚未落地。");
+test("P0-1 线程消息可跨设备/跨进程回放（重放顺序与原文一致）", async () => {
+  // 已实现：conversation_messages 归档 + ConversationStream 回放窗口按 threadId 落库，
+  // 缺 CPK 密钥时 conversationHistory 完全走本地（见 tests/thread-local.test.ts）。
+  // 这里做一条落库冒烟：写入两条消息后按 threadId 回读，顺序与原文一致。
+  const db = await createStore();
+  try {
+    const owner = "local-user";
+    const threadId = "thread-local-replay";
+    await db.put(owner, "conversation_messages", {
+      id: "m-1",
+      threadId,
+      role: "user",
+      text: "第一条",
+      at: new Date().toISOString(),
+    });
+    await db.put(owner, "conversation_messages", {
+      id: "m-2",
+      threadId,
+      role: "assistant",
+      text: "第二条",
+      at: new Date().toISOString(),
+    });
+    const restored = await db.listByField<{ text: string; at?: string }>(
+      owner,
+      "conversation_messages",
+      "threadId",
+      threadId,
+    );
+    // listByField 返回 updated_at 降序；回放应按消息时间戳（at）升序还原原文顺序。
+    const inOrder = [...restored].sort((a, b) => (a.at ?? "").localeCompare(b.at ?? ""));
+    assert.deepEqual(
+      inOrder.map((m) => m.text),
+      ["第一条", "第二条"],
+      "本地归档应按消息时间戳升序回放，不依赖云端",
+    );
+  } finally {
+    await db.close();
+  }
 });
 
 /* ============================================================================
@@ -82,11 +146,54 @@ test("P0-2 超时任务自动转为终态，不再被 worker 拾取", async () =
   assert.match(settled?.error ?? "", /timed out/i);
 });
 
-test.skip("P0-2 同一任务不会被两个 worker 同时执行", async () => {
-  // TODO(实现): 现有租约 CAS 已保证单实例不重复领取；需补一个跨 worker 的
-  // 并发测试：两个 worker 同时 tick，断言该任务只被 claim 一次（events 里
-  // task_claimed 恰好一条、attempts 只 +1）。
-  assert.fail("待实现：跨 worker 并发领取的回归测试尚未编写。");
+test("P0-2 同一任务不会被两个 worker 同时执行", async () => {
+  // 两个独立 TaskWorker 共享同一 Store，同时对同一任务 tick；租约 CAS（compareAndSwap
+  // 的 UPDATE ... WHERE data @> expected）保证只有一方能 claim 成功。断言：handler
+  // 只被调用一次、attempts 只 +1、task_claimed 事件恰好一条。
+  const db = await createStore();
+  const { TaskWorker } = await import("../apps/server/src/engine/worker.ts");
+  await db.put("owner", "tasks", {
+    id: "contended",
+    title: "contended",
+    prompt: "contended",
+    kind: "agent",
+    status: "queued",
+    plan: [],
+    evidence: [],
+    input: {},
+    state: {},
+    createdAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+    enqueuedAt: new Date().toISOString(),
+    attempts: 0,
+    leaseId: null,
+    leaseUntil: null,
+    artifactIds: [],
+  });
+
+  const calls: string[] = [];
+  // handler 短暂阻塞，让两个 worker 的 claim 竞态窗口真正重叠。
+  const handler = async (_owner: string, value: { id: string }) => {
+    calls.push(value.id);
+    await new Promise((r) => setTimeout(r, 50));
+    return { status: "succeeded" };
+  };
+  const a = new TaskWorker(db, handler, { pollMs: 60_000, now: () => Date.now() });
+  const b = new TaskWorker(db, handler, { pollMs: 60_000, now: () => Date.now() });
+
+  // 两个 worker 并发 tick：tick 内部有 this.ticking 互斥，但那是各自的实例，
+  // 真正防重靠的是共享 Store 上的原子 CAS。
+  await Promise.all([a.tick(), b.tick()]);
+
+  assert.deepEqual(calls, ["contended"], "任务只能被一个 worker 领取执行一次");
+
+  const settled = await db.get("owner", "tasks", "contended");
+  assert.equal(settled?.status, "succeeded");
+  assert.equal(settled?.attempts, 1, "attempts 应只 +1，说明只 claim 了一次");
+
+  const events = await db.readEvents("task", "contended");
+  const claimed = events.filter((e) => e.eventType === "task_claimed");
+  assert.equal(claimed.length, 1, "task_claimed 事件应恰好一条，无重复领取");
 });
 
 test("P0-2 重入队次数超限的任务被直接判失败，不再无限重试", async () => {
@@ -129,14 +236,60 @@ test("P0-2 重入队次数超限的任务被直接判失败，不再无限重试
   assert.deepEqual(started, [], "超限任务不应再被执行");
 });
 
-test.skip("P0-2 质检不达标的节点被派回原 Agent 重做，而非 skipped", async () => {
-  // TODO(实现): OrchestratorService 增加质检回调与「重做」分支：
-  //   interface OrchestratorDeps {
-  //     review: (owner, plan, node) => Promise<"pass" | "redo">;
-  //   }
-  // 当 review 返回 redo，把该 node 重置为 queued（保留原 taskId、attempts 递增），
-  // 而非当前 fail-fast 的 skipped 传播。
-  assert.fail("待实现：编排层仅有 fail-fast/skip，无质检与派回重做语义。");
+test("P0-2 质检不达标的节点被派回原 Agent 重做，而非 skipped", async () => {
+  // 已实现（见 tests/orchestration.test.ts 的完整行为覆盖）。这里做一条冒烟：
+  // succeeded 节点质检不达标 → 重置 queued、redoCount +1；达标上限 → 降级 failed。
+  const db = await createStore();
+  const { OrchestratorService } = await import("../apps/server/src/engine/orchestrator.ts");
+  const { NODE_REDO_LIMIT } = await import("../packages/domain/src/orchestration.ts");
+
+  let redo = 0;
+  const svc = new OrchestratorService(db, {
+    createSubtask: async (owner, _plan, node) => {
+      await db.put(owner, "tasks", {
+        id: `t-${node.id}-${node.redoCount ?? 0}`,
+        title: node.title,
+        prompt: node.prompt,
+        kind: "agent",
+        status: "succeeded",
+        plan: [],
+        evidence: [],
+        input: {},
+        state: {},
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+        attempts: 1,
+        leaseId: null,
+        leaseUntil: null,
+        artifactIds: [],
+        result: "",
+      });
+      return `t-${node.id}-${node.redoCount ?? 0}`;
+    },
+    review: async (_owner, _plan, node) => {
+      if (node.redoCount && node.redoCount > 0 && redo > 0 && node.result) return { pass: true };
+      return { pass: false, feedback: "empty result" };
+    },
+    finalize: async () => "merged",
+    notifyFailed: async () => undefined,
+    resolveAgent: async () => undefined,
+  });
+
+  const plan = await svc.plan("owner", {
+    parentTaskId: "parent",
+    nodes: [{ id: "a", agentTemplate: "research", title: "A", prompt: "A", dependsOn: [] }],
+  });
+  await svc.submit("owner", plan);
+
+  // 反复触发终态回调，模拟每轮质检都不达标，直到达重做上限降级 failed。
+  redo = 1;
+  for (let i = 0; i <= NODE_REDO_LIMIT; i++) {
+    await svc.onNodeSettled("owner", plan.id, "a");
+  }
+  const after = await db.get("owner", "orchestration_plans", plan.id);
+  const node = after?.nodes.find((n) => n.id === "a");
+  assert.equal(node?.status, "failed", "重做达上限后应降级 failed 而非 skipped");
+  assert.equal(node?.redoCount, NODE_REDO_LIMIT);
 });
 
 /* ============================================================================

@@ -64,6 +64,9 @@ E2B_API_KEY=e2b_...            # API and task worker only; never passed into the
 COMPUTER_DEPLOYMENT_ID=...     # required and unique per install, e.g. `openssl rand -hex 12`
 # COMPUTER_E2B_TEMPLATE=desktop  # default; or a custom template built from it
 # E2B_DOMAIN=...                 # only for a non-default E2B cluster
+# COMPUTER_IDLE_TIMEOUT_MS=900000            # idle auto-pause, default 15 min
+# COMPUTER_DESKTOP_IDLE_TIMEOUT_MS=1800000   # Desktop-tab idle, default 30 min
+# COMPUTER_KEEP_MEMORY_ON_STOP=true          # keep background processes on Stop (memory snapshot)
 ```
 
 `config.ts` never lets `.env` override a variable that is already set, so unset any `E2B_API_KEY`, `E2B_DOMAIN` or `E2B_API_URL` exported in your shell for another cluster before `pnpm dev`.
@@ -74,6 +77,8 @@ How it maps to the Docker contract:
 
 - **One sandbox per owner and deployment**, found by sandbox metadata across your whole E2B team. That is why `COMPUTER_DEPLOYMENT_ID` is required for this provider: two installs with the same id would share a sandbox. The app refuses to attach to a sandbox whose metadata, template or lifecycle it did not set.
 - **`/workspace` persists; processes do not.** Stop is a filesystem-only pause: every command and desktop app ends, and files are kept. After 15 idle minutes the sandbox pauses the same way. Commands and file operations count as activity; working inside the desktop does not. Opening the Desktop tab keeps the computer awake for 30 minutes, and the tab extends that every 2 minutes while it is visible, for up to an hour. A desktop opened in another browser tab or from the mobile app pauses about 30 minutes after the last refresh, so come back to the Desktop tab to extend it. Start resumes the sandbox and relaunches the desktop session. A paused sandbox is kept until you delete it; deleting it in the E2B dashboard deletes its `/workspace`.
+- **Idle timeouts are configurable.** `COMPUTER_IDLE_TIMEOUT_MS` (default 15 minutes) and `COMPUTER_DESKTOP_IDLE_TIMEOUT_MS` (default 30 minutes) let you raise or lower the auto-pause threshold per deployment.
+- **Optionally keep processes on Stop.** Set `COMPUTER_KEEP_MEMORY_ON_STOP=true` to switch Stop and the idle auto-pause from a filesystem-only snapshot to a full memory snapshot: background processes survive a Stop and resume where they left off. This keeps the desktop "resident" instead of cold-booting, but a memory snapshot is larger and may cost more on your E2B plan. It is off by default to preserve the cheaper filesystem-only semantics.
 - **Commands** run as the template's `user` account (uid 1000) in `/workspace`, with the same 30-second limit, exit code 124 on timeout and 128 KB output cap. File operations reuse `apps/computer/files.py` over stdin.
 - **GUI apps from the terminal.** Commands run with `DISPLAY=:0`, so `firefox-esr https://copilotkit.ai >/dev/null 2>&1 &` opens on the desktop. Output is collected into temporary files, so a backgrounded app does not keep the command open, and it keeps running after the command returns. Discard a background app's output as shown: otherwise it keeps writing to a deleted temporary file for as long as it runs. A command whose output passes 32 MB is stopped.
 - **Command history is per provider.** Receipts from the Docker computer are not shown for the desktop, and the other way around.

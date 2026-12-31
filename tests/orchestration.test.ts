@@ -4,6 +4,7 @@ import { createStore } from "../apps/server/src/db.ts";
 import { OrchestratorService } from "../apps/server/src/engine/orchestrator.ts";
 import {
   assertAcyclic,
+  NODE_REDO_LIMIT,
   type OrchestrationPlan,
   type OrchestrationPlanInput,
   orchestrationPlanInputSchema,
@@ -61,7 +62,9 @@ test("submit enqueues only zero-indegree nodes", async () => {
         return `task-${node.id}`;
       },
       finalize: async () => undefined,
+      review: async () => ({ pass: true }),
       notifyFailed: async () => undefined,
+      resolveAgent: async () => undefined,
     });
     const plan = await svc.plan("owner", planInput());
     await svc.submit("owner", plan);
@@ -117,7 +120,9 @@ test("onNodeSettled unlocks downstream and finalizes when all succeed", async ()
         assert.deepEqual(c?.artifactIds, ["artifact-c"]);
         return "merged";
       },
+      review: async () => ({ pass: true }),
       notifyFailed: async () => undefined,
+      resolveAgent: async () => undefined,
     });
 
     const plan = await svc.plan("owner", planInput());
@@ -171,9 +176,11 @@ test("a failed node skips its downstream and marks the plan failed", async () =>
         return `task-${node.id}`;
       },
       finalize: async () => "should-not-run",
+      review: async () => ({ pass: true }),
       notifyFailed: async (_owner, _plan, reason) => {
         failedNotifications.push(reason);
       },
+      resolveAgent: async () => undefined,
     });
     const plan = await svc.plan("owner", planInput());
     await svc.submit("owner", plan);
@@ -248,7 +255,9 @@ test("recover replays terminal children and finishes a plan after missed callbac
         finalized += 1;
         return "recovered-summary";
       },
+      review: async () => ({ pass: true }),
       notifyFailed: async () => undefined,
+      resolveAgent: async () => undefined,
     });
     const plan = await svc.plan("owner", planInput());
     await svc.submit("owner", plan);
@@ -268,6 +277,184 @@ test("recover replays terminal children and finishes a plan after missed callbac
     assert.equal(recovered?.result, "recovered-summary");
     assert.equal(finalized, 1);
     assert.deepEqual(created, ["a", "b", "c"]);
+  } finally {
+    await db.close();
+  }
+});
+
+test("review rejects an empty result and re-enqueues the node for redo", async () => {
+  const db = await createStore();
+  try {
+    const created: { nodeId: string; redoCount?: number }[] = [];
+    // 第一次返回空结果 → 质检不达标；重做后返回非空 → 通过。
+    const svc = new OrchestratorService(db, {
+      createSubtask: async (owner, _plan, node) => {
+        created.push({ nodeId: node.id, redoCount: node.redoCount });
+        await db.put(owner, "tasks", {
+          id: `task-${node.id}-${node.redoCount ?? 0}`,
+          title: node.title,
+          prompt: node.prompt,
+          kind: "agent",
+          status: "succeeded",
+          plan: [],
+          evidence: [],
+          input: {},
+          state: {},
+          createdAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+          attempts: 1,
+          leaseId: null,
+          leaseUntil: null,
+          artifactIds: [],
+          // 首次重做（redoCount 0）给空结果，触发质检 redo；之后给非空结果通过。
+          result: node.redoCount ? `result-${node.id}` : "",
+        });
+        return `task-${node.id}-${node.redoCount ?? 0}`;
+      },
+      // 质检规则：result 非空即 pass（与 service.reviewSubtask 一致）。
+      review: async (_owner, _plan, node) =>
+        node.result?.trim() ? { pass: true } : { pass: false, feedback: "no result" },
+      finalize: async () => "merged-after-redo",
+      notifyFailed: async () => undefined,
+      resolveAgent: async () => undefined,
+    });
+
+    const plan = await svc.plan("owner", planInput());
+    await svc.submit("owner", plan);
+    // a、b 首轮提交即返回空结果；触发 a 的终态回调 → 质检 redo → 重置 queued 并重做。
+    await svc.onNodeSettled("owner", plan.id, "a");
+
+    const afterRedo = await db.get<OrchestrationPlan>("owner", "orchestration_plans", plan.id);
+    const a = afterRedo?.nodes.find((n) => n.id === "a");
+    assert.equal(a?.status, "queued", "质检不达标后节点应重置为 queued 等待重做");
+    assert.equal(a?.redoCount, 1, "重做后 redoCount 应 +1");
+    assert.equal(a?.reviewFeedback, "no result", "应记录质检反馈供重做提示词注入");
+    assert.equal(
+      created.some((c) => c.nodeId === "a" && c.redoCount === 1),
+      true,
+      "重做应创建带 redoCount=1 的新子任务",
+    );
+  } finally {
+    await db.close();
+  }
+});
+
+test("a node that keeps failing review is demoted to failed after the redo limit", async () => {
+  const db = await createStore();
+  try {
+    const failedNotifications: string[] = [];
+    // 质检永远 redo：每次重做都返回空结果，直到 redoCount 达上限后降级 failed。
+    const svc = new OrchestratorService(db, {
+      createSubtask: async (owner, _plan, node) => {
+        await db.put(owner, "tasks", {
+          id: `task-${node.id}-${node.redoCount ?? 0}`,
+          title: node.title,
+          prompt: node.prompt,
+          kind: "agent",
+          status: "succeeded",
+          plan: [],
+          evidence: [],
+          input: {},
+          state: {},
+          createdAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+          attempts: 1,
+          leaseId: null,
+          leaseUntil: null,
+          artifactIds: [],
+          result: "", // 永远空，质检永远 redo
+        });
+        return `task-${node.id}-${node.redoCount ?? 0}`;
+      },
+      review: async () => ({ pass: false, feedback: "still empty" }),
+      finalize: async () => "should-not-run",
+      notifyFailed: async (_owner, _plan, reason) => {
+        failedNotifications.push(reason);
+      },
+      resolveAgent: async () => undefined,
+    });
+
+    const plan = await svc.plan("owner", planInput());
+    await svc.submit("owner", plan);
+
+    // 反复触发 a 的终态回调，模拟每一轮重做后质检仍不达标，直到超限。
+    for (let i = 0; i <= NODE_REDO_LIMIT; i++) {
+      await svc.onNodeSettled("owner", plan.id, "a");
+    }
+
+    const after = await db.get<OrchestrationPlan>("owner", "orchestration_plans", plan.id);
+    const a = after?.nodes.find((n) => n.id === "a");
+    assert.equal(a?.status, "failed", "重做次数达上限后应降级为 failed");
+    assert.equal(a?.redoCount, NODE_REDO_LIMIT, "redoCount 应停在重做上限");
+  } finally {
+    await db.close();
+  }
+});
+
+test("submit rejects two independent nodes assigned to the same Agent", async () => {
+  const db = await createStore();
+  try {
+    const created: string[] = [];
+    const failedNotifications: string[] = [];
+    // resolveAgent 把 research 和 macro 都解析到同一个 Agent "agent-x"，
+    // 且 a、b 之间没有 dependsOn 边 → 归属冲突。
+    const svc = new OrchestratorService(db, {
+      createSubtask: async (_owner, _plan, node) => {
+        created.push(node.id);
+        return `task-${node.id}`;
+      },
+      resolveAgent: async (_owner, template) =>
+        template === "research" || template === "macro" ? "agent-x" : undefined,
+      finalize: async () => undefined,
+      review: async () => ({ pass: true }),
+      notifyFailed: async (_owner, _plan, reason) => {
+        failedNotifications.push(reason);
+      },
+    });
+    const plan = await svc.plan("owner", planInput());
+    await svc.submit("owner", plan);
+
+    // 冲突被拦截：没有生成任何子任务，计划置 failed，并通知父任务失败。
+    assert.deepEqual(created, [], "归属冲突时不应生成任何子任务");
+    const saved = await db.get<OrchestrationPlan>("owner", "orchestration_plans", plan.id);
+    assert.equal(saved?.status, "failed");
+    assert.equal(failedNotifications.length, 1);
+    assert.match(failedNotifications[0] ?? "", /same Agent/);
+  } finally {
+    await db.close();
+  }
+});
+
+test("submit allows two dependent nodes assigned to the same Agent", async () => {
+  const db = await createStore();
+  try {
+    const created: string[] = [];
+    // a、b 撞同一 Agent，但 b dependsOn a（显式串行）→ 不算冲突，正常提交。
+    const svc = new OrchestratorService(db, {
+      createSubtask: async (_owner, _plan, node) => {
+        created.push(node.id);
+        return `task-${node.id}`;
+      },
+      resolveAgent: async () => "agent-x",
+      finalize: async () => undefined,
+      review: async () => ({ pass: true }),
+      notifyFailed: async () => undefined,
+    });
+    const input: OrchestrationPlanInput = {
+      parentTaskId: "parent",
+      nodes: [
+        { id: "a", agentTemplate: "research", title: "a", prompt: "a", dependsOn: [] },
+        { id: "b", agentTemplate: "macro", title: "b", prompt: "b", dependsOn: ["a"] },
+      ],
+    };
+    const plan = await svc.plan("owner", input);
+    await svc.submit("owner", plan);
+
+    // 只有入度 0 的 a 立即入队；b 依赖 a，保持 pending（与既有 submit 语义一致）。
+    assert.deepEqual(created, ["a"], "有显式依赖时同 Agent 复用不拦截");
+    const saved = await db.get<OrchestrationPlan>("owner", "orchestration_plans", plan.id);
+    assert.equal(saved?.status, "running");
+    assert.equal(saved?.nodes.find((n) => n.id === "b")?.status, "pending");
   } finally {
     await db.close();
   }

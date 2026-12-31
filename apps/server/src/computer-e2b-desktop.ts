@@ -15,9 +15,9 @@ import { findRepoPath, moduleDir } from "./repo-path.ts";
 // The SDK is imported lazily so Docker-only installs never load it at runtime.
 const sdk = () => import("@e2b/desktop");
 
-const idleMs = 15 * 60_000; // auto-pause after 15 idle minutes; each operation refreshes it
+const defaultIdleMs = 15 * 60_000; // auto-pause after 15 idle minutes; each operation refreshes it
 // Opening the desktop keeps it awake longer: VNC traffic does not count as activity.
-const desktopIdleMs = 30 * 60_000;
+const defaultDesktopIdleMs = 30 * 60_000;
 const controlMs = 10_000;
 const createMs = 60_000;
 const user = "user"; // the desktop template's uid 1000 account
@@ -88,6 +88,8 @@ export interface DesktopDriver {
 // `load` is the SDK module; tests pass a fake one.
 export function e2bDesktopDriver(config: Config, load = sdk): DesktopDriver {
   const opts = () => ({ apiKey: config.e2bApiKey, requestTimeoutMs: controlMs });
+  const idle = () => config.computerIdleTimeoutMs ?? defaultIdleMs;
+  const keepMemory = () => config.computerKeepMemoryOnStop ?? false;
   return {
     async list(metadata) {
       const { Sandbox } = await load();
@@ -108,7 +110,7 @@ export function e2bDesktopDriver(config: Config, load = sdk): DesktopDriver {
         ...opts(),
         requestTimeoutMs: createMs,
         metadata,
-        timeoutMs: idleMs,
+        timeoutMs: idle(),
         resolution,
         // The desktop stream is opened in a browser iframe, which cannot send the
         // `e2b-traffic-access-token` header that private sandboxes require. New E2B
@@ -116,14 +118,17 @@ export function e2bDesktopDriver(config: Config, load = sdk): DesktopDriver {
         // would return 403 on the noVNC URL. Allow public traffic here; the noVNC
         // stream itself is still gated by `requireAuth` with a one-time password.
         network: { allowPublicTraffic: true },
-        lifecycle: { onTimeout: { action: "pause", keepMemory: false }, autoResume: false },
+        lifecycle: {
+          onTimeout: { action: "pause", keepMemory: keepMemory() },
+          autoResume: false,
+        },
       });
       return box.sandboxId;
     },
     async pause(sandboxId) {
       const { Sandbox } = await load();
       // Static pause: connect() would resume a box that is already paused.
-      await Sandbox.pause(sandboxId, { ...opts(), keepMemory: false });
+      await Sandbox.pause(sandboxId, { ...opts(), keepMemory: keepMemory() });
     },
     async delete(sandboxId) {
       const { Sandbox } = await load();
@@ -389,6 +394,12 @@ export class E2BDesktopComputer {
     private readonly config: Config,
     private readonly driver: DesktopDriver = e2bDesktopDriver(config),
   ) {}
+  private get idleMs() {
+    return this.config.computerIdleTimeoutMs ?? defaultIdleMs;
+  }
+  private get desktopIdleMs() {
+    return this.config.computerDesktopIdleTimeoutMs ?? defaultDesktopIdleMs;
+  }
   template() {
     const template = this.config.computerE2bTemplate ?? "desktop";
     if (!/^[a-z0-9][a-z0-9_./-]{0,250}$/.test(template))
@@ -465,8 +476,9 @@ export class E2BDesktopComputer {
     if (existing?.state !== "running") this.forget(id);
     const cached = this.handles.get(id);
     const box =
-      cached?.box ?? (await this.control(() => this.driver.connect(id, this.awake(info, idleMs))));
-    if (cached) await this.control(() => box.keepAlive(this.awake(info, idleMs)));
+      cached?.box ??
+      (await this.control(() => this.driver.connect(id, this.awake(info, this.idleMs))));
+    if (cached) await this.control(() => box.keepAlive(this.awake(info, this.idleMs)));
     if (!cached) this.handles.set(id, { box });
     const script = await loadFilesScript();
     await this.control(async () => {
@@ -491,7 +503,7 @@ export class E2BDesktopComputer {
   }
   private async attach(
     labels: Record<string, string>,
-    keepMs = idleMs,
+    keepMs = this.idleMs,
     firstConnect?: (work: () => Promise<Handle>) => Promise<Handle>,
     verified?: DesktopInfo,
   ) {
@@ -547,7 +559,7 @@ export class E2BDesktopComputer {
     labels: Record<string, string>,
     firstConnect?: (work: () => Promise<Handle>) => Promise<Handle>,
   ) {
-    const handle = await this.attach(labels, desktopIdleMs, firstConnect);
+    const handle = await this.attach(labels, this.desktopIdleMs, firstConnect);
     handle.streaming ??= this.control(() => handle.box.stream(handle.url))
       .then((url) => (handle.url = url))
       .finally(() => (handle.streaming = undefined));
@@ -636,7 +648,7 @@ export class E2BDesktopComputer {
     const { CommandExitError, InvalidArgumentError, TimeoutError } = await sdk();
     let box: DesktopBox;
     try {
-      ({ box } = await this.attach(labels, idleMs, undefined, options.verified));
+      ({ box } = await this.attach(labels, this.idleMs, undefined, options.verified));
     } catch (error) {
       if (options.propagateAttachError) throw error;
       // Nothing started, so this is a plain failure and the box keeps running.

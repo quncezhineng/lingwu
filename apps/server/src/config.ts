@@ -100,6 +100,12 @@ export interface Config {
   computerProvider?: ComputerProvider;
   computerE2bTemplate?: string;
   e2bApiKey?: string;
+  /** E2B 桌面空闲自动暂停时长（毫秒），默认 15 分钟；每次操作都会刷新它。 */
+  computerIdleTimeoutMs?: number;
+  /** E2B 桌面在打开 Desktop 标签页时的延长空闲时长（毫秒），默认 30 分钟。 */
+  computerDesktopIdleTimeoutMs?: number;
+  /** 停止桌面时是否保留后台进程（内存快照而非仅文件系统暂停）。默认 false，保持既有「停即杀进程」语义。 */
+  computerKeepMemoryOnStop?: boolean;
   /** 登录会话有效期（毫秒），默认 7 天。 */
   sessionTtlMs?: number;
   /**
@@ -239,11 +245,9 @@ export function required(name: string, message: string, value = process.env[name
 export function assertApiDeploymentConfig(
   config: Config,
 ): asserts config is Config & { intelligenceApiKey: string } {
-  required(
-    "CPK_INTELLIGENCE_API_KEY",
-    intelligenceKeyRequiredMessage,
-    config.intelligenceApiKey ?? "",
-  );
+  // CPK 项目密钥不再强制：缺省时对话线程走本地存储降级（见 conversation 读写的
+  // 降级分支）。此处保留函数签名以便调用点不变，但不再抛「缺 key 启动失败」。
+  void config;
 }
 
 /** Accept a full worker URL, or host:port from a platform that omits the scheme. */
@@ -429,7 +433,9 @@ export function readConfig(): Config {
     agentBackend: backend,
     agentUrl: process.env.AGENT_URL,
     agentToken: process.env.AGENT_TOKEN,
-    intelligenceApiKey: required("CPK_INTELLIGENCE_API_KEY", intelligenceKeyRequiredMessage),
+    // 缺省时对话线程降级为纯本地存储（复用 conversation_messages 归档 + 回放），
+    // 不强制 CPK 项目密钥；有 key 时仍走 CopilotKit Intelligence 的 Rich Threads。
+    intelligenceApiKey: process.env.CPK_INTELLIGENCE_API_KEY?.trim() || undefined,
     googleClientId: process.env.GOOGLE_CLIENT_ID,
     googleClientSecret: process.env.GOOGLE_CLIENT_SECRET,
     googleRedirectUri: `${publicUrl}/api/google/callback`,
@@ -444,6 +450,15 @@ export function readConfig(): Config {
     computerProvider,
     computerE2bTemplate: process.env.COMPUTER_E2B_TEMPLATE?.trim() || "desktop",
     e2bApiKey,
+    computerIdleTimeoutMs: positiveInt(
+      process.env.COMPUTER_IDLE_TIMEOUT_MS,
+      "COMPUTER_IDLE_TIMEOUT_MS",
+    ),
+    computerDesktopIdleTimeoutMs: positiveInt(
+      process.env.COMPUTER_DESKTOP_IDLE_TIMEOUT_MS,
+      "COMPUTER_DESKTOP_IDLE_TIMEOUT_MS",
+    ),
+    computerKeepMemoryOnStop: process.env.COMPUTER_KEEP_MEMORY_ON_STOP === "true",
     sessionTtlMs: positiveInt(process.env.SESSION_TTL_MS, "SESSION_TTL_MS"),
     sessionSigningKey,
     allowedOrigins: (

@@ -124,7 +124,7 @@ export function makeRuntime(
   config: Config,
   service: AgentService,
   auth: Auth,
-  intelligence: CopilotKitIntelligence,
+  intelligence: CopilotKitIntelligence | undefined,
   stream: ConversationStream,
   archive: ConversationArchive,
 ) {
@@ -142,16 +142,24 @@ export function makeRuntime(
       [CHANNEL_MIRROR_AGENT_ID]: new ChannelMirrorAgent(),
     };
   };
-  const runtime = new CopilotRuntime({
-    agents,
-    intelligence,
-    // The shared CopilotKit sink carries this tag onto existing PostHog events.
-    telemetryProperties: { accessibility_title: "LingWu" },
-    identifyUser: async (request) => ({
-      id: await auth.owner(request.headers.get("authorization") ?? undefined),
-      name: "LingWu user",
-    }),
-    generateThreadNames: false,
+  const identifyUser = async (request: Request) => ({
+    id: await auth.owner(request.headers.get("authorization") ?? undefined),
+    name: "LingWu user",
   });
+  // 缺 CPK 项目密钥时走 SDK 的 SSE/本地线程模式（无云端 Rich Threads），对话正文仍由
+  // 本服务的 conversation_messages 归档 + 回放窗口承载（见 app.ts 的降级分支）。
+  // SSE 模式不接受 intelligence 专属的 identifyUser / generateThreadNames 字段。
+  const runtime = intelligence
+    ? new CopilotRuntime({
+        agents,
+        intelligence,
+        telemetryProperties: { accessibility_title: "LingWu" },
+        identifyUser,
+        generateThreadNames: false,
+      })
+    : new CopilotRuntime({
+        agents,
+        telemetryProperties: { accessibility_title: "LingWu" },
+      });
   return createCopilotHonoHandler({ runtime, basePath: "/api/copilotkit" });
 }

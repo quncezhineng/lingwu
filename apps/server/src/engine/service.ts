@@ -35,7 +35,10 @@ import type {
 import type { EventCandidateInput } from "../../../../packages/domain/src/investor.ts";
 import { isLongformReply } from "../../../../packages/domain/src/longform.ts";
 import { resolveMonitorCurrency } from "../../../../packages/domain/src/monitor-currency.ts";
-import type { OrchestrationPlan } from "../../../../packages/domain/src/orchestration.ts";
+import type {
+  OrchestrationNode,
+  OrchestrationPlan,
+} from "../../../../packages/domain/src/orchestration.ts";
 import { MarketDataService } from "../../../../packages/integrations/src/market-data.ts";
 import type { ActionService } from "../actions.ts";
 import type { AgentMailService } from "../agent-mail/service.ts";
@@ -49,6 +52,7 @@ import type { BrowserService } from "../browser.ts";
 import { ComputerService } from "../computer.ts";
 import type { Config } from "../config.ts";
 import { invokeConnection } from "../connectors/service.ts";
+import type { CredentialVaultService } from "../credential-vault.ts";
 import type { Store } from "../db.ts";
 import { AppError } from "../errors.ts";
 import type { Files } from "../files.ts";
@@ -280,6 +284,7 @@ export class AgentService {
     readonly computer: ComputerService = new ComputerService(db, config),
     market: MarketDataService = new MarketDataService({ symbolCatalogCacheDir: config.dataDir }),
     search?: SearchService,
+    readonly vault?: CredentialVaultService,
   ) {
     this.search = search ?? new SearchService(db, config.webSearchApiKey);
     this.market = market;
@@ -360,6 +365,9 @@ export class AgentService {
     );
     this.orchestrator = new OrchestratorService(db, {
       createSubtask: (owner, plan, node) => this.createSubtask(owner, plan, node),
+      resolveAgent: (owner, agentTemplate) =>
+        resolveAgentForAssignment(this.db, owner, agentTemplate).then((a) => a?.id),
+      review: (owner, plan, node) => this.reviewSubtask(owner, plan, node),
       finalize: (owner, plan) => this.finalizeOrchestration(owner, plan),
       notifyFailed: (owner, plan, reason) => this.notifyOrchestrationFailed(owner, plan, reason),
     });
@@ -2287,7 +2295,14 @@ export class AgentService {
   private async createSubtask(
     owner: string,
     plan: { id: string; parentTaskId: string; nodes: { id: string }[] },
-    node: { id: string; agentTemplate: string; title: string; prompt: string },
+    node: {
+      id: string;
+      agentTemplate: string;
+      title: string;
+      prompt: string;
+      redoCount?: number;
+      reviewFeedback?: string;
+    },
   ): Promise<string> {
     // 按「执行方」解析具体成员 Agent：模板值匹配首个非系统 Agent，频道成员 id/threadId
     // 精确匹配。命中后：子任务用该成员的 threadId（走其专属模型）。成员的 role/persona/
@@ -2311,7 +2326,11 @@ export class AgentService {
       ? `This task is part of a channel research run. The user selected these connectors for the run: ${channelConnectorSlugs.join(", ")}. Use use_connection with these slugs to fetch real data (omit the tool argument to list a connector's tools first) instead of inventing data.`
       : "";
     const guidance = [connectorGuidance].filter(Boolean).join("\n");
-    const prompt = guidance ? `${guidance}\n\nTask: ${node.prompt}` : node.prompt;
+    // 质检重做反馈：把上一轮不达标的原因拼进任务提示词，指导成员针对性修正。
+    const redoGuidance = node.reviewFeedback
+      ? `Your previous attempt did not pass review. Please address this feedback and redo the task:\n${node.reviewFeedback}`
+      : "";
+    const prompt = [guidance, redoGuidance, node.prompt].filter(Boolean).join("\n\n");
     const task = await this.createTask(
       owner,
       {
@@ -2328,11 +2347,35 @@ export class AgentService {
           ...(channelConnectorSlugs.length ? { channelConnectorSlugs } : {}),
         },
       },
-      `orchestration:${plan.id}:${node.id}`,
+      // 幂等键带上 redoCount：同一节点的重做会创建不同的子任务，不能用同一把键，
+      // 否则重做会被幂等键拦截而无法落盘第二次子任务。
+      `orchestration:${plan.id}:${node.id}:redo${node.redoCount ?? 0}`,
       false,
       assigned?.threadId,
     );
     return task.id;
+  }
+
+  /**
+   * 质检派回重做的纯规则判定（方案 A）。
+   *
+   * 不引入 LLM，只做确定性检查：子任务 result 非空（trim 后仍有内容）即 pass；
+   * 否则 redo，反馈固定文案指导成员补全结果。
+   *
+   * 后续若要升级为语义质检（方案 B/C），只需替换本方法内部实现，签名不变。
+   */
+  private async reviewSubtask(
+    _owner: string,
+    _plan: OrchestrationPlan,
+    node: OrchestrationNode,
+  ): Promise<{ pass: boolean; feedback?: string }> {
+    const result = node.result?.trim();
+    if (result) return { pass: true };
+    return {
+      pass: false,
+      feedback:
+        "The subtask produced no result text. Redo it and return a concrete, non-empty conclusion via finish_task.",
+    };
   }
 
   /** 全部子任务终态后，汇总生成最终成果并聚合共享工作区产物。 */

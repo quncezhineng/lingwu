@@ -59,6 +59,8 @@ import {
   type RecoveredMessage,
   withMessageTimes,
 } from "./conversation-history.ts";
+import { CredentialVaultService } from "./credential-vault.ts";
+import { credentialVaultRoutes } from "./credential-vault-routes.ts";
 import { BillingService, CreditsService, creditsRoutes } from "./credits.ts";
 import type { Store } from "./db.ts";
 import { aguiRoutes } from "./engine/agui-routes.ts";
@@ -552,6 +554,7 @@ export async function createApp(
   });
   const browser = new BrowserService(db, config, auth, files);
   const computer = new ComputerService(db, config, options.docker);
+  const vault = new CredentialVaultService(db, config);
   const agent = new AgentService(
     db,
     config,
@@ -562,6 +565,7 @@ export async function createApp(
     computer,
     options.market,
     options.search,
+    vault,
   );
   // 智能体邮箱：Provider 走可替换抽象；未配置 Resend 密钥时仍可查看地址与策略，只是不能收发。
   const agentMailProvider =
@@ -588,7 +592,9 @@ export async function createApp(
   const notify = new NotifyService({ db, config });
   const notifyDispatcher = new NotifyDispatcher({ db, config, service: notify });
   agent.notifyDispatcher = (owner, notification) => notifyDispatcher.dispatch(owner, notification);
-  const intelligence = new CopilotKitIntelligence({ apiKey: config.intelligenceApiKey });
+  const intelligence = config.intelligenceApiKey
+    ? new CopilotKitIntelligence({ apiKey: config.intelligenceApiKey })
+    : undefined;
   const conversationStream = new ConversationStream(db);
   // 单聊消息的永久归档：CopilotKit 只管运行与回放窗口，正文副本落在自有库（自动进 Supabase）。
   const conversationArchive = new ConversationArchive(db);
@@ -596,18 +602,21 @@ export async function createApp(
     async (owner, threadId) => {
       // 三处读取互不依赖，并发发出：云端正文是主副本，本地归档与回放窗口只用来补
       // 云端缺失的那一段（见 `mergeRecoveredMessages` / `recoverThreadMessages`）。
+      // 缺 CPK 项目密钥（本地线程态）时跳过云端读取，完全由本地归档 + 回放窗口承载。
       const [cloud, archived, rebuilt] = await Promise.all([
-        withDeadline(
-          intelligence.getThreadMessages({ userId: owner, threadId }),
-          "Loading conversation",
-        )
-          .then((result) => result.messages)
-          // 线程在云端不存在（孤儿数据）或 id 非法（客户端占位 id，如 `local`）时按空
-          // 历史处理，交给下面的本地副本兜底；否则打开会话会整体 502。
-          .catch((error) => {
-            if (isMissingCloudThread(error)) return [];
-            throw error;
-          }),
+        intelligence
+          ? withDeadline(
+              intelligence.getThreadMessages({ userId: owner, threadId }),
+              "Loading conversation",
+            )
+              .then((result) => result.messages)
+              // 线程在云端不存在（孤儿数据）或 id 非法（客户端占位 id，如 `local`）时按空
+              // 历史处理，交给下面的本地副本兜底；否则打开会话会整体 502。
+              .catch((error) => {
+                if (isMissingCloudThread(error)) return [];
+                throw error;
+              })
+          : Promise.resolve([]),
         // 本地副本自身失败不该连累正文：降级成「没有可补的」，别让打开会话整体失败。
         conversationArchive.forThread(owner, threadId).catch((error) => {
           backgroundFailure("conversation.history.archive", error);
@@ -1658,6 +1667,7 @@ export async function createApp(
   });
   app.route("/api/conversation/stream", conversationStreamRoutes(conversationStream));
   app.route("/api/computer", computerRoutes(computer, files));
+  app.route("/api/credential-vault", credentialVaultRoutes(vault));
   // 对话分享：`POST /api/shares` 需登录，`GET /s/:id` 是给收件人看的公开页面。
   app.route("/api/shares", shareApiRoutes({ shares, config }));
   app.route("/s", sharePageRoutes({ shares, config }));
@@ -1722,6 +1732,11 @@ export async function createApp(
       initialized?: boolean;
     }>(owner, "conversation-settings", "main");
     if (!main) throw new AppError("Main conversation could not be loaded", 503);
+    // 本地线程态（缺 CPK 项目密钥）：不连云端 Rich Threads，主线程 id 即本地生成的
+    // UUID，正文由 conversation_messages 归档 + 回放窗口承载，直接返回即可跨设备恢复。
+    if (!intelligence) {
+      return c.json({ threadId: main.threadId, existing: true });
+    }
     try {
       const current = await withDeadline(
         intelligence.getOrCreateThread({
@@ -1873,6 +1888,15 @@ export async function createApp(
         : "";
     const name = rawName.replace(/\s+/g, " ").trim().slice(0, 120);
     if (!name) throw new AppError("Conversation name is required", 400);
+    // 本地线程态：重命名落本地（conversation_threads 记录），不依赖云端 Rich Threads。
+    if (!intelligence) {
+      await db.put(c.get("owner"), "conversation_threads", {
+        id: c.req.param("threadId"),
+        name,
+        updatedAt: new Date().toISOString(),
+      });
+      return c.json({ id: c.req.param("threadId"), name });
+    }
     try {
       return c.json(
         await withDeadline(

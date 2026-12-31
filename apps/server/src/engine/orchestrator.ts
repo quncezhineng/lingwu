@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import {
   assertAcyclic,
+  NODE_REDO_LIMIT,
   NODE_TERMINAL,
   type OrchestrationNode,
   type OrchestrationNodeStatus,
@@ -29,6 +30,17 @@ export interface OrchestratorDeps {
     plan: OrchestrationPlan,
     node: OrchestrationNode,
   ) => Promise<string>;
+  /**
+   * 把节点的 agentTemplate 解析为真实 Agent id（纯查询，不创建任务）。
+   * 用于提交前检测「两个无依赖节点撞同一个 Agent」的归属冲突。
+   */
+  resolveAgent: (owner: string, agentTemplate: string) => Promise<string | undefined>;
+  /** 质检回调（方案 A：纯规则）。succeeded 节点先过质检，不合格则派回重做。 */
+  review: (
+    owner: string,
+    plan: OrchestrationPlan,
+    node: OrchestrationNode,
+  ) => Promise<{ pass: boolean; feedback?: string }>;
   /** 全部节点终态后，生成汇总成果并回填 plan.result。 */
   finalize: (owner: string, plan: OrchestrationPlan) => Promise<string | undefined>;
   /** 编排失败（fail-fast 或 finalize 异常）时，通知用户父任务失败。 */
@@ -70,6 +82,27 @@ export class OrchestratorService {
 
   /** 提交计划：入度 0 的节点生成子任务置 queued，其余 pending 等待依赖。 */
   async submit(owner: string, plan: OrchestrationPlan): Promise<OrchestrationPlan> {
+    // 归属冲突校验：两个无依赖关系的节点解析到同一 Agent 时，它们本应并行却会因
+    // 同一执行键被强制串行，语义上是「归属歧义」而非真实依赖。命中即拒绝提交并
+    // 通知父任务失败，让编排者改用不同 Agent 或显式加 dependsOn 边。
+    const conflict = await this.assertNoAgentConflict(owner, plan);
+    if (conflict) {
+      await this.db.put(owner, "orchestration_plans", {
+        ...plan,
+        status: "failed",
+        updatedAt: new Date().toISOString(),
+      });
+      await this.deps.notifyFailed(
+        owner,
+        plan,
+        `Assignment conflict: nodes ${conflict
+          .map((id) => `"${id}"`)
+          .join(
+            " and ",
+          )} resolve to the same Agent. Use distinct Agents or add an explicit dependency.`,
+      );
+      return (await this.db.get<OrchestrationPlan>(owner, "orchestration_plans", plan.id)) ?? plan;
+    }
     await this.db.put(owner, "orchestration_plans", {
       ...plan,
       status: "running",
@@ -78,6 +111,42 @@ export class OrchestratorService {
     const ready = plan.nodes.filter((n) => n.dependsOn.length === 0);
     await this.enqueueReady(owner, plan, ready);
     return (await this.db.get<OrchestrationPlan>(owner, "orchestration_plans", plan.id)) ?? plan;
+  }
+
+  /**
+   * 检测归属冲突：把每个节点的 agentTemplate 解析为真实 Agent id；两个互不依赖的
+   * 节点若命中同一 Agent，返回这两个节点 id（供拒绝提交并反馈）。无冲突返回 undefined。
+   */
+  private async assertNoAgentConflict(
+    owner: string,
+    plan: OrchestrationPlan,
+  ): Promise<[string, string] | undefined> {
+    // 按解析出的真实 Agent id 分组；解析失败（返回 undefined）跳过，不误判。
+    const byAgent = new Map<string, string[]>();
+    for (const node of plan.nodes) {
+      const agentId = await this.deps.resolveAgent(owner, node.agentTemplate);
+      if (!agentId) continue;
+      const list = byAgent.get(agentId) ?? [];
+      list.push(node.id);
+      byAgent.set(agentId, list);
+    }
+    // 只有「无依赖关系」的两个节点撞同一 Agent 才是冲突：显式 dependsOn 边本就要串行，
+    // 允许复用同一 Agent；无边的两节点本应并行，撞同一 Agent 则语义矛盾。
+    const edge = (a: string, b: string) =>
+      plan.nodes.find((n) => n.id === a)?.dependsOn.includes(b) === true ||
+      plan.nodes.find((n) => n.id === b)?.dependsOn.includes(a) === true;
+    for (const ids of byAgent.values()) {
+      for (let i = 0; i < ids.length; i++) {
+        const a = ids[i];
+        if (!a) continue;
+        for (let j = i + 1; j < ids.length; j++) {
+          const b = ids[j];
+          if (!b) continue;
+          if (!edge(a, b)) return [a, b];
+        }
+      }
+    }
+    return undefined;
   }
 
   /**
@@ -99,7 +168,7 @@ export class OrchestratorService {
           node.taskId,
         )
       : null;
-    const nodeStatus: OrchestrationNodeStatus = task
+    let nodeStatus: OrchestrationNodeStatus = task
       ? task.status === "succeeded"
         ? "succeeded"
         : task.status === "failed" || task.status === "cancelled"
@@ -108,6 +177,44 @@ export class OrchestratorService {
       : node.status;
     if (!NODE_TERMINAL.has(nodeStatus)) return;
 
+    // 质检派回重做（方案 A）：succeeded 节点先过质检；不合格且未达上限则重置重做，
+    // 提前返回（不进入 fail-fast 解锁/汇总流程）。
+    if (nodeStatus === "succeeded") {
+      const redoCount = node.redoCount ?? 0;
+      const review = await this.deps.review(owner, plan, {
+        ...node,
+        status: "succeeded",
+        artifactIds: task?.artifactIds ?? node.artifactIds,
+        result: task?.result ?? node.result,
+      });
+      if (!review.pass) {
+        if (redoCount < NODE_REDO_LIMIT) {
+          // 重置节点为 queued，redoCount +1，记录反馈供下一次子任务提示词注入。
+          const nodes = plan.nodes.map((n) =>
+            n.id === nodeId
+              ? {
+                  ...n,
+                  status: "queued" as const,
+                  redoCount: redoCount + 1,
+                  reviewFeedback: review.feedback,
+                  taskId: undefined,
+                }
+              : n,
+          );
+          await this.db.put(owner, "orchestration_plans", {
+            ...plan,
+            nodes,
+            updatedAt: new Date().toISOString(),
+          });
+          const reset = nodes.find((n) => n.id === nodeId);
+          if (reset) await this.enqueueReady(owner, { ...plan, nodes }, [reset]);
+          return;
+        }
+        // 达上限仍不合格：降级为 failed，进入下方既有 fail-fast 传播。
+        nodeStatus = "failed";
+      }
+    }
+
     const nodes = plan.nodes.map((n) =>
       n.id === nodeId
         ? {
@@ -115,6 +222,10 @@ export class OrchestratorService {
             status: nodeStatus,
             artifactIds: task?.artifactIds ?? n.artifactIds,
             result: task?.result ?? n.result,
+            redoCount: node.redoCount,
+            ...(nodeStatus === "failed" && node.reviewFeedback
+              ? { error: node.reviewFeedback }
+              : {}),
           }
         : n,
     );

@@ -1251,3 +1251,42 @@ test("desktop command cannot bypass an interrupted receipt after lease validatio
     db.get = originalGet;
   }
 });
+
+test("configurable idle timeout flows into connect and keepAlive", async () => {
+  const custom: Config = {
+    ...config,
+    computerIdleTimeoutMs: 7 * 60_000,
+    computerDesktopIdleTimeoutMs: 9 * 60_000,
+  };
+  const f = fake({ boxes: [{ endAt: new Date(Date.now() - 1) }] });
+  const owner = `owner-${++owners}`;
+  const ownerLabels = computerIdentity(custom, owner).labels;
+  for (const info of f.boxes.values())
+    if (info.metadata["dev.lingwu.owner"] === labels["dev.lingwu.owner"])
+      info.metadata = { ...info.metadata, ...ownerLabels };
+  const desktop = new E2BDesktopComputer(custom, f.driver);
+  const computer = new ComputerService(db, custom, undefined, desktop);
+  await computer.start(owner);
+  // 首次 connect 用配置的 7 分钟（endAt 已过期，awake 不会抬高），而非默认 15 分钟。
+  assert.equal(f.calls.connect[0]?.timeoutMs, 7 * 60_000);
+  // 打开 Desktop 标签页用配置的 9 分钟。
+  await computer.desktopUrl(owner);
+  assert.ok(f.calls.keepAlive.some((ms) => ms === 9 * 60_000));
+});
+
+test("keepMemoryOnStop keeps the pause snapshot kind but stop still pauses", async () => {
+  const custom: Config = { ...config, computerKeepMemoryOnStop: true };
+  const f = fake({ boxes: [{ state: "running" }] });
+  const owner = `owner-${++owners}`;
+  const ownerLabels = computerIdentity(custom, owner).labels;
+  for (const info of f.boxes.values())
+    if (info.metadata["dev.lingwu.owner"] === labels["dev.lingwu.owner"])
+      info.metadata = { ...info.metadata, ...ownerLabels };
+  const desktop = new E2BDesktopComputer(custom, f.driver);
+  const computer = new ComputerService(db, custom, undefined, desktop);
+  await computer.stop(owner);
+  // fake 只记录 id；关键断言是 stop 仍走 pause（不 connect、不 delete）。
+  assert.deepEqual(f.calls.pause, ["sbx-1"]);
+  assert.equal(f.calls.connect.length, 0);
+  assert.equal(f.calls.deletes.length, 0);
+});

@@ -23,6 +23,14 @@ export type OrchestrationNodeStatus =
 /** 编排计划的整体状态。 */
 export type OrchestrationPlanStatus = "pending" | "running" | "succeeded" | "failed" | "cancelled";
 
+/**
+ * 质检派回重做的最大次数（方案 A：纯规则质检）。
+ *
+ * 子任务 succeeded 后先过质检，不合格则重置回 queued 重做，`redoCount` 每次 +1。
+ * 达到上限仍不合格时降级为 failed，走既有 fail-fast，避免无限重做。
+ */
+export const NODE_REDO_LIMIT = 3;
+
 /** DAG 中的一个子任务节点。 */
 export interface OrchestrationNode {
   id: string;
@@ -39,6 +47,10 @@ export interface OrchestrationNode {
   error?: string;
   /** 子任务产出的产物 id（终态后回填，供汇总 Agent 聚合共享工作区）。 */
   artifactIds?: string[];
+  /** 质检派回重做的次数（方案 A）。首次执行前缺省；每次 redo 后 +1。 */
+  redoCount?: number;
+  /** 质检不达标时的反馈，重做时拼进下一次子任务 prompt，指导成员修正。 */
+  reviewFeedback?: string;
 }
 
 /** 编排计划：顶层投研任务如何拆成多个子任务。 */
