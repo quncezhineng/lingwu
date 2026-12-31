@@ -16,6 +16,7 @@ import {
   type AgentSkill,
   heldCustomSkills,
 } from "./agent-space-model";
+import type { LingwuBotConfig } from "./lingwu-bot-model";
 
 /** 智能体市场的分类（与技能分类相区分，面向「智能体」这一粒度）。 */
 export const MARKET_AGENT_CATEGORIES = [
@@ -816,6 +817,8 @@ export interface MarketAgentEntry {
   persona: string;
   detail: string;
   avatar: AgentAvatarId;
+  /** 发布方自定义的灵悟形象；旧公开记录没有，渲染时按 `avatar` 回退。 */
+  bot?: LingwuBotConfig;
   tags: string[];
   /** 内置智能体的分类；用户公开智能体无固定分类，归入「全部」。 */
   category?: MarketAgentCategory;
@@ -887,6 +890,8 @@ export function userMarketEntries(
       persona: agent.persona,
       detail: agent.persona || agent.role,
       avatar: agent.avatar,
+      // 自己公开的智能体带上自定义形象，市场卡片与详情与它自己的形象保持一致。
+      bot: agent.bot,
       tags: [...agent.skills].slice(0, 3),
       // 公开的智能体把内部能力键、目录技能 id、自建技能快照与连接器引用一并带上市场：
       // 自建技能经技能库解析成完整快照（跨用户时导入方才能展示内容）。
@@ -913,6 +918,8 @@ export interface RemoteMarketAgent {
   role: string;
   persona: string;
   avatar: AgentAvatarId;
+  /** 发布方自定义的灵悟形象；旧公开记录没有该字段。 */
+  bot?: LingwuBotConfig;
   /** 模板预置的内部能力键；新公开记录不再写入（技能由 installedSkills/customSkills 承载），历史记录可能仍有值。 */
   skills?: string[];
   /** 发布方同步的技能目录技能 id，导入方可在本地技能目录解析出标题与简介。 */
@@ -951,6 +958,8 @@ export function remoteMarketEntries(
       persona: record.persona,
       detail: record.persona || record.role,
       avatar: record.avatar,
+      // 跨用户快照带上发布方自定义形象；旧记录没有该字段，渲染时按 avatar 回退。
+      bot: record.bot,
       tags: (record.skills ?? []).slice(0, 3),
       // 远程快照公开的技能是目录技能 id、自建技能快照与连接器引用，一并透传，
       // 供详情页展示与导入时复制；模板预置的内部能力键不参与展示。

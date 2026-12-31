@@ -40,6 +40,7 @@ import {
   Trash2,
   X,
 } from "./icons";
+import type { LingwuBotConfig } from "./lingwu-bot-model";
 import { copyText } from "./message-share";
 import { StatusBadge, type StatusTone } from "./status-badge";
 import { themed } from "./themed";
@@ -863,6 +864,7 @@ export function AgentMailboxPanel({
   killSwitch,
   agentName,
   agentAvatar,
+  agentBot,
   onMailboxChange,
   onViewModeChange,
 }: {
@@ -872,6 +874,8 @@ export function AgentMailboxPanel({
   /** 汇总页进入时展示所属智能体；智能体详情页本身已有上下文，可不传。 */
   agentName?: string;
   agentAvatar?: AgentAvatarId;
+  /** 灵悟形象（形状 / 颜色 / 星芒 / 眼睛），随所属 Agent 一起传入。 */
+  agentBot?: LingwuBotConfig;
   onMailboxChange?: (mailbox: AgentMailbox) => void;
   onViewModeChange?: (mode: "detail" | "list") => void;
 }) {
@@ -1416,7 +1420,7 @@ export function AgentMailboxPanel({
       >
         <View style={[s.row, { gap: 10, alignItems: "flex-start" }]}>
           {agentName ? (
-            <AgentOrb avatar={agentAvatar ?? "orb"} size={40} />
+            <AgentOrb avatar={agentAvatar ?? "orb"} bot={agentBot} size={40} />
           ) : (
             <IconTile icon={Mail} tone="sky" size={40} />
           )}

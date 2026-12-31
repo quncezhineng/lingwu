@@ -2,6 +2,7 @@ import type { TranslationKey } from "../en";
 import agent from "./agent";
 import agentMail from "./agentMail";
 import app from "./app";
+import bot from "./bot";
 import channels from "./channels";
 import chat from "./chat";
 import common from "./common";
@@ -54,6 +55,7 @@ export const zhHans = {
   ...tools,
   ...channels,
   ...agentMail,
+  ...bot,
 } satisfies Record<TranslationKey, string>;
 
 export default zhHans;

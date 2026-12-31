@@ -413,6 +413,8 @@ export {
   thesisEvidenceInputSchema,
   thesisSignalSchema,
 } from "./investor.ts";
+export type { LingwuBotConfig } from "./lingwu-bot.ts";
+export { LINGWU_BOT_SHAPES, lingwuBotSchema } from "./lingwu-bot.ts";
 export type {
   OrchestrationNode,
   OrchestrationNodeStatus,

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { type LingwuBotConfig, lingwuBotSchema } from "./lingwu-bot.ts";
 import { PINNED_LIMIT_CHANNEL } from "./skills.ts";
 
 /**
@@ -11,9 +12,11 @@ import { PINNED_LIMIT_CHANNEL } from "./skills.ts";
  */
 
 /**
- * 频道群组头像：多个图像交叠的「群组感」形象（频道 = 多位成员 Agent 的组合），
- * 与 Agent 的单符号头像（orb/bloom/moon/planet/cat）刻意区分。
- * 注意：旧数据可能存有 Agent 时代的 avatar 值，读取端需做兜底映射。
+ * 频道旧版群组头像（多个图像交叠的「群组感」形象）。
+ *
+ * 现已改为与 Agent 同一套「灵悟形象」（见 `Channel.bot`），这里只作为**历史值的
+ * 读取兜底**保留：老频道只存了 `stack-*`，渲染端用 `avatar` 推导一个形象，保证升级
+ * 后形象不丢。新数据不再写入该字段。旧数据还可能存有 Agent 时代的 avatar 值。
  */
 export type ChannelAvatarId =
   | "stack-circles"
@@ -50,8 +53,13 @@ export interface Channel {
   agentIds: string[];
   /** 频道创建时可选的目标说明，供成员 Agent 作为共享上下文。 */
   description?: string;
-  /** 频道群组头像，默认 orb。 */
+  /** 频道旧版群组头像（历史值兜底，新数据不再写入）。 */
   avatar?: ChannelAvatarId;
+  /**
+   * 频道形象（形状 / 颜色 / 星芒 / 眼睛），与成员 Agent 用同一套灵悟形象。
+   * 旧频道不带该字段，渲染端按 `avatar` 推导默认形象。
+   */
+  bot?: LingwuBotConfig;
   /** 频道级共享指令：每次编排投研时注入到所有成员 Agent 的上下文。 */
   instructions?: string;
   /**
@@ -84,6 +92,8 @@ export const channelInputSchema = z.object({
   name: z.string().trim().min(1).max(60),
   agentIds: z.array(z.string().min(1).max(128)).min(2).max(10),
   description: z.string().trim().max(500).optional(),
+  /** 频道形象（灵悟形象）；旧客户端不带该字段，缺省时渲染端按 `avatar` 推导。 */
+  bot: lingwuBotSchema.optional(),
   avatar: z
     .enum(["stack-circles", "stack-cards", "stack-dots", "stack-rings", "stack-gems"])
     .optional(),
@@ -102,6 +112,8 @@ export const channelUpdateSchema = z.object({
   name: z.string().trim().min(1).max(60).optional(),
   agentIds: z.array(z.string().min(1).max(128)).min(2).max(10).optional(),
   description: z.string().trim().max(500).optional(),
+  /** 频道形象（灵悟形象）；只改形象时也走这条 PATCH。 */
+  bot: lingwuBotSchema.optional(),
   avatar: z
     .enum(["stack-circles", "stack-cards", "stack-dots", "stack-rings", "stack-gems"])
     .optional(),

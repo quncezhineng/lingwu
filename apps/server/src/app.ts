@@ -309,6 +309,9 @@ async function syncAgentMarket(
   // 完整签名再带上 enabled，用于判断某条技能记录相对于市场快照是否真的变了。
   const skillSignature = (skill: { enabled: boolean } & Parameters<typeof skillContentKey>[0]) =>
     `${skill.enabled ? "1" : "0"}\u0000${skillContentKey(skill)}`;
+  // 灵悟形象的稳定签名：对象按固定字段顺序拼字符串，便于前后快照做「是否变了」的比较。
+  const botSignature = (bot: MarketAgentRecord["bot"]) =>
+    bot ? [bot.shape, bot.color, bot.accessory, bot.eyeStyle, bot.name ?? ""].join("\u0000") : "";
   const now = new Date().toISOString();
   for (const agent of published) {
     const id = `${owner}:${agent.id}`;
@@ -344,6 +347,8 @@ async function syncAgentMarket(
       role: agent.role,
       persona: agent.persona,
       avatar: agent.avatar,
+      // 灵悟形象随公开快照同步（旧客户端不带该键时为 undefined，前端回退旧 avatar 映射）。
+      bot: agent.bot,
       // 公开的技能只含「从技能库添加的技能」：目录技能 id + 自建技能快照，
       // 模板预置的内部能力键（skills）不进入公开数据。
       installedSkills: [...(agent.installedSkills ?? [])],
@@ -364,6 +369,7 @@ async function syncAgentMarket(
       previous.role === next.role &&
       previous.persona === next.persona &&
       previous.avatar === next.avatar &&
+      botSignature(previous.bot) === botSignature(next.bot) &&
       previous.instructions === next.instructions &&
       (previous.installedSkills ?? []).length === (next.installedSkills ?? []).length &&
       (previous.installedSkills ?? []).every(
@@ -1336,6 +1342,8 @@ export async function createApp(
       agentIds: input.agentIds,
       description: input.description,
       avatar: input.avatar ?? DEFAULT_CHANNEL_AVATAR,
+      // 频道形象（灵悟形象）：不传时渲染端按 `avatar` 推导默认搭配。
+      bot: input.bot,
       instructions: input.instructions ?? "",
       installedSkills: input.installedSkills ?? [],
       skillRefs: input.skillRefs ?? [],

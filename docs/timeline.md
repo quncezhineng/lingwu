@@ -5,36 +5,492 @@
 
 ## 变更记录
 
-### 2026-12-31 · 财务总览（finance-dashboard）界面去「AI 味」（配色 / 圆角 / 图标 / 数据层次 / 列表细节 / 留白）
+### 2027-01-01 · 移动端悬浮首页与 bot 首页整体紧凑化
 
 **背景**
 
-- [apps/finance-dashboard](../apps/finance-dashboard) 此前整体观感偏「模板化」：高饱和纯色强调、所有容器统一大圆角、侧栏用 lucide 通用占位图标、数据字号层级扁平、账单列表只有占位式信息（无到期日 / 渠道）。
-- 用户要求参照 FinTrack 做一轮视觉去「AI 味」，共 6 条方向：① 配色改柔和低对比；② 圆角更自然、避免统一大圆角；③ 导航图标改扁平但有辨识度、不用通用占位图标；④ 数据排版拉开层次（重要数字放大加粗、次要信息缩小降透明度）；⑤ 列表项补真实细节（到期日、状态标签）；⑥ 留白更克制、模块之间用间距而非分割线。
+- 手机端左侧悬浮页（[mobile-bots-home.tsx](../apps/mobile/src/mobile-bots-home.tsx)）与 bot 首页悬浮头
+  （[agent-floating-header.tsx](../apps/mobile/src/agent-floating-header.tsx)）此前统一按 iOS 44 触控基线取尺寸，
+  小屏下整体偏松、信息密度低：顶部通知 / 搜索 / 新建图标、列表行、底部头像与「能力与市场」按钮都偏大。
+- 诉求：① 顶部图标与底部头像 / 「能力与市场」整体改小；② 中间的智能体列表与频道列表改小一号；
+  ③ bot 首页的返回图标、智能体电脑图标、身份胶囊里的头像 / 图标也同步小一号。
 
 **处理**
 
-- 配色（方向 ①）：
-  - [index.css](../apps/finance-dashboard/src/index.css)：`:root` 整套 token 换成低饱和暖灰纸面 + 雾蓝强调——`--background #f7f6f3`、`--foreground #2b2b28`、`--card #fdfdfb`、`--primary #4a6a94`、`--secondary #f0efeb`、`--muted #f1f0ec`、`--muted-foreground #807f79`、`--accent #eae9e4`、`--border/--input #e7e6e0`、`--sidebar #f2f1ed`，取代原先的高饱和纯色。
-  - [badge.tsx](../apps/finance-dashboard/src/components/ui/badge.tsx)：三档状态文字色与圆点色整体提亮降饱和（`#556a5d / #706f6a / #8d6d64`、`#7f9d8a / #b0afa9 / #bd9387`）。
-  - [dot-viz.tsx](../apps/finance-dashboard/src/components/dot-viz.tsx)：点阵未填充底色对齐更浅的新背景（`#e4e3dd` / `#e6e5df`）。
-- 圆角（方向 ②）：[index.css](../apps/finance-dashboard/src/index.css) 半径由 `6 / 8 / 12px` 收紧为 `--radius-sm 5px / --radius-md 7px / --radius-lg 10px`，卡片、按钮、列表行按各自语义取用，不再一律大圆角（按钮 `h-8 rounded-md` 由 token 承接，未改组件）。
-- 导航图标（方向 ③）：新增 [icons.tsx](../apps/finance-dashboard/src/components/icons.tsx)，手绘 10 个扁平几何图标（总览 / 账单 / 预算 / 报表 / 账户 / 储蓄目标 / 投资持仓 / 分类管理 / 数据同步 / 偏好设置），统一 `viewBox="0 0 24 24"`、`stroke="currentColor"`、`strokeWidth 1.6`、圆头端点、密集点位用实心圆点；[sidebar.tsx](../apps/finance-dashboard/src/components/sidebar.tsx) 删除 10 个 lucide 导入（仅保留 `ChevronDown`）改用自绘图标，`NavItem.icon` 类型由 `LucideIcon` 改为 `NavIcon`。
-- 数据层次（方向 ④）：[App.tsx](../apps/finance-dashboard/src/App.tsx) 指标标签降为 `11px / 0.03em / muted-foreground 75%`、数值升为 `26px font-semibold tracking-[-0.025em]`；主余额大数字升为 `60px font-bold tracking-[-0.04em] leading-[1.02]`；[bills-table.tsx](../apps/finance-dashboard/src/components/bills-table.tsx) 标题 `13px font-medium`、副信息 `11px muted-foreground/80`、到期日 `12px`、金额 `14px font-semibold`，全部走 `.num`（`tabular-nums`）。
-- 列表细节（方向 ⑤）：[data.ts](../apps/finance-dashboard/src/data.ts) 的 `Bill` 新增 `dueDate`（结算 / 扣款 / 到期日）与 `method`（支付渠道），新增 `STATUS_DATE_LABEL`（`结算日 / 扣款日 / 到期日`）；`2026-12` 账单重排并补一条「视频会员 · 年度续费」（待扣款 · 支付宝 · 01/05）。[bills-table.tsx](../apps/finance-dashboard/src/components/bills-table.tsx) 行栅格改为 `[68px_minmax(0,1fr)_72px_104px]`，标题下补「分类 · 渠道」，日期列改为「到期日数字 + 语义标签」两行。
-- 留白（方向 ⑥）：[card.tsx](../apps/finance-dashboard/src/components/ui/card.tsx) 去掉 `border border-border`，模块之间只用间距与底色区分；[index.css](../apps/finance-dashboard/src/index.css) `--space-canvas` 由 `48px → 40px`；[App.tsx](../apps/finance-dashboard/src/App.tsx) 外层 `py-12 → py-10`、各段 `mt-12 → mt-10`，卡片区加 `items-start` 让右侧「支出构成」卡不再被拉伸成大片空白。
+- 共享常量 [mobile-chrome.ts](../apps/mobile/src/mobile-chrome.ts) 的 `MOBILE_CONTROL` 44 → 40。
+  它是手机首页所有悬浮控件（通知 / 搜索 / 新建 / 底部头像 /「能力与市场」）与 bot 页返回 / 电脑按钮的
+  统一直径，下调后这一层自动整体收紧（与 `sizing.controlLg` 同档）。
+- [mobile-bots-home.tsx](../apps/mobile/src/mobile-bots-home.tsx)：
+  - 顶部图标 `Bell 20 → 18`、`Search 18 → 16`、`Plus 22 → 20`；
+  - 列表行（Agent 行与频道行）`minHeight 72 → 64`、`paddingRight 44 → 40`、标题 `16/22 → 15/21`、
+    预览 `13/20 → 12/18`、`AgentOrb 44 → 40`、频道圆底 `44 → 40` + `ChannelOrb 40 → 36`、
+    「更多」按钮 `28 → 26` + `MoreHorizontal 16 → 15`。
+- [agent-floating-header.tsx](../apps/mobile/src/agent-floating-header.tsx)：`ChevronLeft 22 → 20`、
+  `Monitor 22 → 20`、身份胶囊频道圆 `32 → 30` + `AgentOrb 32 → 30` + `Users 18 → 16`
+  （均只改 `onBack` 的手机分支，桌面 / side page 分支不动）。
+- [agent-product.tsx](../apps/mobile/src/agent-product.tsx)：账户弹窗锚点原先硬编码 `+ 44`（= 头像直径），
+  改为直接引用 `MOBILE_CONTROL` 常量并同步注释，避免常量再变时锚点错位。
+- `fade`（列表上下边缘遮罩）由 `edge + MOBILE_CONTROL + floatGap + 22` 计算，随常量自动 96 → 92，无需手改。
 
 **验证**
 
-- `pnpm --dir apps/finance-dashboard build`（`tsc --noEmit && vite build`）退出码 0，`✓ built in 222ms`。
-- `pnpm exec biome check apps/finance-dashboard/src`：13 个文件，0 error / 0 warning，`No fixes applied`。
-- Chrome 实测（dev `http://127.0.0.1:5175/`）：1280px 宽下右侧卡片 565px、账单标题列 237px 不截断；1200px 以下改为单列，卡片 849px、标题列 521px；截图确认配色柔和、卡片无边框、余额大数字与三指标层次分明、账单行呈现「结算日 / 扣款日」标签与「分类 · 渠道」二级信息。
+- `pnpm typecheck` 退出码 0；`pnpm lint`（`biome check .`）870 文件 0 error / 0 warning；
+  `pnpm test` 1817 项全通过（0 fail / 0 skipped）。
+- 浏览器（`localhost:8081`）实测：顶部通知 / 搜索 / 新建与左下角头像、「能力与市场」按钮 DOM 实测均为
+  `40×40`（原 44）；列表行实测 `minHeight 64`（原 72）、行内 `AgentOrb 40`；bot 页返回按钮实测 `40×40`、
+  身份胶囊同步收窄；两张页面截图观感一致紧凑，未出现溢出或错位。
+  （中途本地后端 `/api/workspace` 曾短暂 502 = Supabase pooler 建连超时，自行恢复，与本次样式改动无关。）
 
 **注意事项**
 
-- 卡片区拆分断点由 `lg:` 上移到 `xl:`：`lg`（1024px）时侧栏已占用 224px，账单卡会被压到约 420px、标题列仅约 104px 导致新增副信息截断；改为 `xl` 后中等宽度走单列堆叠，反而更宽松。
-- 侧栏图标全部为自绘 SVG，后续若新增导航项需同步在 [icons.tsx](../apps/finance-dashboard/src/components/icons.tsx) 补几何，勿再退回通用图标库。
-- 账单 `dueDate` / `method` 为演示数据，接入真实数据源时需在数据层补齐同名字段，否则列表会回落到空白。
+- `MOBILE_CONTROL` 是全局旋钮，改动会同时影响首页三组悬浮控件、bot 页返回 / 电脑按钮、身份胶囊高度与
+  左右等宽占位，是本次「一改全紧凑」的关键；后续再调应整体观感一起看。
+- 只动手机分支（`onBack ?` 三元里的 `true` 支）与首页悬浮层，桌面端 / side page 尺寸（`sizing.inputMd 36`
+  等）与列表布局结构未动。
+
+### 2027-01-01 · 左侧栏置顶区与自然列表之间补一条分隔线
+
+**背景**
+
+- 左侧栏（[agent-product.tsx](../apps/mobile/src/agent-product.tsx) 的 `Rail`）把列表分成三段：
+  系统智能体 → 置顶区（置顶 Agent + 置顶频道）→ 其余 Agent + 频道。
+- 桌面端下置顶区不带背景，置顶项与自然列表在视觉上连成一片，看不出「哪里是置顶」。
+
+**处理**
+
+- 在 [agent-product.tsx](../apps/mobile/src/agent-product.tsx) 的 `ScrollView` 里、置顶块与
+  `restAgents` 之间插入一条 1px 分隔线（`colors.line`，`marginVertical: space.xxs`）。
+- 条件渲染：`(pinnedAgents.length > 0 || pinnedChannels.length > 0) && restAgents.length + restChannels.length > 0`，
+  只有置顶区与非置顶区都真的有内容时才画，避免在列表顶部 / 底部留下一条悬空的线。
+
+**验证**
+
+- 浏览器（`localhost:8081`）实测：把「资产 Agent」置顶后，置顶项与「研究 Agent」之间出现一条
+  1px `#E6E6E6` 分隔线（DOM 实测 `height: 1`、`backgroundColor: rgb(230,230,230)`）；
+  取消置顶后分隔线随之消失，列表恢复原状。
+- `pnpm typecheck` 退出码 0；`pnpm lint`（`biome check .`）870 文件 0 error / 0 warning。
+
+**注意事项**
+
+- 只加在置顶区与自然列表之间；系统智能体与置顶区之间**没有**加线，因为系统智能体本就固定在最顶部、
+  语义上不是「另一组置顶项」。
+- 分隔线是列表的直接子元素，靠 `ScrollView` 的 `contentContainerStyle` 现有 `gap: space.xxs` 与自身的
+  `marginVertical` 共同撑开间距，未改动任何现有行的样式。
+
+### 2027-01-01 · 频道头像（成员形象叠加）整体放大一档
+
+**背景**
+
+- 先把重叠比例从 `MEMBER_OVERLAP` 0.42 调松到 0.24 解决了「挤」，但副作用是**单个成员变小**了：
+  叠加后的横向总宽恒等于标称 `size`，重叠越少、每个成员分到的宽度越小。
+- 随后反馈「由智能体头像堆叠的这个频道头像还是要改大一点」，确认方向是**整体放大**，而不是回到更挤的重叠。
+
+**处理**
+
+- 保持 `MEMBER_OVERLAP` 0.24 不变（继续保证形状互相分得开），改为把各调用点的 `size` 整体调大一档：
+  - [mobile-bots-home.tsx](../apps/mobile/src/mobile-bots-home.tsx)（列表行，44 圆内）31 → 40；
+  - [channel-settings-screen.tsx](../apps/mobile/src/channel-settings-screen.tsx)（设置页头部）62 → 76、左栏卡片 38 → 46；
+  - [channel-rail.tsx](../apps/mobile/src/channel-rail.tsx)（右栏头像）72 → 88；
+  - [channel-chat.tsx](../apps/mobile/src/channel-chat.tsx)（空态）56 → 68；
+  - [capability-hub.tsx](../apps/mobile/src/capability-hub.tsx)（技能库列表）30 → 34；
+  - [agent-product.tsx](../apps/mobile/src/agent-product.tsx)（圆内头像）`size * 0.7` → `size * 0.9`。
+- 列表行里 Agent 头像本身是 44px（`AgentOrb size={44}`），频道头像放在 44 圆内，故取 40px 贴近，
+  避免频道行明显比 Agent 行「单薄」。
+
+**验证**
+
+- 浏览器（`localhost:8081`）实测：列表行频道头像单个成员宽度由 12.3px 增至 15.9px（3 位成员，40px 框）；
+  设置页 76px 框内 3 位成员各 30.2px；左栏卡片 180×74 内放 46px 头像未溢出；右栏 88px、技能库 34px 均正常。
+- `pnpm typecheck` 退出码 0；`pnpm lint`（`biome check .`）870 文件 0 error / 0 warning。
+
+**注意事项**
+
+- 叠加的「松紧」与「大小」是两个独立旋钮：松紧是 `channel-orb.tsx` 的 `MEMBER_OVERLAP`，
+  大小是各调用点传入的 `size`。因为总宽恒等于 `size`，**调松必然使成员变小**，
+  要「又大又分得开」只能放大 `size`。
+- `capability-hub.tsx` 是 Agent / 频道混排列表，频道取 34px、Agent 仍是 30px：因叠加头像需要更多空间才读得清，
+  此处刻意留了这个差异。
+
+### 2026-12-31 · 远端记录库启动建连：重试次数提到 5 次并给出排查提示
+
+**背景**
+
+- 本地 `pnpm dev` 启动失败，日志为「远端记录库建连失败（第 1/3 次）→（第 2/3 次）→ 数据库初始化失败」，
+  三次都是 `Error: Connection terminated due to connection timeout`，进程直接 `exit(1)`。
+
+**决策**
+
+- 定性为**网络层瞬时故障**，不是配置错误，因此只加固「启动建连」这一处，不动任何业务逻辑：
+  - 该错误由 pg 连接池自己抛出，**不带 `code`**（鉴权失败 28P01、库不存在 3D000 会带码且不重试），
+    说明是 10s 内 TCP+TLS 没握上手；
+  - 现场实测：`aws-0-ap-southeast-1.pooler.supabase.com` 被本机 DNS 解析成 `198.18.3.20`
+    （Clash/Stash TUN 的 fake-IP 段），即流量经本机代理转发；端口 6543/5432 可达、真实查询可用
+    （冷连 2.9s、热连 0.5~0.8s）。
+  - 旧参数「3 次 + 1s/2s 退避」在每次还要先耗掉 10s 建连超时的前提下，总共只覆盖约 30s 故障窗口；
+    实测代理切节点时的抖动可以超过这个长度。
+
+**处理**
+
+- [db.ts](../apps/server/src/db.ts)：`REMOTE_CONNECT_ATTEMPTS` 3 → 5，退避由线性改为分级
+  （1s / 2s / 4s / 8s），覆盖约 1 分钟内的抖动。
+- 新增 `decorateConnectFailure()`：重试耗尽或非瞬时错误抛出前，给「连接超时 / 被断开」类错误追加一句
+  排查顺序（切换代理节点或关 TUN → 确认 Supabase 项目未暂停 → 核对 `.env` 的 `DATABASE_URL`），
+  并把原始错误挂在 `cause` 上；非网络类错误原样抛出，文案不受影响。
+
+**验证**
+
+- 用不可路由地址 `203.0.113.1` 实测重试链：依次打出「第 1/5、2/5、3/5、4/5 次」与 1000/2000/4000/8000ms 退避，
+  总耗时 40.4s，最终错误文案带上排查提示，`cause` 保留原文；
+- 真实库建连成功，`pnpm dev` 启动打印 `LingWu live API ready at http://localhost:8787`；
+- `npx tsc --noEmit` 退出码 0；`biome check apps/server/src/db.ts` 0 error / 0 warning。
+
+**注意事项**
+
+- 本次**没有**改动连接池参数（`connectionTimeoutMillis: 10s`、`max: 10`、`min: 2`），也没有掩盖错误：
+  重试只对网络类错误码生效，配置类错误依旧「立即失败」，避免把配错的连接串拖成启动慢几秒。
+- 该问题根因在本机代理链路，代码侧只能提高容错；若再次出现，先切代理节点或临时关闭 TUN 模式，
+  并确认 Supabase 项目未被暂停（免费版长期无访问会暂停）。
+
+### 2026-12-31 · 自定义取色改为「调色盘」
+
+**背景**
+
+- 上一条给形象选择器加的「自定义」取色是三根 HSL 滑条（色相 / 浓淡 / 深浅），用户看着不像常用的颜色选择器。
+- 用户上传了一张调色盘截图（大方形 饱和 / 明度 面板 + 彩虹色相条 + `Hex` 输入框），要求「采用这种调色盘的形式去选」。
+
+**处理**
+
+- 色彩工具（[lingwu-bot-model.ts](../apps/mobile/src/lingwu-bot-model.ts)）：`hexToHsl` / `hslToHex` 换成 `hexToHsv` / `hsvToHex`。
+  调色盘的方块是「横向饱和度、纵向明度」，HSL 的 `lightness` 表达不了这套坐标，故改走 HSV；
+  这两个函数此前只有选择器在用，替换后全仓无残留调用。
+- 选择器（[lingwu-agent-picker.tsx](../apps/mobile/src/lingwu-agent-picker.tsx)）：
+  - 新增 `ColorPanel` 组件（190 高）：底色铺满纯色相，再叠两层 SVG 线性渐变——白色左→右（降饱和）、
+    黑色上→下（降明度），还原截图里的取色方块。仓库没有 `expo-linear-gradient`、也没有色板库，
+    但已装 `react-native-svg`，因此零新增依赖，用 `<Defs>` + `<LinearGradient>` + `<Rect>` 实现。
+  - 原来的「色相」「浓淡」「深浅」三根滑条整体替换为：`ColorPanel`（饱和 / 明度）+ `ColorBar`（色相，13 段色标彩虹轨）+
+    `HEX` 标签 + 六位 `TextInput` + 右侧 36px 预览色块。
+  - 三个输入口（点方块、拖色相条、填 Hex）共用唯一真值：不存任何 HSV 中间态，每次 `hexToHsv(draft.color)` 反推坐标；
+    `hexDraft` 只暂存输入框编辑期的文本，失焦后回读当前色值。
+- i18n（[en](../apps/mobile/src/i18n/locales/en/bot.ts) / [zh-Hans](../apps/mobile/src/i18n/locales/zh-Hans/bot.ts)）：
+  删 `bot.pickerCustomSaturation` / `bot.pickerCustomLightness`，新增 `bot.pickerCustomPanel`（饱和度与明度）/ `bot.pickerCustomHex`（十六进制）。
+
+**验证**
+
+- 浏览器（手机 430×932，`localhost:8081`）走通「新建 → 创建 Agent → 自定义 Agent → 修改形象 → 自定义」：
+  面板呈现为「大方形取色块 + 彩虹色相条 + `HEX` 输入行」，与用户截图一致；依次验证三处交互均实时联动预览与取点滑块——
+  点色相条 → `3AF7F6`（浅青，并自动出现浅色提示）、填 Hex `E0453C` → 整体转红、点色块中心 → `804340`。
+- `pnpm typecheck` 退出码 0；`pnpm lint`（`biome check .`）870 文件 0 error / 0 warning。
+- `pnpm test`：1817 项全通过（0 fail / 0 skip）。
+
+**注意事项**
+
+- 相比截图**少了两样**：不透明度（棋盘格）条与吸管图标——灵悟形象不产生半透明色，且 `icons` 里没有吸管图标，
+  故未做；若日后需要，得先补图标再补那条透明混合轨。
+- 色相条的滑块颜色、方块取点颜色都是从当前色值算出来的，不使用任何独立状态，因此不会出现「滑条与色值不同步」。
+- 深浅不再有 `MIN_LIGHT=14`~`MAX_LIGHT=88` 这类限制（改为 HSV 后原先的区间常量已删除），
+  但浅色仍会自动把眼睛切成墨色（复用 `eyeColorFor` 对比度兜底），选择器下方的浅色提示照常出现。
+
+### 2026-12-31 · 频道头像改为「成员智能体形象自动重叠」
+
+**背景**
+
+- 频道形象此前是频道自己的一张图：早期是 `stack-*` 叠加图形，后来并入灵悟形象系统，可以在频道设置页点头像手动改。
+- 用户提出：智能体聊天频道的形象，改用「它包含的智能体成员形象**重叠**」的方式**自动**生成。
+- 追问确认两条约束：① 去掉设置页「点头像改形象」的入口，**完全自动**；② 一个频道**最多叠加 3 位**成员。
+
+**处理**
+
+- 新增 [channel-orb.tsx](../apps/mobile/src/channel-orb.tsx)：`ChannelOrb` 按 `channel.agentIds` 顺序取前 3 位成员，
+  各自取 `agentBotConfig(member)` 的形象，按固定比例（42%）横向重叠；单张宽度按
+  `size / (1 + (n-1) * (1 - 0.42))` 反推，**整组恰好落进 `size` 见方的框**，所以调用方只给一个尺寸就行。
+  成员解析不出来（还没载入 / 成员智能体已被删）时回退成 `channelBotConfig(channel)`，头像不会整块消失。
+- [agent-orb.tsx](../apps/mobile/src/agent-orb.tsx)：把「悬停铅笔遮罩」抽成 `OrbEditingOverlay`，Agent 与频道共用，两处 hover 反馈一致。
+- 7 处频道头像统一改走 `ChannelOrb`：频道右栏 72、频道设置左栏卡片 38、频道空态大图 56、
+  移动端首页列表 31、能力中心列表 30、频道列表卡片（`size * 0.7`）。
+- [channel-settings-screen.tsx](../apps/mobile/src/channel-settings-screen.tsx)：删掉 `pickerOpen` 状态、点头像的
+  `Pressable`、`LingwuAgentPicker` 弹窗、`bot` 草稿态与保存时的 `bot` 字段；资料页顶部**只显示频道头像**
+  （`ChannelOrb` 62px，不可点击），不加任何说明文字。
+- i18n：删除已无用的 `agentSpace.avatar`。
+- **数据层不动**：`Channel.bot` / `Channel.avatar` 与服务端 schema、既有测试全部保留；`channelBotConfig` 降级为兜底读取。
+
+**验证**
+
+- `pnpm typecheck` 退出码 0；`pnpm lint`（`biome check .`）870 文件 0 error / 0 warning。
+- `pnpm test`：1817 项全通过（0 fail / 0 skip）。
+
+**注意事项**
+
+- 频道形象**从此不可手动设置**：`Channel.bot` 不再有任何写入方（服务端仍接受该字段，历史数据照常读），
+  仅作为「成员解析不出来」时的兜底。日后若要恢复自定义，重新加回选择器入口即可。
+- 叠加上限与松紧写死在 `channel-orb.tsx` 的 `MAX_STACKED_MEMBERS`（3）与 `MEMBER_OVERLAP`（0.24，
+  初版 0.42 实测偏挤，已调松）两个常量，要调就改这里。
+
+### 2026-12-31 · 形象选择器去掉预览名字与「撞车」提示
+
+**背景**
+
+- 预览大图下方会再显示一遍 Agent 名字（该名字在创建页 / 人设页 / 引导页都已有输入框），属重复信息，用户要求删掉。
+- 选到与团队固定形象相同的形状 + 颜色时会弹一行红色提示「「财报 Agent」已经用了这个形状和颜色。」，用户要求删掉。
+
+**处理**
+
+- [lingwu-agent-picker.tsx](../apps/mobile/src/lingwu-agent-picker.tsx)：移除预览大图下的名字文本行（名字仍作为无障碍 `label` 传给头像，只是不再显示）；
+  移除 `conflict` 派生值与红色的撞车提示块。
+- i18n（[en](../apps/mobile/src/i18n/locales/en/bot.ts) / [zh-Hans](../apps/mobile/src/i18n/locales/zh-Hans/bot.ts)）：删掉不再使用的 `bot.pickerConflict` 键。
+- 「随机一个」仍用 `findLingwuConflict` 避开与团队形象撞车，只是不再向用户提示——**去掉了提示，没去掉避让**。
+
+**验证**
+
+- `pnpm typecheck` 退出码 0；`pnpm lint`（`biome check .`）869 文件 0 error / 0 warning。
+- `pnpm test`：1817 项全通过（0 fail / 0 skip）。
+
+**注意事项**
+
+- `LINGWU_TEAM_COMBOS` 与 `findLingwuConflict` 保留，只服务于「随机一个」的避让逻辑；若日后要恢复撞车提示，重新加回文案键与提示块即可。
+
+### 2026-12-31 · 「团子」形状重绘，与「圆盘」拉开区分
+
+**背景**
+
+- 形象选择器里「团子」（`blob`）沿用设计包的轮廓是个近圆的平滑四边形，小尺寸下与「圆盘」（`circle`）几乎分不出来，
+  用户反馈「乍一看跟圆盘差不多」。
+- 用户要求：改掉团子的形象；若很难区分就直接换一个。
+
+**处理**
+
+- [lingwu-bot.tsx](../apps/mobile/src/lingwu-bot.tsx)：`SHAPE_BODIES.blob` 的路径换成**不对称多瓣有机块**
+  （左上收、右下鼓，边缘有起伏），与正圆的 `circle` 一眼可分。**形状 id 仍是 `blob`**，名字仍叫「团子」，
+  因此不动 domain 契约、不动 i18n，历史数据里的 `shape: "blob"` 照常渲染，只是长得不一样了。
+- 眼睛 / 星芒沿用既有元数据（`eyeCy` 108、`spark` 160,38,13）：已核对 idle / alert / done / sleep / thinking
+  五个状态的眼睛与笑眼弧线都落在新轮廓内部。
+
+**验证**
+
+- 先用浏览器渲染了「圆盘 vs 新团子」在 88 / 36 / 24 px 三档尺寸下的对比图，确认小尺寸下仍可分；
+  并逐一看过 alert、done、sleep、thinking 四个状态（对比图用完即删，未入库）。
+- `pnpm typecheck` 退出码 0；`pnpm lint`（`biome check .`）869 文件 0 error / 0 warning。
+- `pnpm test`：1817 项全通过（0 fail / 0 skip）。
+
+**注意事项**
+
+- 本次是**有意偏离**设计包的几何：`lingwu-bot-design/component/shapes.json` 里的团子轮廓偏圆，
+  后续若从设计包重新同步形状，需保留这里的改法（或让设计包一并更新）。
+- 形状的**语义与 id 不变**（「团子」仍是通用 / 亲和那一档），只换了画法，用户已有的形象选择不受影响。
+
+### 2026-12-31 · 「灵悟形象」选择器新增自定义颜色
+
+**背景**
+
+- 形象选择器（`LingwuAgentPicker`）原先只提供 6 个固定调色板（品牌蓝 / 墨青 / 琥珀 / 朱红 / 雾蓝 / 薄荷），
+  用户想让 Agent 用调色板之外的颜色时无处可改。
+- 用户要求：在这排颜色的**右边**加一个「自定义」入口，让用户可以自定义颜色。
+
+**处理**
+
+- 色彩工具（[lingwu-bot-model.ts](../apps/mobile/src/lingwu-bot-model.ts)）：新增纯函数 `hexToHsl` / `hslToHex`，
+  在 `#rrggbb` 与 HSL 之间互转，供取色滑条生成渐变色标与回写色值。
+- 选择器（[lingwu-agent-picker.tsx](../apps/mobile/src/lingwu-agent-picker.tsx)）：
+  - 新增 `ColorBar` 组件：一条由多段色标拼成的渐变轨，点或拖到任意位置即取该处颜色。
+    仓库未引入渐变 / 滑条依赖，故用「多段色块拼接」近似渐变；拖拽用 `onResponder*`（而非 `PanResponder`），
+    让闭包每次渲染都是新的，避免宽度与回调被 `useRef` 冻结成首帧的值。
+  - 6 个预设色块**右侧**追加「自定义」色块（铅笔图标）：命中调色板时显示纸底 + 常规描边；
+    用的是自定义色时显示当前色为底、对比色的铅笔、边框高亮，一眼看出「当前不是预设色」。
+  - 点开后在下方展开面板（当前 HEX + 色相 / 浓淡 / 深浅三根滑条）。
+  - 取色滑条**不单独存状态**：每次从 `draft.color` 反推 HSL，选调色板与拖滑条共用同一个真值，天然同步。
+    浓淡下限 `MIN_SAT=12`、深浅区间 `MIN_LIGHT=14`~`MAX_LIGHT=88`，避免拖出纯灰 / 纯黑 / 纯白把形象糊成一片。
+- i18n（[en](../apps/mobile/src/i18n/locales/en/bot.ts) / [zh-Hans](../apps/mobile/src/i18n/locales/zh-Hans/bot.ts)）：
+  新增 `bot.pickerCustom` / `bot.pickerCustomHue` / `bot.pickerCustomSaturation` / `bot.pickerCustomLightness`，双语一致。
+
+**验证**
+
+- `pnpm typecheck` 退出码 0；`pnpm lint`（`biome check .`）0 error / 0 warning。
+- `pnpm test`：1817 项全通过（0 fail / 0 skip），本次未改服务端契约，用例数与上一条持平。
+
+**注意事项**
+
+- 浅色自定义色会自动把眼睛切成墨色（复用既有 `eyeColorFor` 对比度兜底），选择器下方的浅色提示照常出现。
+- 自定义色与 6 个预设色都是同一份 `LingwuBotConfig.color`（小写 hex），存储与既有形状 / 颜色契约不变，
+  服务端 `.strict()` schema 无需改动。
+- **后续**：当天的下一条已把这里的三根 HSL 滑条换成「饱和 / 明度方块 + 色相条 + Hex 输入」的调色盘（见上方最新条目），
+  本条的滑条形态仅代表当天当时的状态。
+
+### 2026-12-31 · 频道群组头像并入「灵悟形象」，可点头像弹窗自定义
+
+**背景**
+
+- 上一条补齐市场链路与频道「成员 Agent」头像后，**频道自身的群组头像**仍是旧体系
+  （`ChannelAvatarId` 的 5 种 `stack-*` 叠加图形），与 Agent 的灵悟形象割裂，也不能自定义。
+- 用户选择「一起改成灵悟形象」：把频道群组头像也从「叠加头像」迁移到灵悟形象系统，同样支持点头像弹窗修改。
+
+**处理**
+
+- 契约下沉（[lingwu-bot.ts](../packages/domain/src/lingwu-bot.ts) 新增）：把 `lingwuBotSchema` / `LINGWU_BOT_SHAPES` /
+  `LingwuBotConfig` 从 `apps/server/src/agent-space.ts` 的本地私有定义下沉到 domain，作为**跨端唯一**数据契约，
+  服务端的智能体（agent-space）与频道（channel）两个 schema 复用同一份，避免枚举各写一份后走偏。
+  `shape` 用 `refine` 校验成员资格（类型仍是 `string`，与移动端 `LingwuBotConfig.shape` 对齐；运行时仍拒绝未知形状）。
+- 频道数据模型（[channel.ts](../packages/domain/src/channel.ts)）：`Channel` 新增可选 `bot: LingwuBotConfig`；
+  `channelInputSchema` / `channelUpdateSchema` 各加 `bot: lingwuBotSchema.optional()`；`ChannelAvatarId` 注释改为
+  「历史值读取兜底，新数据不再写入」。[index.ts](../packages/domain/src/index.ts) 再导出新契约。
+- 服务端：[agent-space.ts](../apps/server/src/agent-space.ts) 改为从 domain 复用 `lingwuBotSchema`（删除本地重复定义）；
+  [app.ts](../apps/server/src/app.ts) 的 POST `/api/channels` 写入 `bot: input.bot`（PATCH 的 `{ ...existing, ...patch }` 自动合并，无需改）。
+- 渲染统一（[agent-orb.tsx](../apps/mobile/src/agent-orb.tsx)）：删除 `ChannelStack` 组件与 `isChannelAvatarId` 分流，
+  `AgentOrb` 只保留灵悟形象一条渲染路径（`avatar` 类型收窄为 `AgentAvatarId`，仅作老 Agent 数据兜底）。
+- 频道读取入口（[channels.tsx](../apps/mobile/src/channels.tsx)）：新增 `LEGACY_CHANNEL_AVATAR_BOT`（5 个旧 `stack-*` → 5 组形象）
+  与 `channelBotConfig(channel)`，与 Agent 侧 `LEGACY_AVATAR_BOT` / `agentBotConfig` 对称，保证老频道升级后形象不丢。
+- 频道各展示点改传 `bot={channelBotConfig(channel)}`：[channel-rail.tsx](../apps/mobile/src/channel-rail.tsx)、
+  [channel-chat.tsx](../apps/mobile/src/channel-chat.tsx)、[mobile-bots-home.tsx](../apps/mobile/src/mobile-bots-home.tsx)、
+  [capability-hub.tsx](../apps/mobile/src/capability-hub.tsx)、[agent-product.tsx](../apps/mobile/src/agent-product.tsx)。
+- 设置页（[channel-settings-screen.tsx](../apps/mobile/src/channel-settings-screen.tsx)）：资料页去掉旧的 5 宫格头像色板，
+  改为**点头像弹 `LingwuAgentPicker`**（与 Agent 详情页同一个弹窗），本地草稿 + 「保存频道信息」才落库。
+- 清理：[theme.ts](../apps/mobile/src/theme.ts) 删除只服务于旧叠加头像的 `avatarStacks` 令牌（已无引用）。
+
+**验证**
+
+- `pnpm typecheck` 退出码 0；`pnpm lint`（`biome check .`）869 文件 0 error / 0 warning。
+- `pnpm test`：1817 项全通过（0 fail / 0 skip），较上一条 +2（新增频道形象往返与非法形状两个用例）。
+
+**注意事项**
+
+- `Channel.avatar` 与 `ChannelAvatarId` 保留，仅作**历史值读取兜底**（老频道只存了 `stack-*`），新数据只写 `bot`；
+  渲染端一律走 `channelBotConfig(channel)`，不直接读 `channel.bot` / `channel.avatar`。
+- `channelInputSchema` / `channelUpdateSchema` 是**普通 `z.object`**（未知字段静默剥离，不会 422），与 `.strict()` 的
+  智能体 schema 不同；改这两个 schema 的字段时无需担心旧客户端被拦。
+- 团队频道自动创建（[agent-management.ts](../apps/server/src/agent-management.ts)）仍只写 `DEFAULT_CHANNEL_AVATAR`，
+  默认形象靠 `avatar` 推导，行为不变。
+
+### 2026-12-31 · 自定义「灵悟形象」补齐市场链路与频道成员头像
+
+**背景**
+
+- 上一条把 App 头像整体换成「灵悟 BOT」形象系统后，仍有两处链路没带上用户自定义的 `bot`：
+  - **市场链路**：Agent 公开到智能体市场时，发布快照只带旧的 `avatar`，导致市场卡片、详情弹窗、
+    以及导入后拿到的新 Agent 都退回到旧 `avatar` 映射，看不到发布方设定的形象。
+  - **频道链路**：频道相关页面（成员列表、建群选人、加成员、频道对话）渲染成员头像时
+    只传 `avatar`，自定义形象在群聊 / 频道场景不生效。
+- 用户要求「两处要一起补」。
+
+**处理**
+
+- 服务端（[agent-space.ts](../apps/server/src/agent-space.ts)）：`marketAgentRecordSchema` 新增可选
+  `bot: lingwuBotSchema.optional()`（发布快照随公开一起同步自定义形象；`.strict()` 仍与客户端字段对齐）。
+- 服务端（[app.ts](../apps/server/src/app.ts)）：`syncAgentMarket` 构造 `next` 时写入 `bot: agent.bot`；
+  新增 `botSignature` 稳定签名，并把 `bot` 纳入 `unchanged` 逐字段比较，避免形象改变时漏更新或误重写。
+- 客户端市场数据（[agent-market.ts](../apps/mobile/src/agent-market.ts)）：`MarketAgentEntry` 与
+  `RemoteMarketAgent` 各加可选 `bot?: LingwuBotConfig`；`userMarketEntries`（`agent.bot`）与
+  `remoteMarketEntries`（`record.bot`）透传；内置条目无 `bot`，渲染时按 `avatar` 回退（行为不变）。
+- 客户端市场 UI（[capability-hub.tsx](../apps/mobile/src/capability-hub.tsx)）：`MarketImportTarget` 加可选
+  `bot`；`toImportTarget` 的远程分支带上 `entry.bot`；`importAgent` 把 `bot` 交给 `createAgent`；
+  市场卡片与详情弹窗头像改为 `<AgentOrb avatar={entry.avatar} bot={entry.bot} />`。
+- 客户端频道头像补传 `bot={agentBotConfig(...)}`：[channels-screen.tsx](../apps/mobile/src/channels-screen.tsx)
+  （频道卡片成员叠头像、建群选人、组长选择、成员列表共 4 处）、
+  [channel-settings-screen.tsx](../apps/mobile/src/channel-settings-screen.tsx)（成员行、加成员候选共 2 处）、
+  [channel-chat.tsx](../apps/mobile/src/channel-chat.tsx)（空态成员叠头像、消息左下悬浮成员头像共 2 处）。
+- 测试（[agent-space-api.test.ts](../tests/agent-space-api.test.ts)）：新增用例
+  「publishing an Agent carries its custom lingwu bot into the market snapshot」，验证发布方自定义形象
+  随公开快照同步给其他用户。
+
+**验证**
+
+- `pnpm typecheck` 退出码 0；`pnpm lint`（`biome check .`）868 文件 0 error / 0 warning。
+- `pnpm test`：1815 项全通过（0 fail / 0 skip），较上一条 +1（新增市场形象用例）。
+
+**注意事项**
+
+- 频道「群组头像」（`ChannelAvatarId` 的 `stack-*` 叠加图形）仍是频道自己的体系，**不**参与灵悟形象系统；
+  本次只补「频道里的成员 Agent 头像」。若日后要把频道群组头像也改成灵悟形象，需改
+  `packages/domain/src/channel.ts` 的 `Channel` / `channelInputSchema` / `channelUpdateSchema` 与设置页选择器。
+- 远端旧公开快照不含 `bot`：客户端 `remoteMarketEntries` 透传 `undefined`，渲染按 `avatar` 回退，行为与之前一致。
+- 市场自愈（`repairAgentMarketOnRead`）复用同一套 `syncAgentMarket` 规则，历史公开记录会在读取时自动补上 `bot`。
+
+### 2026-12-31 · 「灵悟」Agent 形象改用新的 BOT 设计包，并支持点头像弹窗自定义
+
+**背景**
+
+- 用户提供了一套「灵悟 BOT」形象设计包（`lingwu-bot-design` + `ilingwu-bot-integration` + 选择器原型 `picker.html`），要求把 App 里现有的头像整体换成这套形象。
+- 形象系统：**一个扁平形状 + 一双眼睛**；「形状 + 颜色」认人，「眼睛 + 动效」表状态；无嘴、无手臂、无渐变，`20px` 仍可辨认。
+- 同时要求：**点击头像弹出弹窗**即可修改形象（15 形状 / 6 色 / 星芒开关 / 3 种眼睛风格），并做 5 种状态动效。
+
+**处理**
+
+- 新增形象数据层 [lingwu-bot-model.ts](../apps/mobile/src/lingwu-bot-model.ts)：15 个形状元数据、6 色调色板、星芒色、`LingwuBotConfig`、`normalizeLingwuBot`、`eyeColorFor`（WCAG 相对亮度兜底）、`findLingwuConflict`（同队撞车提示）等纯数据/校验，零 RN 运行时依赖。
+- 新增渲染层 [lingwu-bot.tsx](../apps/mobile/src/lingwu-bot.tsx)：`LingwuBot` 组件（`react-native-svg` 绘制 15 种形体 / 眼睛 / 星芒），支持 `idle / thinking / alert / done / sleep` 五状态动效（呼吸、眨眼、跳跃、甩尾、`opacity` 降温），只动 `transform` / `opacity`，`size < 24` 进 tiny 模式隐藏星芒，尊重系统「减少动态效果」。经 `export * from "./lingwu-bot-model"` 统一再导出。
+- 新增弹窗选择器 [lingwu-agent-picker.tsx](../apps/mobile/src/lingwu-agent-picker.tsx)：复用 `Sheet` 基座，四段式「选颜色 → 选形状 → 星芒与眼睛 → 确认」，带 `48/32/24/20` 尺寸阶梯与五状态预览、撞车 / 低对比度提示、随机搭配。
+- 数据模型（[agent-space-model.ts](../apps/mobile/src/agent-space-model.ts)）：`AgentDefinition` 新增可选 `bot`；新增 `LEGACY_AVATAR_BOT`（旧 `avatar` → 新形象的默认映射）与 `agentBotConfig(agent)` 读取兜底；`AGENT_TEMPLATES`、系统智能体「小悟」、`normalizeAgent` 同步；[agent-space.tsx](../apps/mobile/src/agent-space.tsx) 的 `createAgent` / `updateAgent` 透传并归一化 `bot`。
+- 服务端（[agent-space.ts](../apps/server/src/agent-space.ts)）：新增 `lingwuBotSchema`（`.strict()`，15 形状枚举 / `#RRGGBB` / 星芒 / 眼睛 / 可选名字）挂到 `agentSchema`，`mergeMissingAgentFields` 回填 `bot`，保证旧客户端「缺键 = 未修改」兼容。
+- 统一渲染（[agent-orb.tsx](../apps/mobile/src/agent-orb.tsx)）：`AgentOrb` 改为渲染 `LingwuBot`（保留频道叠加 `ChannelStack` 与编辑铅笔态），新增可选 `bot` 入参；不传时按 `avatar` 映射默认搭配，因此 30 处调用点零改动即已换新形象。
+- 三处头像入口改为「点击头像弹窗」：创建页 [agent-sheets.tsx](../apps/mobile/src/agent-sheets.tsx)、人设编辑页 [bot-pages/edit.tsx](../apps/mobile/src/bot-pages/edit.tsx)、新用户引导 [agent-onboarding.tsx](../apps/mobile/src/agent-onboarding.tsx)。
+- 自定义形象处处生效：在能拿到 `AgentDefinition` 的显示位置补传 `bot`——[agent-product.tsx](../apps/mobile/src/agent-product.tsx)（列表 / 侧栏 / 对话悬浮头）、[mobile-bots-home.tsx](../apps/mobile/src/mobile-bots-home.tsx)、[agent-settings-screen.tsx](../apps/mobile/src/agent-settings-screen.tsx)、[agent-mail-hub.tsx](../apps/mobile/src/agent-mail-hub.tsx)、[capability-hub.tsx](../apps/mobile/src/capability-hub.tsx)；[agent-floating-header.tsx](../apps/mobile/src/agent-floating-header.tsx) 与 [agent-mail-panel.tsx](../apps/mobile/src/agent-mail-panel.tsx) 各加一个可选 `bot` 透传入参。
+- 文案：新增 i18n 命名空间 `bot`（[en/bot.ts](../apps/mobile/src/i18n/locales/en/bot.ts) / [zh-Hans/bot.ts](../apps/mobile/src/i18n/locales/zh-Hans/bot.ts)）并注册，覆盖形状名 / 眼睛名 / 状态名 / 弹窗文案。
+
+**验证**
+
+- `pnpm typecheck` 退出码 0；`pnpm lint`（`biome check .`）868 文件 0 error / 0 warning。
+- `pnpm test`：1814 项全通过（0 fail / 0 skip）。
+- 逐一修复编辑期 TS 诊断（删除旧 `AgentAvatarId` / `AgentOrb` 圆点选择区后遗留的未使用变量与类型引用）。
+
+**注意事项**
+
+- `avatar` 字段保留不动（仍被 `agent-market` / `chat` / `channel` 与市场记录 schema 消费），`bot` 为新增可选字段，两者并存。
+- 市场（发布/导入）链路与频道成员头像当时暂未携带 `bot`，已在后续同名「补齐市场链路与频道成员头像」条目中补上。
+- 频道头像（`ChannelAvatarId`）不走形象系统，仍由 `ChannelStack` 渲染，`bot` 对其无效。
+- 新增字段一律 `.strict()`，前后端与旧客户端需同步；旧数据经 `normalizeAgent` / `agentBotConfig` 兜底为默认形象。
+
+### 2026-12-31 · 左侧栏顶部「新建」改为纯圆形「+」（与手机首页同款）
+
+**背景**
+
+- 上一条把左侧栏（`AgentRail`）顶部右端的「+ 新建」做成「带 + 图标的文字胶囊」。
+- 用户希望与手机首页完全一致：改成**纯圆形「+」图标按钮**（不带「新建」文字），
+  点击仍要弹出原来「新建 Agent / 新建频道」的选择菜单。
+
+**处理**
+
+- [agent-product.tsx](../apps/mobile/src/agent-product.tsx)：
+  - 顶部「+ 新建」按钮改为 `34×34` 的**纯圆形毛玻璃按钮**（`mobileGlassStyle` + `radius.full`），
+    只保留 `Plus` 图标（`size 18`，颜色 `colors.primaryStrong`），去掉文字标签。
+  - 点击逻辑不变：仍是 `measureInWindow` 记下按钮窗口坐标 → 打开 `CreateEntryMenu`
+    （内含「新建 Agent / 新建频道」两项），因此功能与之前完全一致。
+  - 补上 `mobileGlassStyle` 的导入（`./mobile-chrome`）。
+
+**验证**
+
+- `npx tsc --noEmit -p apps/mobile/tsconfig.json` 退出码 0；`biome check` 对该文件无告警。
+
+**注意事项**
+
+- 与手机首页（`MobileBotsHome`）的纯圆「+」（`testID="mobile-bots-create"`）保持同款视觉；
+  侧栏这枚用 `testID="rail-create-entry"` 便于区分两处入口。
+- 菜单对齐方向仍贴按钮右缘（见下一条记录），圆形按钮据此仍能正确展开在按钮下方。
+
+### 2026-12-31 · 左侧栏顶部改为「通知 + 搜索 + 新建」，去掉品牌 logo
+
+**背景**
+
+- 左侧栏（`AgentRail`，电脑三栏与手机抽屉共用）顶部一行原来是「品牌 logo + 灵悟」在左、
+  通知/搜索（+ 关闭）在右；「+ 新建」入口沉在会话列表最底部。
+- 用户希望与手机首页顶部保持一致：logo 去掉，通知 + 搜索挪到最左，
+  「+ 新建」（点开是「新建 Agent / 新建频道」）挪到最右。
+
+**处理**
+
+- [agent-product.tsx](../apps/mobile/src/agent-product.tsx)：
+  - 删除顶部那枚「logo + 灵悟」按钮（同时移除只被它用到的 `Image` 导入）。
+  - 顶部一行改为：左端 **通知**（铃铛，带未读红点）+ **搜索**；右端 **「+ 新建」**
+    （沿用原列表底部那颗的 + 图标与选择菜单）；`compact` 抽屉仍在最右保留关闭「×」。
+  - 会话列表底部的「+ 新建」整行删掉——入口上移到顶部，避免重复。
+  - `CreateEntryMenu` 的菜单左定位由「贴按钮左边缘」改为「贴按钮右边缘」
+    （`anchor.x + anchor.width - menuWidth`），因为触发按钮已从列表左侧移到顶部右侧；注释同步更新。
+- 顶部行内间距 10 → 6，让通知/搜索在最窄的左栏（最小 200px）里也放得下。
+
+**验证**
+
+- `npx tsc --noEmit -p apps/mobile/tsconfig.json` 退出码 0；`biome check` 对该文件无告警。
+
+**注意事项**
+
+- 手机首页（`MobileBotsHome`）顶部悬浮行同样是「通知 + 搜索 / 新建」，两处视觉保持一致。
+- 侧栏顶部的「新建」入口后来进一步改为纯圆形「+」（同手机首页），详见上一条记录。
+- 原来顶部品牌按钮还承担「返回对话」导航，删掉后关闭抽屉即回到对话，交互不受影响。
 
 ### 2026-12-31 · 移动端首页账户弹窗改为贴着左下角头像展开
 

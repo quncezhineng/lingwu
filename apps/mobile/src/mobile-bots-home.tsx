@@ -1,13 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Modal, Pressable, ScrollView, useWindowDimensions, View } from "react-native";
-import { type Channel, normalizeChannelAvatar } from "../../../packages/domain/src/channel";
+import type { Channel } from "../../../packages/domain/src/channel";
 import { todayEnabled } from "../../../packages/domain/src/features";
 import { AccountAvatar } from "./account-avatar";
 import { AgentOrb } from "./agent-orb";
 import { useAgentSpace } from "./agent-space";
-import type { AgentDefinition } from "./agent-space-model";
+import { type AgentDefinition, agentBotConfig } from "./agent-space-model";
 import { useAgentWorkspace } from "./agent-workspace";
 import { Text } from "./app-text";
+import { ChannelOrb } from "./channel-orb";
 import { useChannels } from "./channels";
 import { useTranslation } from "./i18n";
 import {
@@ -474,9 +475,9 @@ export function MobileBotsHome({
                       accessibilityLabel={label}
                       onPress={() => onOpenBot(agent)}
                       style={({ pressed }) => ({
-                        minHeight: 72,
+                        minHeight: 64,
                         paddingLeft: space.xs,
-                        paddingRight: 44,
+                        paddingRight: 40,
                         paddingVertical: space.sm,
                         borderRadius: radius.card,
                         flexDirection: "row",
@@ -485,7 +486,7 @@ export function MobileBotsHome({
                         backgroundColor: pressed ? colors.overlay1 : "transparent",
                       })}
                     >
-                      <AgentOrb avatar={agent.avatar} size={44} />
+                      <AgentOrb avatar={agent.avatar} bot={agentBotConfig(agent)} size={40} />
                       <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
                         <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
                           <Text
@@ -493,8 +494,8 @@ export function MobileBotsHome({
                             style={{
                               flex: 1,
                               fontFamily: fonts.serif,
-                              fontSize: 16,
-                              lineHeight: 22,
+                              fontSize: 15,
+                              lineHeight: 21,
                               fontWeight: "600",
                               color: colors.text,
                             }}
@@ -505,7 +506,7 @@ export function MobileBotsHome({
                         <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
                           <Text
                             numberOfLines={1}
-                            style={{ flex: 1, fontSize: 13, lineHeight: 20, color: colors.muted }}
+                            style={{ flex: 1, fontSize: 12, lineHeight: 18, color: colors.muted }}
                           >
                             {preview?.text || t("agentSpace.noBotMessages")}
                           </Text>
@@ -539,7 +540,7 @@ export function MobileBotsHome({
                         backgroundColor: pressed ? colors.overlay2 : "transparent",
                       })}
                     >
-                      <MoreHorizontal size={16} color={colors.muted} />
+                      <MoreHorizontal size={15} color={colors.muted} />
                     </Pressable>
                   </View>
                 );
@@ -569,15 +570,15 @@ export function MobileBotsHome({
                   >
                     <View
                       style={{
-                        width: 44,
-                        height: 44,
+                        width: 40,
+                        height: 40,
                         borderRadius: radius.full,
                         alignItems: "center",
                         justifyContent: "center",
                         backgroundColor: colors.sky,
                       }}
                     >
-                      <AgentOrb avatar={normalizeChannelAvatar(channel.avatar)} size={31} />
+                      <ChannelOrb channel={channel} size={36} />
                     </View>
                     <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
                       <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
@@ -597,7 +598,7 @@ export function MobileBotsHome({
                       </View>
                       <Text
                         numberOfLines={1}
-                        style={{ flex: 1, fontSize: 13, lineHeight: 20, color: colors.muted }}
+                        style={{ flex: 1, fontSize: 12, lineHeight: 18, color: colors.muted }}
                       >
                         {preview?.text || t("agentSpace.noBotMessages")}
                       </Text>
@@ -622,15 +623,15 @@ export function MobileBotsHome({
                       position: "absolute",
                       top: 10,
                       right: 8,
-                      width: 28,
-                      height: 28,
+                      width: 26,
+                      height: 26,
                       borderRadius: radius.badge,
                       alignItems: "center",
                       justifyContent: "center",
                       backgroundColor: pressed ? colors.overlay2 : "transparent",
                     })}
                   >
-                    <MoreHorizontal size={16} color={colors.muted} />
+                    <MoreHorizontal size={15} color={colors.muted} />
                   </Pressable>
                 </View>
               );
@@ -663,7 +664,7 @@ export function MobileBotsHome({
           ]}
         >
           <View>
-            <Bell size={20} color={colors.text} />
+            <Bell size={18} color={colors.text} />
             {unreadNotifications > 0 && (
               <View
                 accessibilityLabel={t("agentSpace.newNotifications")}
@@ -691,7 +692,7 @@ export function MobileBotsHome({
             { borderRadius: radius.full },
           ]}
         >
-          <Search size={18} color={colors.text} />
+          <Search size={16} color={colors.text} />
         </Pressable>
         <View pointerEvents="none" style={{ flex: 1 }} />
         <View ref={createButtonRef}>
@@ -710,7 +711,7 @@ export function MobileBotsHome({
               { borderRadius: radius.full },
             ]}
           >
-            <Plus size={22} color={colors.text} />
+            <Plus size={20} color={colors.text} />
           </Pressable>
         </View>
       </View>

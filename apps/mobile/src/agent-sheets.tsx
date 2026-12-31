@@ -3,12 +3,10 @@ import { Pressable, View } from "react-native";
 import type { AgentArtifact } from "../../../packages/domain/src/agent";
 import { goalsEnabled, todayEnabled } from "../../../packages/domain/src/features";
 import { AccountScreen } from "./account";
-import { AgentOrb } from "./agent-orb";
 import { useAgentSpace } from "./agent-space";
 import {
   AGENT_CAPABILITY_LABELS,
   AGENT_TEMPLATES,
-  type AgentAvatarId,
   type AgentTemplateId,
   heldCustomSkills,
   parsePreferenceFocus,
@@ -41,6 +39,9 @@ import {
   Target,
 } from "./icons";
 import { InsightCard } from "./insight-card";
+import { LingwuAgentPicker } from "./lingwu-agent-picker";
+import { LingwuBot } from "./lingwu-bot";
+import { DEFAULT_LINGWU_BOT, type LingwuBotConfig, normalizeLingwuBot } from "./lingwu-bot-model";
 import { PreferencesScreen } from "./preferences-screen";
 import { FilesScreen } from "./screens";
 import { skillCatalog } from "./skill-catalog";
@@ -436,8 +437,8 @@ function CreateAgentSheet({ onClose, onCreated }: { onClose: () => void; onCreat
   const [name, setName] = useState("");
   const [role, setRole] = useState("");
   const [persona, setPersona] = useState("");
-  const [avatar, setAvatar] = useState<AgentAvatarId>("moon");
-  const templateInfo = template ? AGENT_TEMPLATES[template] : undefined;
+  const [bot, setBot] = useState<LingwuBotConfig>(DEFAULT_LINGWU_BOT);
+  const [pickerOpen, setPickerOpen] = useState(false);
 
   const choose = (next: Exclude<AgentTemplateId, "general">) => {
     const info = AGENT_TEMPLATES[next];
@@ -445,7 +446,7 @@ function CreateAgentSheet({ onClose, onCreated }: { onClose: () => void; onCreat
     setName(info.name);
     setRole(info.role);
     setPersona(info.persona);
-    setAvatar(info.avatar);
+    setBot(normalizeLingwuBot(info.bot, DEFAULT_LINGWU_BOT));
   };
 
   if (!template) {
@@ -474,9 +475,15 @@ function CreateAgentSheet({ onClose, onCreated }: { onClose: () => void; onCreat
 
   return (
     <Sheet botLayout title={t("agentSpace.customizeTitle")} onClose={onClose} narrow>
-      <View style={{ alignItems: "center", marginBottom: 8 }}>
-        <AgentOrb avatar={avatar} size={68} />
-      </View>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={t("bot.pickerChange")}
+        onPress={() => setPickerOpen(true)}
+        style={{ alignItems: "center", gap: 6, marginBottom: 12 }}
+      >
+        <LingwuBot {...bot} size={68} />
+        <Text style={[s.small, { color: colors.primary }]}>{t("bot.pickerChange")}</Text>
+      </Pressable>
       <Field label={t("agentSpace.agentName")} value={name} onChangeText={setName} maxLength={20} />
       <Field label={t("agentSpace.agentRole")} value={role} onChangeText={setRole} maxLength={50} />
       <Field
@@ -486,41 +493,34 @@ function CreateAgentSheet({ onClose, onCreated }: { onClose: () => void; onCreat
         maxLength={1000}
         multiline
       />
-      <Text style={[s.small, { color: colors.faint, marginBottom: 8 }]}>
-        {t("agentSpace.agentAvatar")}
-      </Text>
-      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, marginBottom: 16 }}>
-        {(["orb", "bloom", "moon", "planet", "cat"] as AgentAvatarId[]).map((item) => (
-          <Pressable
-            key={item}
-            accessibilityRole="radio"
-            accessibilityState={{ checked: avatar === item }}
-            onPress={() => setAvatar(item)}
-            style={{
-              width: 45,
-              height: 45,
-              borderRadius: radius.full,
-              alignItems: "center",
-              justifyContent: "center",
-              borderWidth: 1,
-              borderColor: avatar === item ? colors.primary : colors.line,
-              backgroundColor: avatar === item ? colors.sky : colors.paper,
-            }}
-          >
-            <AgentOrb avatar={item} size={31} />
-          </Pressable>
-        ))}
-      </View>
       <Button
         primary
         disabled={!name.trim() || !persona.trim()}
         onPress={() => {
-          createAgent({ template, name, role, persona, avatar });
+          createAgent({
+            template,
+            name,
+            role,
+            persona,
+            avatar: AGENT_TEMPLATES[template].avatar,
+            bot,
+          });
           onCreated();
         }}
       >
-        {t("agentSpace.createAction", { name: name.trim() || templateInfo?.name || "" })}
+        {t("agentSpace.createAction", { name: name.trim() || AGENT_TEMPLATES[template].name })}
       </Button>
+      {pickerOpen && (
+        <LingwuAgentPicker
+          value={bot}
+          name={name}
+          onConfirm={(next) => {
+            setBot(next);
+            setPickerOpen(false);
+          }}
+          onClose={() => setPickerOpen(false)}
+        />
+      )}
     </Sheet>
   );
 }

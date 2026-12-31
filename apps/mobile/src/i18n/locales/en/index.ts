@@ -2,6 +2,7 @@ import type { Dictionary } from "../../types";
 import agent from "./agent";
 import agentMail from "./agentMail";
 import app from "./app";
+import bot from "./bot";
 import channels from "./channels";
 import chat from "./chat";
 import common from "./common";
@@ -53,6 +54,7 @@ export const en = {
   ...tools,
   ...channels,
   ...agentMail,
+  ...bot,
 } satisfies Dictionary;
 
 /** 所有合法的文案 key，用于为 `t()` 提供编译期校验。 */

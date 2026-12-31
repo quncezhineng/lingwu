@@ -1,13 +1,13 @@
 import { useMemo, useState } from "react";
 import { ScrollView, View } from "react-native";
-import { type Channel, normalizeChannelAvatar } from "../../../packages/domain/src/channel";
-import { AgentOrb } from "./agent-orb";
+import type { Channel } from "../../../packages/domain/src/channel";
 import { type AgentPanel, WorkspacePanelButtons } from "./agent-sheets";
 import { useAgentSpace } from "./agent-space";
 import { RAIL_WORK_PREVIEW_LIMIT, RailWorkGroups } from "./agent-work-dialog";
 import { useAgentWorkspace } from "./agent-workspace";
 import { Text } from "./app-text";
 import { railWorkItems } from "./automation-task-rail";
+import { ChannelOrb } from "./channel-orb";
 import type { ChannelSettingsTab } from "./channel-settings-screen";
 import { useTranslation } from "./i18n";
 import { X } from "./icons";
@@ -120,11 +120,7 @@ export function ChannelRail({
               onHoverOut={() => setHovered(false)}
               style={({ pressed }) => ({ borderRadius: radius.full, opacity: pressed ? 0.88 : 1 })}
             >
-              <AgentOrb
-                avatar={normalizeChannelAvatar(channel.avatar)}
-                size={72}
-                editing={hovered}
-              />
+              <ChannelOrb channel={channel} size={88} editing={hovered} />
             </HoverPressable>
           </View>
           <Text

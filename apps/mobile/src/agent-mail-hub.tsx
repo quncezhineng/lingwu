@@ -8,6 +8,7 @@ import type {
 import { AgentMailboxPanel } from "./agent-mail-panel";
 import { AgentOrb } from "./agent-orb";
 import { useAgentSpace } from "./agent-space";
+import { agentBotConfig } from "./agent-space-model";
 import { Text } from "./app-text";
 import { type TranslationKey, useTranslation } from "./i18n";
 import { ChevronLeft, ChevronRight, Copy, Inbox, RefreshCw, ShieldAlert } from "./icons";
@@ -178,6 +179,7 @@ export function AgentMailHubScreen({
           killSwitch={listed?.killSwitch}
           agentName={agentName(selected)}
           agentAvatar={selectedAgent?.avatar}
+          agentBot={selectedAgent ? agentBotConfig(selectedAgent) : undefined}
           onViewModeChange={onViewModeChange}
           onMailboxChange={(next) =>
             setListed((previous) =>
@@ -354,7 +356,11 @@ export function AgentMailHubScreen({
                       }}
                     >
                       <View style={[s.row, { gap: 10, alignItems: "flex-start" }]}>
-                        <AgentOrb avatar={mailboxAgent?.avatar ?? "orb"} size={38} />
+                        <AgentOrb
+                          avatar={mailboxAgent?.avatar ?? "orb"}
+                          bot={mailboxAgent ? agentBotConfig(mailboxAgent) : undefined}
+                          size={38}
+                        />
                         <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
                           <View style={[s.row, { gap: 8, flexWrap: "wrap" }]}>
                             <Text

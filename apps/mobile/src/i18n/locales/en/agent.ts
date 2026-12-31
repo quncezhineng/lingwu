@@ -1403,8 +1403,7 @@ const agent = {
   "agentSpace.templateCustomDetail": "Define its name, persona and skills",
   "agentSpace.customizeTitle": "Meet your new Agent",
   "agentSpace.createAction": "Create {name}",
-  "agentSpace.avatar": "Choose a channel avatar",
-  // Agent scenario (profile/create/onboarding) heading; channel scenario keeps agentSpace.avatar above.
+  // Agent scenario (profile/create/onboarding) heading.
   "agentSpace.agentAvatar": "Choose an Agent avatar",
   "agentSpace.skillCenter": "Skills",
   "agentSpace.libraryEmpty":

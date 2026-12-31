@@ -1,15 +1,16 @@
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { Pressable, ScrollView, useWindowDimensions, View } from "react-native";
 import { agentLayout } from "./agent-layout";
-import { AgentOrb } from "./agent-orb";
 import { useAgentSpace } from "./agent-space";
-import type { AgentAvatarId } from "./agent-space-model";
+import { agentBotConfig } from "./agent-space-model";
 import { Text, TextInput } from "./app-text";
 import { useTranslation } from "./i18n";
 import { ArrowRight, Check, ChevronDown, ChevronLeft } from "./icons";
+import { LingwuAgentPicker } from "./lingwu-agent-picker";
+import { LingwuBot } from "./lingwu-bot";
+import type { LingwuBotConfig } from "./lingwu-bot-model";
 import { Button, colors, fonts, radius, s } from "./ui";
 
-const AVATARS: AgentAvatarId[] = ["orb", "bloom", "moon", "planet", "cat"];
 const MARKETS = ["A股", "港股", "美股", "基金"];
 const AREAS = ["宽基ETF", "科技", "消费", "医药", "红利", "黄金"];
 const HORIZONS = ["1—2年", "3年以上", "还不确定"];
@@ -159,7 +160,8 @@ export function AgentOnboarding() {
   const [viewportHeight, setViewportHeight] = useState(0);
   const [contentHeight, setContentHeight] = useState(0);
   const [agentName, setAgentName] = useState(current.name);
-  const [avatar, setAvatar] = useState<AgentAvatarId>(current.avatar);
+  const [bot, setBot] = useState<LingwuBotConfig>(() => agentBotConfig(current));
+  const [pickerOpen, setPickerOpen] = useState(false);
   const [userName, setUserName] = useState(preferences.name);
   const [goal, setGoal] = useState(() =>
     GOALS.some(([value]) => value === preferences.goal) ? "" : preferences.goal,
@@ -203,7 +205,7 @@ export function AgentOnboarding() {
     if (step === 0) {
       // The provider owns the Agent registry; update the draft name immediately so
       // the next two steps can address the user's chosen Agent.
-      updateAgent(current.id, { name: agentName.trim(), avatar });
+      updateAgent(current.id, { name: agentName.trim(), bot });
     }
     if (step === 1) setPreferences({ name: userName.trim() || "朋友" });
     if (step === 4) {
@@ -297,7 +299,7 @@ export function AgentOnboarding() {
               marginBottom: compact ? 11 : 15,
             }}
           >
-            <AgentOrb avatar={avatar} size={compact ? 14 : 18} />
+            <LingwuBot {...bot} size={compact ? 14 : 18} />
             <Text style={{ fontSize: compact ? 10 : 11, color: colors.faint }}>{current.name}</Text>
           </View>
           <Text
@@ -336,9 +338,15 @@ export function AgentOnboarding() {
           >
             {step === 0 && (
               <>
-                <View style={{ alignItems: "center" }}>
-                  <AgentOrb avatar={avatar} size={compact ? 65 : 88} />
-                </View>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={t("bot.pickerChange")}
+                  onPress={() => setPickerOpen(true)}
+                  style={{ alignItems: "center", gap: 6 }}
+                >
+                  <LingwuBot {...bot} size={compact ? 65 : 88} />
+                  <Text style={[s.small, { color: colors.primary }]}>{t("bot.pickerChange")}</Text>
+                </Pressable>
                 <Text style={[s.small, { fontWeight: "600", color: colors.text }]}>
                   {t("agentSpace.onboardingName")}
                 </Text>
@@ -361,38 +369,6 @@ export function AgentOnboarding() {
                     },
                   ]}
                 />
-                <Text style={[s.small, { color: colors.faint }]}>
-                  {t("agentSpace.agentAvatar")}
-                </Text>
-                <View
-                  style={{
-                    flexDirection: "row",
-                    justifyContent: "center",
-                    gap: width < 360 ? 6 : compact ? 7 : 14,
-                  }}
-                >
-                  {AVATARS.map((item) => (
-                    <Pressable
-                      key={item}
-                      accessibilityRole="radio"
-                      accessibilityLabel={`${t("agentSpace.agentAvatar")} ${item}`}
-                      accessibilityState={{ checked: avatar === item }}
-                      onPress={() => setAvatar(item)}
-                      style={{
-                        width: width < 360 ? 40 : compact ? 43 : 54,
-                        height: width < 360 ? 40 : compact ? 43 : 54,
-                        borderRadius: radius.full,
-                        alignItems: "center",
-                        justifyContent: "center",
-                        borderWidth: avatar === item ? 1.5 : 1,
-                        borderColor: avatar === item ? colors.primary : colors.line,
-                        backgroundColor: avatar === item ? colors.sky : colors.paper,
-                      }}
-                    >
-                      <AgentOrb avatar={item} size={compact ? 31 : 39} />
-                    </Pressable>
-                  ))}
-                </View>
               </>
             )}
 
@@ -572,6 +548,17 @@ export function AgentOnboarding() {
           </Text>
         </View>
       </ScrollView>
+      {pickerOpen && (
+        <LingwuAgentPicker
+          value={bot}
+          name={agentName}
+          onConfirm={(next) => {
+            setBot(next);
+            setPickerOpen(false);
+          }}
+          onClose={() => setPickerOpen(false)}
+        />
+      )}
     </View>
   );
 }

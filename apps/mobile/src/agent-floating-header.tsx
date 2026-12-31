@@ -8,6 +8,7 @@ import { Text } from "./app-text";
 import { computerStatus } from "./computer-status";
 import { useTranslation } from "./i18n";
 import { ChevronLeft, ChevronRight, Menu, Monitor, Users } from "./icons";
+import type { LingwuBotConfig } from "./lingwu-bot-model";
 import { MOBILE_CONTROL, mobileGlassStyle } from "./mobile-chrome";
 import { colors, elevation, radius, semantic, sizing, space } from "./theme";
 import { HoverPressable } from "./ui";
@@ -35,6 +36,7 @@ export function AgentFloatingHeader({
   name,
   role,
   avatar,
+  bot,
   channelName,
   persistentNavigation,
   onMenu,
@@ -44,6 +46,8 @@ export function AgentFloatingHeader({
   name: string;
   role: string;
   avatar: AgentAvatarId;
+  /** 灵悟形象（形状 / 颜色 / 星芒 / 眼睛）；不传时按 `avatar` 映射到默认搭配。 */
+  bot?: LingwuBotConfig;
   /** 选中频道时显示频道名（群组身份），并覆盖 name/role/avatar。 */
   channelName?: string;
   persistentNavigation: boolean;
@@ -148,7 +152,7 @@ export function AgentFloatingHeader({
               }
             >
               {onBack ? (
-                <ChevronLeft size={22} color={colors.text} />
+                <ChevronLeft size={20} color={colors.text} />
               ) : (
                 <Menu size={18} color={colors.muted} />
               )}
@@ -176,7 +180,7 @@ export function AgentFloatingHeader({
               onHoverOut={() => setHovered(false)}
               style={({ pressed }) => ({
                 maxWidth: "100%",
-                // 手机返回按钮是 44。胶囊与它对齐，头像和字号跟着长高。
+                // 手机返回按钮与悬浮控件同档（MOBILE_CONTROL）。胶囊与它对齐，头像和字号跟着长高。
                 height: onBack ? MOBILE_CONTROL : undefined,
                 minHeight: onBack ? MOBILE_CONTROL : sizing.controlLg,
                 paddingLeft: space.compact,
@@ -195,18 +199,18 @@ export function AgentFloatingHeader({
               {isChannel ? (
                 <View
                   style={{
-                    width: onBack ? 32 : 28,
-                    height: onBack ? 32 : 28,
+                    width: onBack ? 30 : 28,
+                    height: onBack ? 30 : 28,
                     borderRadius: radius.full,
                     alignItems: "center",
                     justifyContent: "center",
                     backgroundColor: colors.primary,
                   }}
                 >
-                  <Users size={onBack ? 18 : 16} color={colors.onPrimary} />
+                  <Users size={16} color={colors.onPrimary} />
                 </View>
               ) : (
-                <AgentOrb avatar={avatar} size={onBack ? 32 : 28} />
+                <AgentOrb avatar={avatar} bot={bot} size={onBack ? 30 : 28} />
               )}
               <Text
                 numberOfLines={1}
@@ -252,7 +256,7 @@ export function AgentFloatingHeader({
                   }
             }
           >
-            <Monitor size={onBack ? 22 : 18} color={colors.muted} />
+            <Monitor size={onBack ? 20 : 18} color={colors.muted} />
             {/* 启动状态小点：只有智能体电脑成功启动（status === "running"）才显示绿色，
                 未启动 / 已停止为灰色。外圈加一圈纸色描边，让圆点从按钮的灰色描边上
                 「浮」出来，两种状态都能一眼看清。 */}

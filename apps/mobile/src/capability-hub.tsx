@@ -10,7 +10,7 @@ import {
   type ViewStyle,
 } from "react-native";
 import Markdown from "react-native-markdown-renderer";
-import { type Channel, normalizeChannelAvatar } from "../../../packages/domain/src/channel";
+import type { Channel } from "../../../packages/domain/src/channel";
 import {
   BUILTIN_MARKET_AGENTS,
   builtinMarketEntries,
@@ -23,11 +23,12 @@ import {
 import { AgentOrb } from "./agent-orb";
 import { useAgentSpace } from "./agent-space";
 import type { AgentAvatarId, AgentDefinition, AgentSkill } from "./agent-space-model";
-import { formatSkillTokens } from "./agent-space-model";
+import { agentBotConfig, formatSkillTokens } from "./agent-space-model";
 import { AppConnectorSheet, type AppConnectorView, useAppConnectors } from "./app-connectors";
 import { Text, TextInput } from "./app-text";
 import { assistantMarkdown } from "./assistant-markdown";
 import { allConnectorOptions, connectorOptions, isVisibleConnectorId } from "./capability-picker";
+import { ChannelOrb } from "./channel-orb";
 import { useChannels } from "./channels";
 import { useTranslation } from "./i18n";
 import type { TranslationKey } from "./i18n/locales/en";
@@ -60,6 +61,7 @@ import {
   X,
 } from "./icons";
 import { instructionsMarkdownStyle } from "./instructions-markdown";
+import type { LingwuBotConfig } from "./lingwu-bot-model";
 import { ModalOverlay } from "./modal-overlay";
 import { SkillDropzone } from "./SkillDropzone";
 import { type SkillCatalogEntry, type SkillCategory, skillCatalog } from "./skill-catalog";
@@ -85,6 +87,8 @@ type MarketImportTarget = {
   role: string;
   persona: string;
   avatar: AgentAvatarId;
+  /** 发布方自定义的灵悟形象；旧公开记录没有，导入后按 `avatar` 回退。 */
+  bot?: LingwuBotConfig;
   detail: string;
   installedSkills?: string[];
   instructions?: string;
@@ -1249,7 +1253,7 @@ function MarketAgentDetailSheet({
                 }}
               >
                 <View style={{ flexDirection: "row", alignItems: "center", gap: 11 }}>
-                  <AgentOrb avatar={entry.avatar} size={38} />
+                  <AgentOrb avatar={entry.avatar} bot={entry.bot} size={38} />
                   <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
                     <Text numberOfLines={1} style={[s.text, { fontSize: 13, fontWeight: "600" }]}>
                       {entry.name}
@@ -1367,7 +1371,7 @@ function MarketAgentCard({
         })}
       >
         <View style={{ flexDirection: "row", alignItems: "center", gap: 9 }}>
-          <AgentOrb avatar={entry.avatar} size={32} />
+          <AgentOrb avatar={entry.avatar} bot={entry.bot} size={32} />
           <View style={{ flex: 1, minWidth: 0, gap: 1 }}>
             <Text
               numberOfLines={1}
@@ -1666,7 +1670,7 @@ function InstallTargetPickerPanel({
       key: `agent:${agent.id}`,
       title: agent.name,
       detail: agent.role,
-      avatar: <AgentOrb avatar={agent.avatar} size={30} />,
+      avatar: <AgentOrb avatar={agent.avatar} bot={agentBotConfig(agent)} size={30} />,
       installed: isAgentAdded(agent),
       locked: (lockedAgentIds ?? []).includes(agent.id),
       onPress: () => onToggleAgent(agent),
@@ -1675,7 +1679,7 @@ function InstallTargetPickerPanel({
       key: `channel:${channel.id}`,
       title: channel.name,
       detail: t("channels.memberCount", { count: channel.agentIds.length }),
-      avatar: <AgentOrb avatar={normalizeChannelAvatar(channel.avatar)} size={30} />,
+      avatar: <ChannelOrb channel={channel} size={34} />,
       installed: isChannelAdded(channel),
       locked: false,
       onPress: () => onToggleChannel(channel),
@@ -2984,6 +2988,8 @@ export function CapabilityHubScreen() {
       role: target.role,
       persona: target.persona,
       avatar: target.avatar,
+      // 发布方/自己的自定义形象随导入一起落到新 Agent 上；没有时 createAgent 会按 avatar 回退。
+      ...(target.bot ? { bot: target.bot } : {}),
       ...(target.installedSkills?.length ? { installedSkills: [...target.installedSkills] } : {}),
       // 自建技能快照随导入一起交给 createAgent：它会复制成导入用户技能库里的独立记录，
       // 新 Agent 再通过 skillRefs 引用，保证技能配置与发布方一致且导入用户可独立编辑管理。
@@ -3040,6 +3046,8 @@ export function CapabilityHubScreen() {
         role: entry.role,
         persona: entry.persona,
         avatar: entry.avatar,
+        // 发布方自定义形象随导入一起复制，导入后与发布方的观感一致。
+        bot: entry.bot,
         detail: entry.detail,
         // 远程智能体公开的技能一并导入：技能目录技能 id + 自建技能快照 + 连接器引用，
         // 保证导入后技能配置与发布方一致（资料/记忆/模型/任务、模板内部能力键不导入）。

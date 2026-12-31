@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
-  Image,
   Modal,
   Platform,
   Pressable,
@@ -10,7 +9,7 @@ import {
   View,
 } from "react-native";
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
-import { type Channel, normalizeChannelAvatar } from "../../../packages/domain/src/channel";
+import type { Channel } from "../../../packages/domain/src/channel";
 import { AccountScreen } from "./account";
 import { AccountAvatar } from "./account-avatar";
 import { AgentFloatingHeader, floatingHeaderClearance } from "./agent-floating-header";
@@ -29,6 +28,7 @@ import { AgentSideDrawer } from "./agent-side-drawer";
 import { useAgentSpace } from "./agent-space";
 import {
   type AgentDefinition,
+  agentBotConfig,
   onboardingPreferenceContext,
   onboardingSummary,
 } from "./agent-space-model";
@@ -38,6 +38,7 @@ import { useAgentWorkspace } from "./agent-workspace";
 import { Text } from "./app-text";
 import { CapabilityHubScreen } from "./capability-hub";
 import { ChannelChatScreen } from "./channel-chat";
+import { ChannelOrb } from "./channel-orb";
 import { ChannelRail } from "./channel-rail";
 import { ChannelSettingsScreen, type ChannelSettingsTab } from "./channel-settings-screen";
 import { useChannels } from "./channels";
@@ -74,6 +75,7 @@ import { IdeasOverlay } from "./ideas-overlay";
 import { IosStack } from "./ios-stack";
 import { type BotPreview, type HomePreviews, latestReplyPreview } from "./mobile-bots";
 import { MobileBotsHome } from "./mobile-bots-home";
+import { MOBILE_CONTROL } from "./mobile-chrome";
 import { ModalOverlay } from "./modal-overlay";
 import { unreadCount } from "./notification-actions";
 import { PinnedSkillsTag } from "./pinned-skills-tag";
@@ -325,7 +327,7 @@ type CreateEntryAnchor = {
 };
 
 /**
- * 侧栏底部的「新建」选择菜单：合并了「新建频道」和「创建 Agent」两个入口。
+ * 侧栏顶部「新建」的选择菜单：合并了「新建频道」和「创建 Agent」两个入口。
  * 与 AgentMenu 同款透明 Modal 承载，点空白处即关闭。
  */
 function CreateEntryMenu({
@@ -344,10 +346,10 @@ function CreateEntryMenu({
   const menuWidth = Math.min(180, width - 24);
   // 两行菜单 + 分隔线的高度，和 AgentMenu / ChannelMenu 用同一套估算方式。
   const menuHeight = 10 + 2 * 34 + 7;
-  // 「新建」按钮横向占满整个侧栏，菜单对齐按钮左边缘，正好落在「+ 新建」文字下方靠左。
-  const left = Math.max(12, Math.min(anchor.x, width - menuWidth - 12));
-  // 默认贴在「新建」按钮下方；手机抽屉里按钮靠底部，向下会超出屏幕时翻到上方，
-  // 保证「创建 Agent / 新建频道」选择菜单在手机上一定可见（与电脑端一致）。
+  // 「新建」按钮在侧栏顶部靠右，菜单对齐按钮右边缘，正好落在「+ 新建」下方靠右。
+  const left = Math.max(12, Math.min(anchor.x + anchor.width - menuWidth, width - menuWidth - 12));
+  // 默认贴在「新建」按钮下方；窗口太矮放不下时翻到按钮上方，
+  // 保证「创建 Agent / 新建频道」选择菜单一定可见。
   const below = anchor.y + anchor.height + 6;
   const top = below + menuHeight > height - 12 ? Math.max(12, anchor.y - menuHeight - 6) : below;
   return (
@@ -442,7 +444,11 @@ function AgentListItem({
           }}
         >
           {/* 系统内置智能体（蓝色 orb + 光晕）视觉偏重，略缩小一号与下方自建智能体的浅色 logo 观感一致 */}
-          <AgentOrb avatar={agent.avatar} size={agent.system ? 40 : 44} />
+          <AgentOrb
+            avatar={agent.avatar}
+            bot={agentBotConfig(agent)}
+            size={agent.system ? 40 : 44}
+          />
           <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
             <Text numberOfLines={1} style={{ ...typography.agentName, color: colors.text }}>
               {label}
@@ -514,7 +520,7 @@ function AgentListItem({
           gap: space.sm,
         })}
       >
-        <AgentOrb avatar={agent.avatar} size={agent.system ? 28 : 30} />
+        <AgentOrb avatar={agent.avatar} bot={agentBotConfig(agent)} size={agent.system ? 28 : 30} />
         <View style={{ flex: 1, minWidth: 0 }}>
           <Text
             numberOfLines={1}
@@ -596,7 +602,7 @@ function ChannelListItem({
         backgroundColor: colors.sky,
       }}
     >
-      <AgentOrb avatar={normalizeChannelAvatar(channel.avatar)} size={Math.round(size * 0.7)} />
+      <ChannelOrb channel={channel} size={Math.round(size * 0.9)} />
     </View>
   );
 
@@ -1090,7 +1096,7 @@ function AgentRail({
   const [pendingDelete, setPendingDelete] = useState<AgentDefinition>();
   const [menuAnchor, setMenuAnchor] = useState<AgentMenuAnchor>();
   const [channelMenuAnchor, setChannelMenuAnchor] = useState<ChannelMenuAnchor>();
-  /** 侧栏底部「新建」按钮的选择菜单锚点。 */
+  /** 侧栏顶部「新建」按钮的选择菜单锚点。 */
   const [createEntryAnchor, setCreateEntryAnchor] = useState<CreateEntryAnchor>();
   const createEntryRef = useRef<View>(null);
   /** 待删除的频道：频道菜单里点删除后弹出确认弹窗。 */
@@ -1220,36 +1226,8 @@ function AgentRail({
         backgroundColor: colors.surfaceRaised,
       }}
     >
-      <View style={{ flexDirection: "row", alignItems: "center", gap: 10, minHeight: 40 }}>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={t("agentSpace.backToChat")}
-          onPress={() => {
-            navigate("chat");
-            onClose?.();
-          }}
-          style={{ flex: 1, flexDirection: "row", alignItems: "center", gap: 10 }}
-        >
-          <Image
-            source={require("../assets/logo.png")}
-            resizeMode="contain"
-            style={{ width: 28, height: 28, flexShrink: 0 }}
-          />
-          <View style={{ flex: 1 }}>
-            <Text
-              style={{
-                color: colors.text,
-                fontSize: 17,
-                lineHeight: 26,
-                fontWeight: "600",
-                letterSpacing: 1.6,
-                fontFamily: fonts.serif,
-              }}
-            >
-              {t("common.agentName")}
-            </Text>
-          </View>
-        </Pressable>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 6, minHeight: 40 }}>
+        {/* 顶部左侧：通知 + 搜索（原来是品牌 logo +「灵悟」，与手机首页顶部一致）。 */}
         <HoverPressable
           accessibilityRole="button"
           accessibilityLabel={t("app.notificationsLabel", { count: unreadNotifications })}
@@ -1291,6 +1269,30 @@ function AgentRail({
             onSearch();
           }}
         />
+        <View style={{ flex: 1 }} />
+        {/* 顶部右侧：纯「+ 新建」图标按钮，点开选择「新建 Agent / 新建频道」。 */}
+        <Pressable
+          ref={createEntryRef}
+          testID="rail-create-entry"
+          accessibilityRole="button"
+          accessibilityLabel={t("agentSpace.createEntry")}
+          onPress={() =>
+            createEntryRef.current?.measureInWindow((x, y, width, height) => {
+              setCreateEntryAnchor({ x, y, width, height });
+            })
+          }
+          style={({ pressed }) => [
+            {
+              width: 34,
+              height: 34,
+              alignItems: "center",
+              justifyContent: "center",
+              opacity: pressed ? 0.6 : 1,
+            },
+          ]}
+        >
+          <Plus size={18} strokeWidth={2} color={colors.muted} />
+        </Pressable>
         {compact && (
           <Pressable
             accessibilityRole="button"
@@ -1348,6 +1350,14 @@ function AgentRail({
             {pinnedChannels.map(renderChannel)}
           </View>
         )}
+        {/*
+         * 置顶区与下方自然列表之间的分隔线：只有两侧都真的有内容时才画，
+         * 否则会在列表顶部或底部留一条悬空的线。
+         */}
+        {(pinnedAgents.length > 0 || pinnedChannels.length > 0) &&
+          restAgents.length + restChannels.length > 0 && (
+            <View style={{ height: 1, marginVertical: space.xxs, backgroundColor: colors.line }} />
+          )}
         {/* 频道与 Agent 的对话互斥，左侧栏也只高亮当前真正打开的那一个。 */}
         {restAgents.map((agent) => (
           <AgentListItem
@@ -1361,32 +1371,6 @@ function AgentRail({
           />
         ))}
         {restChannels.map(renderChannel)}
-        <Pressable
-          ref={createEntryRef}
-          accessibilityRole="button"
-          accessibilityLabel={t("agentSpace.createEntry")}
-          onPress={() =>
-            createEntryRef.current?.measureInWindow((x, y, width, height) => {
-              setCreateEntryAnchor({ x, y, width, height });
-            })
-          }
-          style={({ pressed }) => ({
-            minHeight: 44,
-            paddingLeft: compact ? 9 : space.xs,
-            paddingRight: compact ? 9 : space.sm,
-            borderRadius: radius.control,
-            backgroundColor: pressed ? colors.overlay1 : "transparent",
-            flexDirection: "row",
-            alignItems: "center",
-            gap: 9,
-            marginTop: 2,
-          })}
-        >
-          <Plus size={18} strokeWidth={2} color={colors.primaryStrong} />
-          <Text style={{ fontSize: 14, color: colors.primaryStrong, fontWeight: "500" }}>
-            {t("agentSpace.createEntry")}
-          </Text>
-        </Pressable>
       </ScrollView>
       {compact && !desktopLikeCompactFooter ? (
         <View
@@ -1715,7 +1699,12 @@ function RailIdentity({
             opacity: pressed ? 0.88 : 1,
           })}
         >
-          <AgentOrb avatar={current.avatar} size={72} editing={hovered} />
+          <AgentOrb
+            avatar={current.avatar}
+            bot={agentBotConfig(current)}
+            size={72}
+            editing={hovered}
+          />
         </HoverPressable>
         {hovered && (
           <View
@@ -1936,6 +1925,7 @@ function AgentHeader({
         name={current.name}
         role={current.role}
         avatar={current.avatar}
+        bot={agentBotConfig(current)}
         channelName={activeChannel?.name}
         persistentNavigation={persistentNavigation}
         onMenu={onMenu}
@@ -2034,7 +2024,7 @@ function AgentHeader({
               backgroundColor: pressed ? colors.overlay1 : "transparent",
             })}
           >
-            <AgentOrb avatar={current.avatar} size={28} />
+            <AgentOrb avatar={current.avatar} bot={agentBotConfig(current)} size={28} />
           </Pressable>
         )}
       </View>
@@ -2448,6 +2438,7 @@ export function AgentProductShell({
                 role: agent.role,
                 persona: agent.persona,
                 avatar: agent.avatar,
+                bot: agentBotConfig(agent),
                 tone: agent.tone,
                 communication: agent.communication,
                 instructions: agent.instructions,
@@ -2726,14 +2717,15 @@ export function AgentProductShell({
           </View>
         )}
         {/* 头像已移到手机首页左下角，弹窗贴着它向上展开：
-            16 = 悬浮控件外边距（edge），44 = 头像直径（MOBILE_CONTROL），10 = 与头像的间距。 */}
+            16 = 悬浮控件外边距（edge），MOBILE_CONTROL = 头像直径，10 = 与头像的间距。
+            头像直径直接引用常量，避免常量调整后锚点错位。 */}
         {phone && mobileAccountMenu && (
           <AccountMenu
             name={workspace.profile.name.trim() || t("agentSpace.account")}
             email={workspace.profile.email}
             avatarUrl={workspace.profile.avatarUrl}
             compact
-            anchor={{ bottom: insets.bottom + 16 + 44 + 10, left: 16 }}
+            anchor={{ bottom: insets.bottom + 16 + MOBILE_CONTROL + 10, left: 16 }}
             onClose={() => setMobileAccountMenu(false)}
             onProfile={() => {
               setMobileAccountMenu(false);

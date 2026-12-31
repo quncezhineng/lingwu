@@ -1,17 +1,11 @@
 import { type ComponentType, type ReactNode, useEffect, useMemo, useState } from "react";
 import { Pressable, ScrollView, useWindowDimensions, View } from "react-native";
 import type { Artifact } from "../../../packages/domain/src";
-import {
-  CHANNEL_AVATARS,
-  type Channel,
-  type ChannelAvatarId,
-  type ChannelMessage,
-  normalizeChannelAvatar,
-} from "../../../packages/domain/src/channel";
+import type { Channel, ChannelMessage } from "../../../packages/domain/src/channel";
 import { agentLayout } from "./agent-layout";
 import { AgentOrb } from "./agent-orb";
 import { useAgentSpace } from "./agent-space";
-import type { AgentSkill } from "./agent-space-model";
+import { type AgentSkill, agentBotConfig } from "./agent-space-model";
 import { ArtifactCard, TaskCard } from "./agent-ui";
 import { useAgentWorkspace } from "./agent-workspace";
 import { useAppConnectors } from "./app-connectors";
@@ -21,6 +15,7 @@ import { BotInlineBack } from "./bot-pages/shared";
 import { MySkillDetailSheet, SkillDetailSheet } from "./capability-hub";
 import { allConnectorOptions, type ConnectorOption, connectorOptions } from "./capability-picker";
 import { CardGrid } from "./card-grid";
+import { ChannelOrb } from "./channel-orb";
 import { useChannels } from "./channels";
 import { ConnectorLibraryPanel, ConnectorRemoveButton } from "./connector-library-panel";
 import { saveRemoteFile, shareRemoteFile } from "./file-export";
@@ -120,8 +115,7 @@ export function ChannelSettingsScreen({
   const narrowViewport = windowWidth < breakpoints.mobile;
   const active = TABS.find((item) => item.id === tab) ?? TABS[0];
 
-  // 资料页的本地编辑态：头像、昵称、研究目标。
-  const [avatar, setAvatar] = useState<ChannelAvatarId>(normalizeChannelAvatar(channel.avatar));
+  // 资料页的本地编辑态：昵称、研究目标。
   const [name, setName] = useState(channel.name);
   const [description, setDescription] = useState(channel.description ?? "");
   // 指令页的本地编辑态。
@@ -132,7 +126,6 @@ export function ChannelSettingsScreen({
   const saveProfile = () => {
     void updateChannel(channel.id, {
       name: name.trim() || channel.name,
-      avatar,
       description: description.trim() || undefined,
     });
     notify(t("agentSpace.changesSaved"));
@@ -170,33 +163,12 @@ export function ChannelSettingsScreen({
       default:
         return (
           <View style={{ gap: 2 }}>
-            <View style={{ alignItems: "center", marginBottom: 8 }}>
-              <AgentOrb avatar={avatar} size={62} />
-            </View>
-            <Text style={[s.small, { color: colors.faint, marginBottom: 8 }]}>
-              {t("agentSpace.avatar")}
-            </Text>
-            <View style={{ flexDirection: "row", gap: 8, marginBottom: 16 }}>
-              {CHANNEL_AVATARS.map((item) => (
-                <Pressable
-                  key={item}
-                  accessibilityRole="radio"
-                  accessibilityState={{ checked: avatar === item }}
-                  onPress={() => setAvatar(item)}
-                  style={{
-                    width: 43,
-                    height: 43,
-                    borderRadius: radius.full,
-                    alignItems: "center",
-                    justifyContent: "center",
-                    borderWidth: 1,
-                    borderColor: avatar === item ? colors.primary : colors.line,
-                    backgroundColor: avatar === item ? colors.sky : colors.paper,
-                  }}
-                >
-                  <AgentOrb avatar={item} size={30} />
-                </Pressable>
-              ))}
+            {/*
+             * 形象不用设置：频道头像永远由成员 Agent 的形象重叠生成（见 `ChannelOrb`），
+             * 这里只把它展示出来，不提供点击修改的入口。
+             */}
+            <View style={{ alignItems: "center", marginBottom: 16 }}>
+              <ChannelOrb channel={channel} size={76} />
             </View>
             <Field
               label={t("channels.nameLabel")}
@@ -310,7 +282,7 @@ export function ChannelSettingsScreen({
                 ...shadow.card,
               }}
             >
-              <AgentOrb avatar={normalizeChannelAvatar(channel.avatar)} size={38} />
+              <ChannelOrb channel={channel} size={46} />
               <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
                 <Text numberOfLines={1} style={[s.text, { fontSize: 13, fontWeight: "600" }]}>
                   {channel.name}
@@ -536,7 +508,7 @@ function ChannelMembersPanel({ channel }: { channel: Channel }) {
       </View>
       {members.map((member) => (
         <View key={member.id} style={[s.row, { gap: 10, alignItems: "center" }]}>
-          <AgentOrb avatar={member.avatar} size={30} />
+          <AgentOrb avatar={member.avatar} bot={agentBotConfig(member)} size={30} />
           <View style={{ flex: 1, minWidth: 0 }}>
             <View style={[s.row, { gap: 6, alignItems: "center" }]}>
               <Text style={[s.text, { fontWeight: "600" }]}>{member.name}</Text>
@@ -578,7 +550,7 @@ function ChannelMembersPanel({ channel }: { channel: Channel }) {
               <View style={{ gap: 2 }}>
                 {candidates.map((agent) => (
                   <View key={agent.id} style={[s.row, { gap: 10, alignItems: "center" }]}>
-                    <AgentOrb avatar={agent.avatar} size={28} />
+                    <AgentOrb avatar={agent.avatar} bot={agentBotConfig(agent)} size={28} />
                     <View style={{ flex: 1, minWidth: 0 }}>
                       <CheckRow
                         label={`${agent.name}${agent.role ? ` · ${agent.role}` : ""}`}

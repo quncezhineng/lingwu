@@ -131,6 +131,7 @@ import {
 import { InsightCard } from "./insight-card";
 import { confirmedJevSelection, displayJevUserMessage, latestJevPanelId } from "./jev-actions";
 import { JevInteractionContext, JevToolCard } from "./jev-tool-card";
+import type { LingwuBotConfig } from "./lingwu-bot-model";
 import { MailToolCard } from "./mail-tool-card";
 import { MemoryRecallCard } from "./memory-recall-card";
 import { MessageActions } from "./message-actions";
@@ -901,6 +902,8 @@ export function ChatScreen({
     role: string;
     persona: string;
     avatar?: AgentAvatarId;
+    /** 灵悟形象（形状 / 颜色 / 星芒 / 眼睛），随 Agent 一起传入。 */
+    bot?: LingwuBotConfig;
     /** 说话语气，取值来自 agent-space-model 的 AgentTone。 */
     tone?: AgentTone;
     /** 回答详略，取值来自 agent-space-model 的 AgentCommunication。 */
@@ -2105,6 +2108,7 @@ export function ChatScreen({
                   {hideHeader ? (
                     <AgentOrb
                       avatar={agentContext?.avatar ?? "orb"}
+                      bot={agentContext?.bot}
                       size={firstRunWelcome ? 40 : 56}
                     />
                   ) : (
@@ -2189,7 +2193,11 @@ export function ChatScreen({
                       }}
                     >
                       <View style={[s.row, { gap: space.xs }]}>
-                        <AgentOrb avatar={agentContext?.avatar ?? "orb"} size={22} />
+                        <AgentOrb
+                          avatar={agentContext?.avatar ?? "orb"}
+                          bot={agentContext?.bot}
+                          size={22}
+                        />
                         <Text style={[s.small, { fontWeight: "600", color: colors.text }]}>
                           {agentContext?.name ?? t("common.agentName")}
                         </Text>

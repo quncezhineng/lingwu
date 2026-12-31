@@ -3,6 +3,7 @@ import { Pressable, ScrollView, useWindowDimensions, View } from "react-native";
 import { agentLayout } from "./agent-layout";
 import { AgentOrb } from "./agent-orb";
 import { useAgentSpace } from "./agent-space";
+import { agentBotConfig } from "./agent-space-model";
 import { Text } from "./app-text";
 import { BotConnectorsPage } from "./bot-pages/connectors";
 import { BotEditPage } from "./bot-pages/edit";
@@ -222,7 +223,7 @@ export function AgentSettingsScreen({
                 ...shadow.card,
               }}
             >
-              <AgentOrb avatar={current.avatar} size={38} />
+              <AgentOrb avatar={current.avatar} bot={agentBotConfig(current)} size={38} />
               <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
                 <Text numberOfLines={1} style={[s.text, { fontSize: 13, fontWeight: "600" }]}>
                   {current.name}

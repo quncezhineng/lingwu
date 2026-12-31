@@ -776,8 +776,12 @@ export function createPool(connectionString: string) {
  * `Error: Connection terminated unexpectedly`（对端发 FIN，客户端还没发完就断了）。
  * 这类抖动重试一次通常就过；而 `index.ts` 拿到异常会直接 `process.exit(1)`，
  * 于是「一次网络抖动 = 服务起不来」——本地 PGlite 分支有自愈，远端分支此前没有。
+ *
+ * 次数与退避在 2026-12-31 调整过一次：本地实测代理（Clash/Stash TUN）节点切换时，
+ * 故障窗口能持续半分钟以上，3 次重试（1s/2s，每次还要先耗掉 10s 建连超时）全部落进窗口内，
+ * 服务照旧起不来。改成 5 次 + 分级退避（1s/2s/4s/8s）后，约 1 分钟内的抖动都能自愈。
  */
-const REMOTE_CONNECT_ATTEMPTS = 3;
+const REMOTE_CONNECT_ATTEMPTS = 5;
 const REMOTE_CONNECT_BACKOFF_MS = 1_000;
 
 /**
@@ -827,14 +831,34 @@ async function openRemote(databaseUrl: string): Promise<Store> {
     } catch (error) {
       lastError = error;
       await database.close().catch(() => undefined);
-      if (attempt === REMOTE_CONNECT_ATTEMPTS || !isTransientConnectionError(error)) throw error;
+      if (attempt === REMOTE_CONNECT_ATTEMPTS || !isTransientConnectionError(error))
+        throw decorateConnectFailure(error);
+      const backoffMs = REMOTE_CONNECT_BACKOFF_MS * 2 ** (attempt - 1);
       console.error(
-        `[LingWu] 远端记录库建连失败（第 ${attempt}/${REMOTE_CONNECT_ATTEMPTS} 次），${REMOTE_CONNECT_BACKOFF_MS * attempt}ms 后重试 · ${describeError(error).slice(0, 200)}`,
+        `[LingWu] 远端记录库建连失败（第 ${attempt}/${REMOTE_CONNECT_ATTEMPTS} 次），${backoffMs}ms 后重试 · ${describeError(error).slice(0, 200)}`,
       );
-      await new Promise((resolve) => setTimeout(resolve, REMOTE_CONNECT_BACKOFF_MS * attempt));
+      await new Promise((resolve) => setTimeout(resolve, backoffMs));
     }
   }
-  throw lastError;
+  throw decorateConnectFailure(lastError);
+}
+
+/**
+ * 给「重试耗尽仍连不上」的错误补一句人话提示。
+ *
+ * 这条路径的错误通常是 pg 连接池自己抛的 `Connection terminated due to connection timeout`
+ * （没有任何 `code`），看到的人很容易误以为是连接串配错了。日志里点明「网络/代理」这个
+ * 唯一可能的方向，并给出排查动作，避免每次都靠翻代码猜。
+ */
+function decorateConnectFailure(error: unknown): unknown {
+  const message = error instanceof Error ? error.message : String(error);
+  if (!/connection timeout|Connection terminated|socket hang up|timeout expired/i.test(message))
+    return error;
+  const hint =
+    "记录库在超时时间内没握上手（多为本机网络/代理抖动，不是连接串配错）。" +
+    "排查顺序：① 切换代理节点或临时关闭 TUN 模式后重跑；② 确认 Supabase 项目未被暂停；" +
+    "③ 若改过库地址，核对 .env 里的 DATABASE_URL。";
+  return error instanceof Error ? new Error(`${message} · ${hint}`, { cause: error }) : error;
 }
 
 /** 归档目录命名：`<postgres 目录名>.corrupt-<时间戳>`，与历史人工归档（`postgres.corrupt-20261028`）保持一致。 */

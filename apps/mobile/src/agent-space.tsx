@@ -17,6 +17,7 @@ import {
   type AgentSpaceState,
   type AgentTemplateId,
   type AgentUserPreferences,
+  agentBotConfig,
   agentSpaceCanPersist,
   agentSpaceRemoteSettled,
   agentSpaceStorageKey,
@@ -38,6 +39,7 @@ import {
 } from "./agent-space-model";
 import { useTranslation } from "./i18n";
 import { readStorage, writeStorage } from "./i18n/storage";
+import { type LingwuBotConfig, normalizeLingwuBot } from "./lingwu-bot-model";
 import { useLingWuThread } from "./threads";
 import { useWorkspace } from "./workspace";
 
@@ -47,6 +49,8 @@ type CreateAgentInput = {
   role: string;
   persona: string;
   avatar: AgentAvatarId;
+  /** 灵悟形象（形状/颜色/星芒/眼睛）；未提供时沿用模板预置形象。 */
+  bot?: LingwuBotConfig;
   /** 创建时直接预置到该智能体的技能目录 id（如从市场导入内置智能体）。 */
   installedSkills?: string[];
   /** 创建时直接预置的自建技能快照（如从市场导入时复制发布方技能内容）。 */
@@ -383,6 +387,8 @@ export function AgentSpaceProvider({
         };
         // 没有专属模型时不写字段：留空代表跟随工作区默认模型，服务端 schema 也不接受空字符串。
         if (!next.model?.trim()) delete next.model;
+        // 灵悟形象：按当前形象兜底归一化，脏值不会落盘；读取端另有 `agentBotConfig` 兜底。
+        if (patch.bot) next.bot = normalizeLingwuBot(patch.bot, agentBotConfig(agent));
         return next;
       }),
     }));

@@ -1240,8 +1240,7 @@ const agent = {
   "agentSpace.templateCustomDetail": "名字、人设和技能，都由你来定",
   "agentSpace.customizeTitle": "创建你的新 Agent",
   "agentSpace.createAction": "创建 {name}",
-  "agentSpace.avatar": "选择频道形象",
-  // Agent 场景（详情/创建/引导）的头像选择标题；频道场景继续用上面的 agentSpace.avatar。
+  // Agent 场景（详情/创建/引导）的头像选择标题。
   "agentSpace.agentAvatar": "选择 Agent 形象",
   "agentSpace.skillCenter": "技能",
   "agentSpace.libraryEmpty": "这里还没有资料。这个 Agent 的任务文件与分析成果会显示在这里。",

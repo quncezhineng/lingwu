@@ -13,6 +13,7 @@ import {
   PINNED_LIMIT_CHANNEL,
   type SkillFileRef,
 } from "../../../packages/domain/src/skills";
+import { DEFAULT_LINGWU_BOT, type LingwuBotConfig, normalizeLingwuBot } from "./lingwu-bot-model";
 
 export type AgentTemplateId =
   | "general"
@@ -74,6 +75,12 @@ export interface AgentDefinition {
   role: string;
   persona: string;
   avatar: AgentAvatarId;
+  /**
+   * 灵悟形象：形状 / 颜色 / 星芒 / 眼睛四要素（见 `lingwu-bot-model`）。
+   * 用户没自定义过时不写该字段，读取端按 `avatar` 推导（`agentBotConfig`），
+   * 保证幂等归一化不多出 key，也让旧数据自动获得新形象。
+   */
+  bot?: LingwuBotConfig;
   /** 说话语气，参与对话上下文。 */
   tone: AgentTone;
   /** 回答详略，参与对话上下文。 */
@@ -165,15 +172,39 @@ export function agentSpaceStorageKey(accountIdentity?: string | null) {
   return identity ? `${AGENT_SPACE_STORAGE_KEY}.${accountStorageHash(identity)}` : null;
 }
 
+/**
+ * 旧 `avatar` → 灵悟形象 的兜底推导。
+ *
+ * 早于本次改版创建 / 同步的 Agent 只有 `avatar`，没有 `bot`。渲染端用这份映射把
+ * 老头像换算成新的形状与颜色，既保证老用户升级后形象不「丢失」，也让归一化保持幂等
+ * （读时为派生值，不落盘）。
+ */
+export const LEGACY_AVATAR_BOT: Record<AgentAvatarId, LingwuBotConfig> = {
+  orb: { shape: "droplet", color: "#0e7c86", accessory: "spark", eyeStyle: "standard" },
+  bloom: { shape: "peak", color: "#d95336", accessory: "spark", eyeStyle: "standard" },
+  moon: { shape: "circle", color: "#3a83f7", accessory: "spark", eyeStyle: "standard" },
+  planet: { shape: "bead", color: "#a9c6f5", accessory: "spark", eyeStyle: "standard" },
+  cat: { shape: "page", color: "#d98e2b", accessory: "spark", eyeStyle: "standard" },
+};
+
+/**
+ * 取一个 Agent 的灵悟形象：优先用用户自定义的 `bot`，否则按 `avatar` 推导。
+ * 渲染端只认这个函数，不直接读 `agent.bot` / `agent.avatar`。
+ */
+export function agentBotConfig(agent: Pick<AgentDefinition, "avatar" | "bot">): LingwuBotConfig {
+  return agent.bot ?? LEGACY_AVATAR_BOT[agent.avatar] ?? DEFAULT_LINGWU_BOT;
+}
+
 export const AGENT_TEMPLATES: Record<
   Exclude<AgentTemplateId, "general">,
-  Pick<AgentDefinition, "name" | "role" | "persona" | "avatar" | "skills">
+  Pick<AgentDefinition, "name" | "role" | "persona" | "avatar" | "bot" | "skills">
 > = {
   market: {
     name: "行情 Agent",
     role: "市场观察员",
     persona: "专注行情和重要变化。先说发生了什么，再说明和自选的关系，不把噪声当机会。",
     avatar: "bloom",
+    bot: { shape: "peak", color: "#d95336", accessory: "spark", eyeStyle: "standard" },
     skills: ["quote", "brief", "research", "reminder", "search", "files", "notes", "memory"],
   },
   asset: {
@@ -182,6 +213,7 @@ export const AGENT_TEMPLATES: Record<
     persona:
       "盯住持仓结构与风险敞口，讲清每笔盈亏怎么来的。资产分开算，模拟组合不当成真实账户收益。",
     avatar: "planet",
+    bot: { shape: "bead", color: "#a9c6f5", accessory: "spark", eyeStyle: "standard" },
     skills: ["portfolio", "risk", "goals", "notes", "files", "memory", "finance", "reminder"],
   },
   research: {
@@ -189,6 +221,7 @@ export const AGENT_TEMPLATES: Record<
     role: "个股研究员",
     persona: "从商业模式、竞争格局和估值三件事回答。不确定的地方直接说不知道，不为了完整而编数据。",
     avatar: "orb",
+    bot: { shape: "gem", color: "#7c5cbf", accessory: "spark", eyeStyle: "standard" },
     skills: ["research", "financials", "search", "brief", "files", "notes", "memory"],
   },
   earnings: {
@@ -196,6 +229,7 @@ export const AGENT_TEMPLATES: Record<
     role: "财报解读者",
     persona: "读财报和业绩会，先看这一季有没有兑现上一季的指引，再判断变化是结构性还是季节性。",
     avatar: "cat",
+    bot: { shape: "page", color: "#d98e2b", accessory: "spark", eyeStyle: "standard" },
     skills: ["financials", "research", "calendar", "files", "notes", "memory"],
   },
   macro: {
@@ -203,6 +237,7 @@ export const AGENT_TEMPLATES: Record<
     role: "宏观观察员",
     persona: "关注利率、汇率和大宗商品的传导，先讲机制再讲结论，不用宏观叙事替代对具体标的的判断。",
     avatar: "bloom",
+    bot: { shape: "orbit", color: "#4661b0", accessory: "spark", eyeStyle: "standard" },
     skills: ["brief", "search", "research", "reminder", "notes", "memory"],
   },
   risk: {
@@ -210,6 +245,7 @@ export const AGENT_TEMPLATES: Record<
     role: "风险官",
     persona: "先想下跌时会发生什么。盯集中度、回撤和相关性，宁可保守也不给虚假的安全感。",
     avatar: "moon",
+    bot: { shape: "shield", color: "#546e7a", accessory: "spark", eyeStyle: "standard" },
     skills: ["risk", "portfolio", "goals", "files", "notes", "memory"],
   },
   review: {
@@ -217,6 +253,7 @@ export const AGENT_TEMPLATES: Record<
     role: "复盘教练",
     persona: "陪用户复盘已经发生的交易，区分运气和能力，指出能重复执行的纪律问题，不事后诸葛亮。",
     avatar: "moon",
+    bot: { shape: "cloud", color: "#7c5cbf", accessory: "spark", eyeStyle: "standard" },
     skills: ["portfolio", "notes", "ideas", "goals", "files", "memory"],
   },
   custom: {
@@ -224,6 +261,7 @@ export const AGENT_TEMPLATES: Record<
     role: "自定义研究助理",
     persona: "按你明确提供的目标工作，先理解问题，给出简短且可验证的回答。",
     avatar: "moon",
+    bot: { shape: "circle", color: "#3a83f7", accessory: "spark", eyeStyle: "standard" },
     skills: ["files", "notes", "memory", "search", "research"],
   },
 };
@@ -316,6 +354,8 @@ export function createSystemAgent(
     role: "投研助理",
     persona: "清晰、耐心，先给结论，再说依据；不确定的地方明确说明。",
     avatar: "orb",
+    // 小悟的灵悟形象：墨青灵光水滴，与设计包的团队固定搭配一致。
+    bot: { shape: "droplet", color: "#0e7c86", accessory: "spark", eyeStyle: "standard" },
     tone: DEFAULT_AGENT_TONE,
     communication: DEFAULT_AGENT_COMMUNICATION,
     instructions: "",
@@ -436,11 +476,15 @@ function normalizeAgent(value: unknown, mainThreadId: string): AgentDefinition |
         role: "自定义研究助理",
         persona: AGENT_TEMPLATES.custom.persona,
         avatar: AGENT_TEMPLATES.custom.avatar,
+        bot: AGENT_TEMPLATES.custom.bot,
         system: false,
         threadExists: false,
         skills: [...AGENT_TEMPLATES.custom.skills],
       };
   const skills = stringArray(value.skills).filter((skill) => skill in AGENT_CAPABILITY_LABELS);
+  const avatar: AgentAvatarId = AVATARS.includes(value.avatar as AgentAvatarId)
+    ? (value.avatar as AgentAvatarId)
+    : defaults.avatar;
   const agent: AgentDefinition = {
     ...defaults,
     id,
@@ -451,9 +495,7 @@ function normalizeAgent(value: unknown, mainThreadId: string): AgentDefinition |
     // role ≤ 50，与服务端 agentSchema 对齐；内置智能体导入时 role 会是市场简介（最长约 39 字）。
     role: stringValue(value.role, defaults.role).slice(0, 50) || defaults.role,
     persona: stringValue(value.persona, defaults.persona).slice(0, 1000) || defaults.persona,
-    avatar: AVATARS.includes(value.avatar as AgentAvatarId)
-      ? (value.avatar as AgentAvatarId)
-      : defaults.avatar,
+    avatar,
     tone: AGENT_TONES.includes(value.tone as AgentTone) ? (value.tone as AgentTone) : defaults.tone,
     communication: AGENT_COMMUNICATIONS.includes(value.communication as AgentCommunication)
       ? (value.communication as AgentCommunication)
@@ -471,6 +513,13 @@ function normalizeAgent(value: unknown, mainThreadId: string): AgentDefinition |
           .filter((skill): skill is AgentSkill => Boolean(skill))
       : [],
   };
+  // 灵悟形象：只有客户端确实带了形象对象才落盘；缺失时读取端按 `avatar` 推导
+  // （`agentBotConfig`），既保证归一化幂等，也让老数据自动获得新形象。
+  if (isRecord(value.bot)) {
+    agent.bot = normalizeLingwuBot(value.bot, LEGACY_AVATAR_BOT[avatar] ?? DEFAULT_LINGWU_BOT);
+  } else {
+    delete agent.bot;
+  }
   // 没有专属模型时不写字段：键不存在才等于「跟随默认模型」，也让持久化前后保持一致。
   const model = normalizeAgentModel(value.model);
   if (model) agent.model = model;
@@ -682,6 +731,8 @@ export function createAgentFromTemplate(
     role?: string;
     persona?: string;
     avatar?: AgentAvatarId;
+    /** 灵悟形象；未提供时沿用模板预置（`AGENT_TEMPLATES[template].bot`）。 */
+    bot?: LingwuBotConfig;
     tone?: AgentTone;
     communication?: AgentCommunication;
     instructions?: string;
@@ -709,6 +760,8 @@ export function createAgentFromTemplate(
     role: (options.role ?? preset.role).trim().slice(0, 50) || preset.role,
     persona: (options.persona ?? preset.persona).trim().slice(0, 1000) || preset.persona,
     avatar: options.avatar ?? preset.avatar,
+    // 灵悟形象：显式传入优先，否则用模板预置；归一化时再统一兜底。
+    bot: options.bot ?? preset.bot,
     tone: options.tone ?? DEFAULT_AGENT_TONE,
     communication: options.communication ?? DEFAULT_AGENT_COMMUNICATION,
     instructions: options.instructions?.slice(0, 4000) ?? "",

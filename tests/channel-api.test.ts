@@ -102,6 +102,43 @@ test("create, list, update and delete a channel", async () => {
   assert.equal(empty.length, 0);
 });
 
+test("channel look round-trips through create and update", async () => {
+  const bot = { shape: "gem", color: "#d95336", accessory: "spark", eyeStyle: "calm" };
+  const created = await server.app.request("/api/channels", {
+    method: "POST",
+    headers: headers(),
+    body: JSON.stringify({ name: "形象频道", agentIds: ["a", "b"], bot }),
+  });
+  assert.equal(created.status, 201);
+  const channel = (await created.json()) as Channel;
+  assert.deepEqual(channel.bot, bot);
+
+  // 只改形象：走 PATCH，名称等其它字段保持不动。
+  const changed = { shape: "cloud", color: "#7c5cbf", accessory: "none", eyeStyle: "round" };
+  const updated = await server.app.request(`/api/channels/${channel.id}`, {
+    method: "PATCH",
+    headers: headers(),
+    body: JSON.stringify({ bot: changed }),
+  });
+  assert.equal(updated.status, 200);
+  const patched = (await updated.json()) as Channel;
+  assert.deepEqual(patched.bot, changed);
+  assert.equal(patched.name, "形象频道");
+});
+
+test("channel rejects an unknown shape", async () => {
+  const res = await server.app.request("/api/channels", {
+    method: "POST",
+    headers: headers(),
+    body: JSON.stringify({
+      name: "非法形象",
+      agentIds: ["a", "b"],
+      bot: { shape: "not-a-shape", color: "#112233", accessory: "spark", eyeStyle: "standard" },
+    }),
+  });
+  assert.equal(res.status, 422);
+});
+
 test("channel validation rejects fewer than two members", async () => {
   const res = await server.app.request("/api/channels", {
     method: "POST",

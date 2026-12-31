@@ -16,12 +16,11 @@ import {
   type ChannelMessage,
   type ChannelToolTrace,
   channelHistoryPageSize,
-  normalizeChannelAvatar,
 } from "../../../packages/domain/src/channel";
 import { conversationColumnStyle } from "./agent-layout";
 import { AgentOrb } from "./agent-orb";
 import { useAgentSpace } from "./agent-space";
-import type { AgentDefinition } from "./agent-space-model";
+import { type AgentDefinition, agentBotConfig } from "./agent-space-model";
 import { ArtifactCard } from "./agent-ui";
 import { useAgentWorkspace } from "./agent-workspace";
 import type { LingWuApi } from "./api";
@@ -48,6 +47,7 @@ import {
   streamChannelChat,
 } from "./channel-chat-stream";
 import { appendMemberDelta } from "./channel-live-text";
+import { ChannelOrb } from "./channel-orb";
 import { useChannels } from "./channels";
 import { promptWithAttachments } from "./chat-content";
 import { ComposerDock } from "./composer-dock";
@@ -998,7 +998,7 @@ export function ChannelChatScreen({
               gap: 14,
             }}
           >
-            <AgentOrb avatar={normalizeChannelAvatar(channel.avatar)} size={56} />
+            <ChannelOrb channel={channel} size={68} />
             <Text
               accessibilityLabel={t("channels.chatEmptyTitle")}
               style={{
@@ -1026,7 +1026,7 @@ export function ChannelChatScreen({
               <View style={{ flexDirection: "row", marginTop: 4 }}>
                 {members.map((m, i) => (
                   <View key={m.id} style={{ marginLeft: i ? -8 : 0 }}>
-                    <AgentOrb avatar={m.avatar} size={32} />
+                    <AgentOrb avatar={m.avatar} bot={agentBotConfig(m)} size={32} />
                   </View>
                 ))}
               </View>
@@ -1578,7 +1578,7 @@ function MemberBubble({
       {/* 头像悬浮在消息卡片左上方、不占行内宽度，回复卡片才能撑满整列与下方输入框同宽 */}
       <View style={{ position: "absolute", top: 2, left: 0, zIndex: 1 }}>
         {member ? (
-          <AgentOrb avatar={member.avatar} size={32} />
+          <AgentOrb avatar={member.avatar} bot={agentBotConfig(member)} size={32} />
         ) : (
           <View
             style={{

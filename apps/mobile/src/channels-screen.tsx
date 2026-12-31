@@ -4,6 +4,7 @@ import type { AgentTask } from "../../../packages/domain/src/agent";
 import type { Channel } from "../../../packages/domain/src/channel";
 import { AgentOrb } from "./agent-orb";
 import { useAgentSpace } from "./agent-space";
+import { agentBotConfig } from "./agent-space-model";
 import { useAgentWorkspace } from "./agent-workspace";
 import { Text } from "./app-text";
 import { useChannels } from "./channels";
@@ -93,7 +94,7 @@ export function ChannelsScreen() {
                 <View style={{ flexDirection: "row", marginRight: 4 }}>
                   {members.slice(0, 3).map((member, index) => (
                     <View key={member.id} style={{ marginLeft: index ? -8 : 0 }}>
-                      <AgentOrb avatar={member.avatar} size={28} />
+                      <AgentOrb avatar={member.avatar} bot={agentBotConfig(member)} size={28} />
                     </View>
                   ))}
                 </View>
@@ -312,7 +313,7 @@ export function CreateChannelSheet({
         <ScrollView style={{ maxHeight: 280 }}>
           {agents.map((agent) => (
             <View key={agent.id} style={[s.row, { gap: 10, paddingVertical: 4 }]}>
-              <AgentOrb avatar={agent.avatar} size={26} />
+              <AgentOrb avatar={agent.avatar} bot={agentBotConfig(agent)} size={26} />
               <CheckRow
                 label={`${agent.name}${agent.role ? ` · ${agent.role}` : ""}`}
                 checked={selectedIds.includes(agent.id)}
@@ -370,7 +371,7 @@ export function CreateChannelSheet({
                         />
                       ) : null}
                     </View>
-                    <AgentOrb avatar={agent.avatar} size={26} />
+                    <AgentOrb avatar={agent.avatar} bot={agentBotConfig(agent)} size={26} />
                     <View style={{ flex: 1, minWidth: 0 }}>
                       <Text style={[s.text, { fontWeight: "600" }]}>{agent.name}</Text>
                       <Text style={[s.small, { color: colors.faint }]}>
@@ -456,7 +457,7 @@ function ChannelDetailSheet({ channel, onClose }: { channel: Channel; onClose: (
           <Text style={[s.heading, { fontSize: 14 }]}>{t("channels.membersLabel")}</Text>
           {members.map((member) => (
             <View key={member.id} style={[s.row, { gap: 10, alignItems: "center" }]}>
-              <AgentOrb avatar={member.avatar} size={30} />
+              <AgentOrb avatar={member.avatar} bot={agentBotConfig(member)} size={30} />
               <View style={{ flex: 1 }}>
                 <Text style={[s.text, { fontWeight: "600" }]}>{member.name}</Text>
                 <Text style={[s.small, { color: colors.faint }]}>{member.role}</Text>

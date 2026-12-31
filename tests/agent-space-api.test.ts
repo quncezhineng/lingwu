@@ -352,6 +352,46 @@ test("market listing repairs stale public Agent snapshots so imports receive cus
   );
 });
 
+test("publishing an Agent carries its custom lingwu bot into the market snapshot", async () => {
+  const carol = (await server.auth.issue("carol")).token;
+  // 发布方自定义的灵悟形象（形状 / 颜色 / 星芒 / 眼睛）：应随公开快照同步给其他用户。
+  const bot = { shape: "gem", color: "#4f8ef7", accessory: "spark", eyeStyle: "round" };
+  const base = agentState("Carol", "carol-thread");
+  const state = {
+    ...base,
+    agents: [
+      base.agents[0],
+      {
+        ...base.agents[1],
+        id: "carol-public",
+        threadId: "carol-thread",
+        public: true,
+        bot,
+      },
+    ],
+  };
+  assert.equal(
+    (
+      await server.app.request("/api/agent-space", {
+        method: "PUT",
+        headers: headers(carol),
+        body: JSON.stringify(state),
+      })
+    ).status,
+    200,
+  );
+
+  const records = (await (
+    await server.app.request("/api/market-agents", { headers: headers(bob) })
+  ).json()) as Array<{
+    id: string;
+    bot?: { shape: string; color: string; accessory: string; eyeStyle: string };
+  }>;
+  const published = records.find((record) => record.id === "carol:carol-public");
+  assert.ok(published);
+  assert.deepEqual(published.bot, bot);
+});
+
 test("reading an Agent space revives Agents that still own memories but were dropped", async () => {
   const token = (await server.auth.issue("orphan-user")).token;
   // 先把一个合法空间存进去（此空间不含下面这些孤儿 id）。

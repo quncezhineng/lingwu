@@ -1,17 +1,19 @@
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { Pressable, View } from "react-native";
-import { AgentOrb } from "../agent-orb";
 import { useAgentSpace } from "../agent-space";
 import {
   AGENT_COMMUNICATIONS,
   AGENT_TONES,
-  type AgentAvatarId,
   type AgentCommunication,
   type AgentTone,
+  agentBotConfig,
 } from "../agent-space-model";
 import { Text } from "../app-text";
 import { statusLabel, useTranslation } from "../i18n";
 import { Globe2 } from "../icons";
+import { LingwuAgentPicker } from "../lingwu-agent-picker";
+import { LingwuBot } from "../lingwu-bot";
+import type { LingwuBotConfig } from "../lingwu-bot-model";
 import { ModalOverlay } from "../modal-overlay";
 import { Button, colors, Field, radius, s } from "../ui";
 import { useWorkspace } from "../workspace";
@@ -65,7 +67,7 @@ type PersonaDraft = {
   tone: AgentTone;
   communication: AgentCommunication;
   persona: string;
-  avatar: AgentAvatarId;
+  bot: LingwuBotConfig;
   /** 是否满足「保存人设」的可保存条件（姓名与人设都非空）。 */
   valid: boolean;
 };
@@ -94,7 +96,8 @@ function PersonaEditor({
   const [tone, setTone] = useState<AgentTone>(current.tone);
   const [communication, setCommunication] = useState<AgentCommunication>(current.communication);
   const [persona, setPersona] = useState(current.persona);
-  const [avatar, setAvatar] = useState(current.avatar);
+  const [bot, setBot] = useState<LingwuBotConfig>(() => agentBotConfig(current));
+  const [pickerOpen, setPickerOpen] = useState(false);
   // 提交后再写 ref（不在渲染期产生副作用），保证父级点击时读到的是最新草稿。
   useEffect(() => {
     if (!draftRef) return;
@@ -104,7 +107,7 @@ function PersonaEditor({
       tone,
       communication,
       persona,
-      avatar,
+      bot,
       valid: Boolean(name.trim() && persona.trim()),
     };
   });
@@ -114,7 +117,7 @@ function PersonaEditor({
       primary
       disabled={!name.trim() || !persona.trim()}
       onPress={() => {
-        updateAgent(current.id, { name, role, tone, communication, persona, avatar });
+        updateAgent(current.id, { name, role, tone, communication, persona, bot });
         onSaved();
       }}
     >
@@ -123,34 +126,15 @@ function PersonaEditor({
   );
   return (
     <View style={{ gap: 2 }}>
-      <View style={{ alignItems: "center", marginBottom: 8 }}>
-        <AgentOrb avatar={avatar} size={62} />
-      </View>
-      <Text style={[s.small, { color: colors.faint, marginBottom: 8 }]}>
-        {t("agentSpace.agentAvatar")}
-      </Text>
-      <View style={{ flexDirection: "row", gap: 8, marginBottom: 16 }}>
-        {(["orb", "bloom", "moon", "planet", "cat"] as AgentAvatarId[]).map((item) => (
-          <Pressable
-            key={item}
-            accessibilityRole="radio"
-            accessibilityState={{ checked: avatar === item }}
-            onPress={() => setAvatar(item)}
-            style={{
-              width: 43,
-              height: 43,
-              borderRadius: radius.full,
-              alignItems: "center",
-              justifyContent: "center",
-              borderWidth: 1,
-              borderColor: avatar === item ? colors.primary : colors.line,
-              backgroundColor: avatar === item ? colors.sky : colors.paper,
-            }}
-          >
-            <AgentOrb avatar={item} size={30} />
-          </Pressable>
-        ))}
-      </View>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={t("bot.pickerChange")}
+        onPress={() => setPickerOpen(true)}
+        style={{ alignItems: "center", gap: 6, marginBottom: 12 }}
+      >
+        <LingwuBot {...bot} size={62} />
+        <Text style={[s.small, { color: colors.primary }]}>{t("bot.pickerChange")}</Text>
+      </Pressable>
       <Field label={t("agentSpace.agentName")} value={name} onChangeText={setName} maxLength={20} />
       <Field label={t("agentSpace.agentRole")} value={role} onChangeText={setRole} maxLength={50} />
       <Text style={[s.small, { color: colors.faint, marginBottom: 8 }]}>
@@ -194,6 +178,17 @@ function PersonaEditor({
         </View>
       ) : (
         saveButton
+      )}
+      {pickerOpen && (
+        <LingwuAgentPicker
+          value={bot}
+          name={name}
+          onConfirm={(next) => {
+            setBot(next);
+            setPickerOpen(false);
+          }}
+          onClose={() => setPickerOpen(false)}
+        />
       )}
     </View>
   );
@@ -274,7 +269,7 @@ export function BotEditPage({
                     tone: draft.tone,
                     communication: draft.communication,
                     persona: draft.persona,
-                    avatar: draft.avatar,
+                    bot: draft.bot,
                   });
                 }
                 const next = !current.public;

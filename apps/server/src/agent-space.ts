@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { builtinMarketSourceFor } from "../../../packages/domain/src/builtin-agents.ts";
+import { lingwuBotSchema } from "../../../packages/domain/src/lingwu-bot.ts";
 import { PINNED_LIMIT_AGENT } from "../../../packages/domain/src/skills.ts";
 
 const identifier = z.string().trim().min(1).max(128);
@@ -64,6 +65,8 @@ const agentSchema = z
     role: z.string().trim().min(1).max(50),
     persona: z.string().trim().min(1).max(1000),
     avatar: z.enum(["orb", "bloom", "moon", "planet", "cat"]),
+    // 灵悟形象（形状/颜色/星芒/眼睛）；旧客户端不带该字段，保持可选以兼容。
+    bot: lingwuBotSchema.optional(),
     // 人设页的说话风格与「指令」提示词；旧客户端没有这些字段，保持可选。
     tone: z.enum(["formal", "casual", "playful", "concise", "warm"]).optional(),
     communication: z.enum(["short", "detailed", "bullets"]).optional(),
@@ -180,7 +183,7 @@ export type StoredAgent = PersistedAgentSpace["agents"][number];
 /**
  * PUT 保存时的旧客户端字段保留合并。
  *
- * 旧客户端不认识 `pinnedSkillIds` / `marketSource`，保存时不会带上这两个键。
+ * 旧客户端不认识 `pinnedSkillIds` / `marketSource` / `bot`，保存时不会带上这些键。
  * zod 解析后缺省键仍不存在（`in` 判断有效），因此「缺键 = 未修改」，沿用库里的值；
  * 显式空数组表示「清空」。就地改写 `next.agents`。
  */
@@ -195,6 +198,8 @@ export function mergeMissingAgentFields(
     if (!("pinnedSkillIds" in agent) && before.pinnedSkillIds)
       agent.pinnedSkillIds = before.pinnedSkillIds;
     if (!("marketSource" in agent) && before.marketSource) agent.marketSource = before.marketSource;
+    // 灵悟形象同理：旧客户端保存时不带该键，沿用库里已有的形象，避免升级后被打回默认。
+    if (!("bot" in agent) && before.bot) agent.bot = before.bot;
   }
 }
 
@@ -238,6 +243,10 @@ export const marketAgentRecordSchema = z
     role: z.string().trim().min(1).max(50),
     persona: z.string().trim().min(1).max(1000),
     avatar: z.enum(["orb", "bloom", "moon", "planet", "cat"]),
+    // 灵悟形象（形状 / 颜色 / 星芒 / 眼睛），随公开快照一起同步：市场卡片、详情与
+    // 导入后都能拿到发布方设定的形象，而不是回退到旧的 `avatar` 映射。
+    // 旧公开记录不带该字段，保持可选以兼容。
+    bot: lingwuBotSchema.optional(),
     // 模板预置的内部能力键，不再写入新公开快照（技能由 installedSkills/customSkills 承载）；
     // 字段保留为可选，用于兼容历史公开记录。
     skills: z.array(identifier).max(30).optional(),

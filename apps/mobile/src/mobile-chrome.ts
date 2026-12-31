@@ -2,8 +2,12 @@ import { Platform, type ViewStyle } from "react-native";
 import { rubberBandOffset } from "./mobile-bots";
 import { colors, semantic, shadow } from "./theme";
 
-/** iOS 常见最小触控边长。手机首页悬浮按钮和对话页返回按钮都用这一档。 */
-export const MOBILE_CONTROL = 44;
+/**
+ * 手机首页悬浮控件（通知 / 搜索 / 新建 / 底部头像 /「能力与市场」）与对话页返回、
+ * 智能体电脑按钮的统一直径。取 40 而非 iOS 44 触控基线：这一层是悬浮信息层，
+ * 整体偏紧凑（与 sizing.controlLg 同档），40 仍是可点范围。
+ */
+export const MOBILE_CONTROL = 40;
 
 export function mobileGlassStyle(pressed: boolean): ViewStyle {
   return {
