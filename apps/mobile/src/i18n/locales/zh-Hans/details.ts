@@ -17,6 +17,8 @@ const details = {
   "details.credentialVaultNamePlaceholder": "例如：内部后台登录",
   "details.credentialVaultLabel": "用途 / 站点",
   "details.credentialVaultLabelPlaceholder": "例如：admin.example.com",
+  "details.credentialVaultUsername": "用户名或邮箱（可选）",
+  "details.credentialVaultUsernamePlaceholder": "例如：name@example.com",
   "details.credentialVaultSecret": "凭据内容",
   "details.credentialVaultSecretPlaceholder": "密钥 / 令牌 / 密码",
   "details.credentialVaultSave": "保存",

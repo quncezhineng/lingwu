@@ -5,6 +5,8 @@ import type { CredentialVaultService } from "./credential-vault.ts";
 const storeSchema = z.object({
   name: z.string().trim().min(1).max(80),
   label: z.string().trim().min(1).max(200),
+  // 用户名/邮箱可选，留空即不存。
+  username: z.string().trim().max(200).optional(),
   secret: z.string().min(1).max(16_000),
 });
 

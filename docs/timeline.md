@@ -5,6 +5,58 @@
 
 ## 变更记录
 
+### 2027-01-01 · 凭据保险库新增「用户名或邮箱（可选）」字段
+
+**背景**
+
+- 凭据保险库里每条凭据此前只有「名称」「用途 / 站点」「凭据内容」三项。名称是用户随手起的别名，
+  用途只写站点域名；同一个站点若托管了多个不同账号（例如同一后台的管理员与只读账号），列表里
+  完全区分不开，去掉哪个、留哪个只能靠记忆。
+- 用户要求在凭据表单里**补一个邮箱或昵称的输入项**（参考图标注为「用户名或邮箱（可选）」，
+  占位 `name@example.com`），并明确是**可选**——填不填都不影响保存。
+
+**处理**
+
+- [credential-vault.ts](../apps/server/src/credential-vault.ts)（服务端保险库）：
+  - `CredentialInfo` 与落库记录 `CredentialRecord` 各加可选 `username?: string`；新增
+    `usernameSchema = z.string().trim().max(200).optional()`。
+  - `store()` 入参与落库都走「**空值不落键**」：`...(username ? { username } : {})`，避免库里出现
+    无意义的空字符串；`toInfo()` 同样只在有值时才透出，老记录（无该键）读出来也不会带空字段。
+- [credential-vault-routes.ts](../apps/server/src/credential-vault-routes.ts)：POST 的 Zod `storeSchema`
+  补 `username` 可选字段——否则前端多传的 `username` 会被校验层直接丢弃。
+- [credential-vault.tsx](../apps/mobile/src/credential-vault.tsx)：表单在「用途 / 站点」与「凭据内容」
+  **之间**插入一个 `Field`（与参考图顺序一致，`autoCapitalize="none"`、`autoCorrect={false}`）；
+  提交体用 `...(username.trim() ? { username: username.trim() } : {})` 与后端同规则；列表卡片在用途行
+  下方只在有值时渲染一行用户名/邮箱。**未把 `username` 计入必填**（`ready` 判定不变）。
+- [zh-Hans/details.ts](../apps/mobile/src/i18n/locales/zh-Hans/details.ts) 与
+  [en/details.ts](../apps/mobile/src/i18n/locales/en/details.ts)：各加
+  `credentialVaultUsername`（「用户名或邮箱（可选）」/ `Username or email (optional)`）与
+  `credentialVaultUsernamePlaceholder`（「例如：name@example.com」/ `e.g. name@example.com`）。
+
+**验证**
+
+- `npx tsc --noEmit -p apps/mobile/tsconfig.json` 与根 `npx tsc --noEmit` 均退出码 0；
+  `npx biome check`（5 个改动文件）无修复；
+  `npx tsx --import ./tests/setup.ts --test tests/credential-vault.test.ts` → 4 pass / 0 fail
+  （根 `tests` 必须用仓库脚本口径运行，直接 `node --test` 会因 TS 参数属性报错）。
+- 浏览器实测（Chrome DevTools MCP，`http://localhost:8081` 设置 → 工作区 → 凭据保险库）：
+  - 新增表单字段顺序为 名称 → 用途 / 站点 → **用户名或邮箱（可选）** → 凭据内容，占位符
+    `例如：name@example.com` 正确，与参考图一致。
+  - 端到端：填入「验证用凭据 / test.example.com / tester@example.com / s3cr3t-value」保存 →
+    提示「凭据已托管」，列表卡片显示三行（验证用凭据 / test.example.com / tester@example.com）；
+    删除后回到空状态。测试数据已清理。
+
+**注意事项**
+
+- `username` 的定位是**可见元数据**（与 `name` / `label` 同级），不是机密：它参与列表返回与展示，
+  但**不进加密信封、不进审批 schema**。密文仍只以 `encryptSecret()` 的 AES-256-GCM 信封落库，
+  列表/元数据永不回显明文，`reveal()` 仍只在 `use_credential` 审批后调用点解密。
+- 向后兼容：老记录没有 `username` 键，`toInfo()` 不会输出、前端 `!!item.username` 也不渲染，
+  不产生空行。
+- 若日后要在 `credential.use` 审批卡片里也展示用户名，需同步改
+  `packages/domain/src/index.ts` 的 `credentialUseSchema` 与 `apps/server/src/actions.ts` 的注入逻辑；
+  本次刻意未动，保持审批链路不变。
+
 ### 2027-01-01 · 左侧栏与手机悬浮首页统一按「最新回复时间」排序
 
 **背景**

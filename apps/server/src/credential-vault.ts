@@ -23,6 +23,8 @@ export interface CredentialInfo {
   name: string;
   /** 描述用途或目标站点，供审批时展示。 */
   label: string;
+  /** 登录用户名或邮箱（可选）；同为可见元数据，用来区分同一站点的多个账号。 */
+  username?: string;
   createdAt: string;
   /** 密文存在但只读元数据不暴露它。 */
   hasSecret: boolean;
@@ -33,6 +35,8 @@ interface CredentialRecord {
   id: string;
   name: string;
   label: string;
+  /** 登录用户名/邮箱（可选），与 name/label 一样是明文元数据，不是机密。 */
+  username?: string;
   /** 加密信封（encryptSecret 输出），绝不落明文。 */
   secret: string;
   createdAt: string;
@@ -41,6 +45,8 @@ interface CredentialRecord {
 
 const nameSchema = z.string().trim().min(1).max(80);
 const labelSchema = z.string().trim().min(1).max(200);
+/** 用户名/邮箱可选：留空即不存，不强制填写。 */
+const usernameSchema = z.string().trim().max(200).optional();
 const secretSchema = z.string().min(1).max(16_000);
 
 export class CredentialVaultService {
@@ -72,10 +78,11 @@ export class CredentialVaultService {
   /** 加密存入一条凭据，返回不含明文的元数据。 */
   async store(
     owner: string,
-    raw: { name: string; label: string; secret: string },
+    raw: { name: string; label: string; secret: string; username?: string },
   ): Promise<CredentialInfo> {
     const name = nameSchema.parse(raw.name);
     const label = labelSchema.parse(raw.label);
+    const username = usernameSchema.parse(raw.username);
     const secret = secretSchema.parse(raw.secret);
     const key = this.key();
     const id = randomUUID();
@@ -84,6 +91,8 @@ export class CredentialVaultService {
       id,
       name,
       label,
+      // 用户名留空就不写这个键，避免落库出现空字符串。
+      ...(username ? { username } : {}),
       secret: encryptSecret(secret, key),
       createdAt: now,
       updatedAt: now,
@@ -125,6 +134,7 @@ function toInfo(record: CredentialRecord): CredentialInfo {
     id: record.id,
     name: record.name,
     label: record.label,
+    ...(record.username ? { username: record.username } : {}),
     createdAt: record.createdAt,
     hasSecret: Boolean(record.secret),
   };

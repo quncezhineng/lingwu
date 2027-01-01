@@ -11,6 +11,8 @@ interface CredentialInfo {
   id: string;
   name: string;
   label: string;
+  /** 登录用户名或邮箱（可选）；可见元数据，用来区分同站点的多个账号。 */
+  username?: string;
   createdAt: string;
   hasSecret: boolean;
 }
@@ -137,6 +139,9 @@ export function CredentialsSheet() {
                 <View style={{ flex: 1, gap: 2 }}>
                   <Text style={[s.text, { fontWeight: "500" }]}>{item.name}</Text>
                   <Text style={[s.small, { color: colors.muted }]}>{item.label}</Text>
+                  {!!item.username && (
+                    <Text style={[s.small, { color: colors.muted }]}>{item.username}</Text>
+                  )}
                 </View>
                 <IconButton
                   icon={Trash2}
@@ -160,6 +165,7 @@ function CredentialForm({ onSaved, onCancel }: { onSaved: () => void; onCancel: 
   const { api, notify } = useWorkspace();
   const [name, setName] = useState("");
   const [label, setLabel] = useState("");
+  const [username, setUsername] = useState("");
   const [secret, setSecret] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -171,7 +177,13 @@ function CredentialForm({ onSaved, onCancel }: { onSaved: () => void; onCancel: 
     try {
       await api.request(
         "/api/credential-vault",
-        { name: name.trim(), label: label.trim(), secret },
+        {
+          name: name.trim(),
+          label: label.trim(),
+          // 用户名可选：空串不发这个字段，避免后端存下无意义的空值。
+          ...(username.trim() ? { username: username.trim() } : {}),
+          secret,
+        },
         "POST",
       );
       notify(t("details.credentialVaultStored"));
@@ -199,6 +211,16 @@ function CredentialForm({ onSaved, onCancel }: { onSaved: () => void; onCancel: 
         onChangeText={setLabel}
         editable={!busy}
         placeholder={t("details.credentialVaultLabelPlaceholder")}
+        maxLength={200}
+      />
+      <Field
+        label={t("details.credentialVaultUsername")}
+        value={username}
+        onChangeText={setUsername}
+        editable={!busy}
+        autoCapitalize="none"
+        autoCorrect={false}
+        placeholder={t("details.credentialVaultUsernamePlaceholder")}
         maxLength={200}
       />
       <Field

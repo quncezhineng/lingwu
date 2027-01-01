@@ -17,6 +17,8 @@ const details = {
   "details.credentialVaultNamePlaceholder": "e.g. Internal admin login",
   "details.credentialVaultLabel": "Purpose / site",
   "details.credentialVaultLabelPlaceholder": "e.g. admin.example.com",
+  "details.credentialVaultUsername": "Username or email (optional)",
+  "details.credentialVaultUsernamePlaceholder": "e.g. name@example.com",
   "details.credentialVaultSecret": "Secret",
   "details.credentialVaultSecretPlaceholder": "Key / token / password",
   "details.credentialVaultSave": "Save",
