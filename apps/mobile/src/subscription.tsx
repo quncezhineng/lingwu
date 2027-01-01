@@ -26,8 +26,7 @@ import {
   RotateCw,
   ShieldCheck,
 } from "./icons";
-import { paginate } from "./market";
-import { Button, Card, Chip, colors, Empty, ErrorNotice, radius, Sheet, s, semantic } from "./ui";
+import { Button, Card, Chip, colors, Empty, ErrorNotice, Sheet, s, semantic } from "./ui";
 import { useWorkspace } from "./workspace";
 
 /** —— 与服务端 `credits.ts` 对齐的前端视图 —— */
@@ -147,12 +146,6 @@ const LEDGER_RANGES: readonly { id: LedgerRange; labelKey: TranslationKey; days:
   { id: "30d", labelKey: "subscription.range30", days: 30 },
 ];
 
-/**
- * 消耗明细分页条数：明细单行很短，一页 10 条刚好铺满浮层一屏；
- * 更长的区间（如 30 天）通过页码标签切换查看，避免一次性渲染几十行。
- */
-const LEDGER_PAGE_SIZE = 10;
-
 /** 套餐名（Free / Plus / Pro / Max）的文案 key。 */
 export function planLabelKey(planId: PlanId): TranslationKey {
   if (planId === "plus") return "subscription.planPlus";
@@ -253,8 +246,6 @@ export function CreditsSheet() {
   const [account, setAccount] = useState<CreditAccount>();
   const [entries, setEntries] = useState<CreditLedgerEntry[]>([]);
   const [range, setRange] = useState<LedgerRange>("30d");
-  /** 消耗明细当前页码（从 1 开始）；切换时间范围后回到第 1 页。 */
-  const [page, setPage] = useState(1);
   const [error, setError] = useState("");
   /** 当前打开明细的分桶；undefined 表示未打开任一积分明细浮层。 */
   const [bucketDetail, setBucketDetail] = useState<CreditBucket>();
@@ -282,14 +273,6 @@ export function CreditsSheet() {
   useEffect(() => {
     void refresh(range);
   }, [refresh, range]);
-
-  // 切换时间范围后明细整批替换，回到第 1 页，避免停留在上一范围的页码上。
-  useEffect(() => {
-    setPage(1);
-  }, [range]);
-
-  // 明细分页：按每页条数切片，页码越界时由 paginate 收敛到有效范围。
-  const { pageItems, page: currentPage, totalPages } = paginate(entries, page, LEDGER_PAGE_SIZE);
 
   const buckets: { id: CreditBucket; labelKey: TranslationKey }[] = [
     { id: "plan", labelKey: "subscription.bucketPlan" },
@@ -449,7 +432,7 @@ export function CreditsSheet() {
                 detail={t("subscription.ledgerEmptyDetail")}
               />
             ) : (
-              pageItems.map((entry) => (
+              entries.map((entry) => (
                 <View
                   key={entry.id}
                   style={[
@@ -489,62 +472,6 @@ export function CreditsSheet() {
                   </Text>
                 </View>
               ))
-            )}
-            {/* 分页标签：每页只渲染 LEDGER_PAGE_SIZE 条，切换页码查看其余明细 */}
-            {totalPages > 1 && (
-              <View
-                style={[
-                  s.row,
-                  {
-                    justifyContent: "center",
-                    flexWrap: "wrap",
-                    gap: 6,
-                    paddingHorizontal: 12,
-                    paddingVertical: 10,
-                    borderTopWidth: 1,
-                    borderTopColor: semantic.border,
-                  },
-                ]}
-              >
-                {ledgerPageTabs(currentPage, totalPages).map((item, index) =>
-                  item === "gap" ? (
-                    // biome-ignore lint/suspicious/noArrayIndexKey: 省略号位置随页码移动，无稳定业务 id
-                    <Text key={`gap-${index}`} style={[s.small, { paddingHorizontal: 2 }]}>
-                      …
-                    </Text>
-                  ) : (
-                    <Pressable
-                      key={item}
-                      accessibilityRole="tab"
-                      accessibilityState={{ selected: item === currentPage }}
-                      accessibilityLabel={t("subscription.ledgerPageLabel", { page: item })}
-                      onPress={() => setPage(item)}
-                      style={({ pressed }) => ({
-                        minWidth: 32,
-                        height: 32,
-                        paddingHorizontal: 8,
-                        alignItems: "center",
-                        justifyContent: "center",
-                        borderRadius: radius.full,
-                        borderWidth: 1,
-                        borderColor: item === currentPage ? colors.primary : colors.line,
-                        backgroundColor: item === currentPage ? colors.sky : colors.paper,
-                        opacity: pressed ? 0.75 : 1,
-                      })}
-                    >
-                      <Text
-                        style={{
-                          fontSize: 13,
-                          fontWeight: item === currentPage ? "600" : "500",
-                          color: item === currentPage ? colors.primaryStrong : colors.text,
-                        }}
-                      >
-                        {item}
-                      </Text>
-                    </Pressable>
-                  ),
-                )}
-              </View>
             )}
           </View>
         </View>
@@ -639,27 +566,6 @@ function ledgerDescription(entry: CreditLedgerEntry): string {
     return `${label} · ${description.slice(enLabel.length + 3)}`;
   }
   return description;
-}
-
-/**
- * 明细分页标签要显示的页码：始终保留首页、末页，当前页左右各展开 1 页，
- * 中间被跳过的页用 `"gap"` 占位（渲染成省略号），避免页数很多时标签铺满整行。
- * 例如当前第 5 页共 12 页时返回 `[1, "gap", 4, 5, 6, "gap", 12]`。
- */
-function ledgerPageTabs(page: number, totalPages: number): (number | "gap")[] {
-  const shown = new Set<number>([1, totalPages]);
-  for (let candidate = page - 1; candidate <= page + 1; candidate += 1) {
-    if (candidate >= 1 && candidate <= totalPages) shown.add(candidate);
-  }
-  const sorted = [...shown].sort((a, b) => a - b);
-  const result: (number | "gap")[] = [];
-  let previous = 0;
-  for (const item of sorted) {
-    if (previous > 0 && item - previous > 1) result.push("gap");
-    result.push(item);
-    previous = item;
-  }
-  return result;
 }
 
 /** —— 套餐订阅 —— */

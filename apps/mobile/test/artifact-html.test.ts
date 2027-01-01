@@ -236,3 +236,111 @@ test("行情新鲜度标记 stale 是内部状态位，不进表格与键值表"
   assert.doesNotMatch(html, /<th[^>]*>Stale<\/th>/);
   assert.match(html, /<th>Name<\/th>/);
 });
+
+test("深度研究产物按「公司概览 → 相关资讯 → 估值参考 → 财务概览 → 同业对比 → 风险提示」重排", () => {
+  const original = getActiveLocale();
+  const value: AgentArtifact = {
+    id: "artifact-2",
+    taskId: "task-2",
+    kind: "research_report",
+    title: "Apple Inc. 深度研究",
+    summary: "AAPL · 5 news · 4 peers",
+    // 故意用与目标顺序相反的键序，验证渲染时会重排。
+    data: {
+      sections: {
+        risks: ["内存涨价压制毛利率。"],
+        peer_comparison: [{ name: "MSFT", pe: 30 }],
+        financials: { revenue: 114_500_000_000 },
+        valuation: { low: 300, high: 380 },
+        news: [
+          {
+            title: "Apple reports fourth quarter results",
+            url: "https://www.apple.com/newsroom/2026/11/apple-reports-fourth-quarter-results",
+            excerpt: "# Apple reports fourth quarter results\nSeptember quarter records.",
+            publishedAt: "2026-11-02",
+          },
+        ],
+        company_overview: "苹果公司是一家设计、制造与销售消费电子产品的公司。",
+      },
+    },
+    createdAt: "2026-12-30T08:00:00.000Z",
+  };
+  try {
+    setActiveLocale("zh-Hans");
+    const html = renderArtifactHtml(value);
+    const titles = [...html.matchAll(/<span class="toc-text">(.+?)<\/span>/g)].map((m) => m[1]);
+    assert.deepEqual(titles, [
+      "公司概览",
+      "相关资讯",
+      "估值参考",
+      "财务概览",
+      "同业对比",
+      "风险提示",
+    ]);
+    // 资讯排成卡片列表，而不是把长摘要挤进宽表。
+    assert.match(html, /class="news-list"/);
+    assert.doesNotMatch(html, /<th>Excerpt<\/th>/);
+  } finally {
+    setActiveLocale(original);
+  }
+});
+
+test("深度研究降级数据：空章节被剔除，扩展章节并入估值/财务分组", () => {
+  const original = getActiveLocale();
+  const value: AgentArtifact = {
+    id: "artifact-3",
+    taskId: "task-3",
+    kind: "research_report",
+    title: "Apple Inc. 深度研究",
+    summary: "AAPL · 3 news · 4 peers",
+    data: {
+      sections: {
+        company_overview: "苹果公司是一家设计、制造与销售消费电子产品的公司。",
+        financials: { price: 337.33, asOf: "2026-12-30T15:00:00.000Z", unavailable: [] },
+        // 美股无报表 → 降级为空，不应留下只有占位符的章节。
+        financial_quality: null,
+        growth: null,
+        risk_items: [],
+        news: [
+          {
+            title: "Apple reports results",
+            url: "https://www.apple.com/newsroom/",
+            excerpt: "Records.",
+          },
+        ],
+        peer_comparison: [{ symbol: "MSFT", price: 512.3 }],
+        valuation: { current: 337.33, low: 303.6, high: 371.06 },
+        intrinsic_value: { fair_value: 341.2, method: "dcf_lite" },
+        safety_margin: { current_price: 337.33, mos_state: "fair" },
+        market_sentiment: { state: "neutral", percentile: 0.58 },
+        risks: ["存储芯片价格上行压制毛利率。"],
+      },
+    },
+    createdAt: "2026-12-30T08:00:00.000Z",
+  };
+  try {
+    setActiveLocale("zh-Hans");
+    const html = renderArtifactHtml(value);
+    const titles = [...html.matchAll(/<span class="toc-text">(.+?)<\/span>/g)].map((m) => m[1]);
+    assert.deepEqual(titles, [
+      "公司概览",
+      "相关资讯",
+      "估值参考",
+      "内在价值",
+      "安全边际",
+      "市场情绪",
+      "财务概览",
+      "同业对比",
+      "风险提示",
+    ]);
+    // 空章节（盈利质量 / 成长性 / 风险条目）不再出现，也不留空占位符。
+    assert.doesNotMatch(html, /盈利质量|成长性|风险条目/);
+    assert.doesNotMatch(html, /class="empty"/);
+    // 扩展章节的字段用中文标签，不漏英文。
+    assert.match(html, /<dt>安全边际<\/dt>/);
+    assert.match(html, /<dt>合理价值<\/dt>/);
+    assert.doesNotMatch(html, /<dt>Mos State<\/dt>|<dt>Fair Value<\/dt>/);
+  } finally {
+    setActiveLocale(original);
+  }
+});

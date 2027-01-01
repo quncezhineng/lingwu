@@ -395,10 +395,34 @@ export const researchReportSchema = z.object({
   sections: z.object({
     company_overview: z.string(),
     financials: z.record(z.string(), z.any()),
+    /** 财务质量分析（移植 EconSwarm M2：杜邦/现金流/杠杆/造假信号）。可选，缺数据时为 null。 */
+    financial_quality: z.record(z.string(), z.any()).nullable().optional(),
+    /** 商业模式认知（移植 EconSwarm M1：生意类型分类 + 能力圈）。可选。 */
+    business_model: z.record(z.string(), z.any()).nullable().optional(),
+    /** 护城河财务代理评级（移植 EconSwarm M5：相对行业基准）。可选。 */
+    moat: z.record(z.string(), z.any()).nullable().optional(),
+    /** 成长与再投资分析（移植 EconSwarm M3：历史增速/趋势/景气度）。可选。 */
+    growth: z.record(z.string(), z.any()).nullable().optional(),
+    /** 正常化增速（移植 EconSwarm M3：10 年财务 CAGR/长期 ROE）。可选。 */
+    normalized_growth: z.record(z.string(), z.any()).nullable().optional(),
+    /** 治理分析（移植 EconSwarm M6：股权质押/前十大股东集中度）。可选。 */
+    governance: z.record(z.string(), z.any()).nullable().optional(),
     news: z.array(z.any()),
     peer_comparison: z.array(z.any()),
     valuation: z.record(z.string(), z.any()),
+    /** 内在价值估算（移植 EconSwarm M4：DCF/格雷厄姆数/相对中位PE/PB带/DDM）。可选。 */
+    intrinsic_value: z.record(z.string(), z.any()).nullable().optional(),
+    /** 市场情绪分位（移植 EconSwarm M7：历史 PE/PB 分位）。可选。 */
+    market_sentiment: z.record(z.string(), z.any()).nullable().optional(),
+    /** 安全边际（移植 EconSwarm M8：买卖区间/折扣率）。可选。 */
+    safety_margin: z.record(z.string(), z.any()).nullable().optional(),
+    /** 决策结论（移植 EconSwarm M10：五维评分 + 结论档位 + 仓位建议）。可选。 */
+    decision: z.record(z.string(), z.any()).nullable().optional(),
+    /** 监控规则（移植 EconSwarm M11：持有期监控规则清单）。可选。 */
+    monitor: z.record(z.string(), z.any()).nullable().optional(),
     risks: z.array(z.string()),
+    /** 风险清单与一票否决（移植 EconSwarm M9：结构化风险项）。可选。 */
+    risk_items: z.array(z.any()).optional(),
   }),
   pdf_url: z.string().optional(),
   generated_at: z.string().datetime(),

@@ -5,6 +5,253 @@
 
 ## 变更记录
 
+### 2027-01-02 · 深度研究「原生报告」全面排版优化（层级 / 章节 / 表格统一）
+
+**背景**
+
+- 用户选中原生报告 [symbol-detail.tsx](../apps/mobile/src/symbol-detail.tsx) `ReportView` 整块，
+  反馈**重点不突出、层级模糊**：主标题（`s.heading` 16/24）与章节标题（12/20 w600 深灰）
+  拉不开差距，「公司概览 / 相关资讯 / 估值参考 / 财务概览 / 利润表 / 资产负债表 / 同业对比 /
+  风险提示 / 数据来源」等子章节辨识度低，各处表格（财务键值表、财务明细、同业对比）样式
+  各写各的，内容区留白与分隔不统一。
+
+**处理**
+
+- 新增研报专用排版令牌 `reportType`（title 20/28 w600、section 15/22 w700、sectionIndex
+  11 主色等宽数字、sub 13/20 w600、body 14/24、th 11/17 w600 灰、tdLabel 12 灰、
+  tdValue 12 w600 等宽数字），并抽出 `reportFrame`（1px 描边 + 8px 圆角 + 裁切内侧线）与
+  `reportRowDivider`（行间细分隔线），让标题层级与表格样式收敛到一处。
+- `SectionLabel` 重写为「`01 / 02 …` 编号 + 15/22 w700 标题」的一级章节头：编号用主色等宽数字
+  与标题形成主次，除首章外统一「大留白（24）+ 1px 分隔线」隔开，七个章节依次编号 01–07。
+- `ReportView` 各区块统一到新令牌与间距：
+  - **抬头**：主标题 20/28 w600 独占一行，代码与生成时间降为一行淡色元信息，底部 1px 分隔线；
+  - **公司概览**：正文 14/24；
+  - **相关资讯**：改为 `reportFrame` 内的整行卡片（链接标题 + 日期），行间细分隔线；
+  - **估值参考**：四张卡统一为 `reportFrame` 卡片（标签 th / 数值 18/26 w700），「假设」用 `reportType.sub`；
+  - **财务概览**：键值表统一 `reportFrame` + tdLabel/tdValue；
+  - **利润表 / 资产负债表 / 现金流量表 / 财务指标**：`StatementsView` 报表卡头用 `reportType.sub`，
+    报告期做二级标题行，指标一律排成「左字段名 / 右数值」整行表格；
+  - **同业对比**：表头 `reportType.th`、行内 tdValue/tdLabel/code 列统一，表头浅灰底 + 底分隔线；
+  - **风险提示 / 数据来源**：改为 `reportFrame` 列表，风险统一「· + 正文」两列行；
+  - **底部动作组**：改用 1px 分隔线 + 24px 上留白与正文切开。
+
+**验证**
+
+- `pnpm --filter @lingwu/mobile typecheck`（`tsc --noEmit`）退出码 0；
+  `npx biome check --write apps/mobile/src/symbol-detail.tsx` 无残留问题。
+- `npx tsx --import ./tests/setup.ts --test apps/mobile/test/research.test.ts
+  apps/mobile/test/financials.test.ts apps/mobile/test/report-page.test.ts
+  apps/mobile/test/symbol-names.test.ts` → **25 tests / 25 pass / 0 fail**。
+- 内容完整性：逐节比对确认 11 个板块（抬头 / 公司概览 / 相关资讯 / 估值参考 / 财务概览 /
+  财务明细 / 同业对比 / 风险提示 / 数据来源 / 未取得字段提示 / 底部动作组）的文案与数据全部保留，
+  仅调整样式与间距，无删减。
+
+**注意事项**
+
+- 章节序号按当前顺序硬编码 01–07；后续若增删章节需同步调整 `no` 值。
+- 本节仅改**原生路径** `ReportView`；HTML 路径（`artifact-html.ts`）与导出路径
+  （`report-page.ts`）未动，后两者仍是各自既有排版。
+
+### 2027-01-02 · 同业对比「名称」列补齐公司名称（原生 + 导出）
+
+**背景**
+
+- 深度研究报告的「同业对比」表格有三列数据：代码 / 名称 / 价格 / 涨跌。用户选中原生报告
+  [symbol-detail.tsx](../apps/mobile/src/symbol-detail.tsx) `ReportView` 同业表格的「名称」表头，
+  反馈该列数据**不显示**。
+- 根因：名称列直接取 `peer.name`（来自行情源的 `Quote.name`）。该字段是可选值——
+  A 股 AkShare 路径会带名称，但部分来源（Yahoo 元数据 / 陈旧缓存 / 同业抓取失败）不返回名称，
+  此时单元格落成 `—`。同时行情源给的是英文名，中文界面未做本地化。
+
+**处理**
+
+- [symbol-names.ts](../apps/mobile/src/symbol-names.ts)：新增 `localizedPeerName(peer)` 兜底助手——
+  先按当前语言查静态 `SYMBOL_NAMES`（命中即返回中文/英文名），未命中回退行情源名称，
+  都缺失才用 `—` 占位。并补齐 `PEER_GROUPS` 用到但静态表此前缺失的代码：
+  A 股 `000568`泸州老窖、`600809`山西汾酒、`601127`赛力斯、`600104`上汽集团；
+  美股 `AMD` / `INTC` / `AVGO` / `SNAP` / `PINS` / `GM` / `F` / `RIVN`。
+- [symbol-detail.tsx](../apps/mobile/src/symbol-detail.tsx) 同业表格名称列：`peer.name ?? "—"`
+  → `localizedPeerName(peer)`。
+- [report-page.ts](../apps/mobile/src/report-page.ts)（导出/打印 + 复制回 Agent 的 Markdown）：
+  两处同业名称列同样改用 `localizedPeerName(peer)`，与原生视图保持一致。
+
+**验证**
+
+- `pnpm --filter @lingwu/mobile typecheck`（`tsc --noEmit`）退出码 0；
+  `npx biome check`（三个改动文件）无修复。
+- `npx tsx --import ./tests/setup.ts --test apps/mobile/test/symbol-names.test.ts
+  apps/mobile/test/report-page.test.ts` → **15 tests / 15 pass / 0 fail**（新增 1 条
+  `localizedPeerName`：静态表命中 → 中文名、未命中 → 行情源名、都缺失 → `—`）。
+
+**注意事项**
+
+- 名称来源优先级固定为「静态表（按语言）> 行情源 `Quote.name` > `—`」，服务端 `collectPeers`
+  的数据结构未动；后续若行情源补齐名称，静态表未收录的代码仍能显示原文名称。
+- 新增静态映射时中英文都要填（见 `symbol-names.ts` 文件头维护约定），以保证中英界面一致。
+
+### 2027-01-02 · 深度研究「原生报告」视图对齐 HTML 报告的目录
+
+**背景**
+
+- 研报有两条渲染路径：**HTML 路径**（[artifact-html.ts](../apps/mobile/src/artifact-html.ts)
+  的 `renderArtifactHtml`，iframe/WebView 里整页 HTML）与**原生路径**
+  （[symbol-detail.tsx](../apps/mobile/src/symbol-detail.tsx) 的 `ReportView`，App 内 Sheet
+  里的原生 RN 视图）。
+- 前一条已把 HTML 报告的章节顺序定为「公司概览 → 相关资讯 → 估值参考 → 财务概览 →
+  同业对比 → 风险提示」，页内「本页目录」也按此顺序编号（01–06）。
+- 但原生 `ReportView` 仍是旧顺序「公司概况 → 财务概览 → 近期新闻 → 同业对比 → 估值区间 →
+  风险提示」，且用词与 HTML 报告不一致。用户选中该原生区块，要求**按本页目录的顺序显示这份报告**。
+
+**处理**
+
+- [symbol-detail.tsx](../apps/mobile/src/symbol-detail.tsx) `ReportView`：把三个 JSX 章节块
+  （`research.financials` 财务概览、`research.news` 相关资讯、`research.valuation` 估值参考）
+  重新排列，最终顺序为：**公司概览 → 相关资讯 → 估值参考 → 财务概览（含「显示全部」/
+  `StatementsView` / 未取到字段提示）→ 同业对比 → 风险提示 → 数据来源 → 底部动作组**。
+  仅搬移 JSX 块，键值表 / `visibleEntries` / `StatementsView` / `marketDirectionColor` 等逻辑原样保留。
+- [zh-Hans/research.ts](../apps/mobile/src/i18n/locales/zh-Hans/research.ts)、
+  [en/research.ts](../apps/mobile/src/i18n/locales/en/research.ts)：把三处章节标题对齐 HTML 报告用词——
+  `research.overview` 公司概况 → **公司概览**、`research.news` 近期新闻 → **相关资讯**、
+  `research.valuation` 估值区间 → **估值参考**（`financials` / `peers` / `risks` 本就一致）。
+  同一组键也用于 `labelsForReport()` 生成的导出文档标签，故导出/打印版同步统一。
+
+**验证**
+
+- `pnpm --filter @lingwu/mobile typecheck`（`tsc --noEmit`）退出码 0；
+  `npx biome check`（`symbol-detail.tsx` + 两个 i18n 文件）无修复。
+- `npx tsx --import ./tests/setup.ts --test`（`research` / `report-page` / `artifact-html`）
+  → **33 tests / 33 pass / 0 fail**（`report-page.test.ts` 用本地 label 夹具，不依赖 i18n 值）。
+
+**注意事项**
+
+- 仅调整**原生报告视图**的章节顺序与标题用词；服务端 `researchReportSchema.sections` 与落库顺序未动。
+- 导出/打印文档 [report-page.ts](../apps/mobile/src/report-page.ts) 的 `researchReportDocument` 章节
+  顺序仍以其自身结构为准（决策结论置顶 → 概览 → 财务 → … → 同业 → 估值 → … → 资讯 → 风险），
+  本次只随 i18n 用词变化，未改其排序。
+- 原生报告另含「数据来源」小节（HTML 报告并入风险提示之后同段呈现），排序保持在风险提示之后。
+
+### 2027-01-02 · 深度研究报告重排：章节顺序重设计 + 资讯卡片化 + 去空章节
+
+**背景**
+
+- 标的详情页的「深度研究」报告由 [artifact-html.ts](../apps/mobile/src/artifact-html.ts)
+  的 `renderArtifactHtml` 生成自包含 HTML，供 HtmlPreview 的 iframe / WebView 展示。
+- 此前章节顺序**直接沿用 `artifact.data` 的键顺序**（`researchReportSchema.sections`：
+  `company_overview → financials → … → risks`），与读者关心的顺序相反；
+  「相关资讯」被通用渲染压成四列宽表（链接 / 标题 / 摘要 / 时间），长摘要与内嵌 URL
+  把表格撑乱。
+- 用户选中报告 iframe，要求**重新设计内容排版**，指定顺序：公司概览 → 相关资讯 →
+  估值参考 → 财务概览 → 同业对比 → 风险提示。
+
+**处理**
+
+- [artifact-html.ts](../apps/mobile/src/artifact-html.ts)：
+  - `Section` 新增 `key`（记录字段叶子键）；`pushSection` 新增 `sourceKey` 参数，命名空间
+    展开时传 `childKey`，使 `sections-news` 展开出的章节 `key === "news"`。
+  - 新增 `RESEARCH_SECTION_ORDER` + `orderResearchSections`：**仅对 `kind === "research_report"`**
+    重排，把估值类扩展章节（内在价值 / 安全边际 / 市场情绪）并入「估值参考」组、财务类
+    （盈利质量 / 成长性）并入「财务概览」组、风险条目并入「风险提示」组；其他产物保持原序。
+  - 新增 `renderNewsList`（资讯走卡片列表，`plainLine` 去掉 Markdown 标记与内嵌 URL、
+    `-webkit-line-clamp` 截断摘要），`sectionBody` 对 `key === "news"` 走该分支。
+  - 新增 `isEmptyValue` / `hasSectionContent`：剔除空章节（`null` / 空串 / 空数组），
+    并在块级渲染里跳过空子项，消除降级数据留下的「缺失字段」空占位。
+  - `DOMAIN_LABELS` 补齐扩展章节与字段的中文标签（内在价值 / 安全边际 / 市场情绪 /
+    盈利质量 / 成长性 / 风险条目，以及 previousClose、mos_state、growth_estimate 等），
+    避免中文报告漏出 `humanize()` 生成的英文。
+  - 新增 `.news-list` / `.news-item` / `.news-title` / `.news-excerpt` 等样式。
+  - 新增 `renderMeta`（+ `META_ROW_LIMIT`）：混合对象的标量子项超过 6 个时改用键值表
+    （一行一个字段），解决「财务概览」把 14 个行情/财务字段压成一整行的问题；少于此数
+    仍并成一行元信息，保留原有的紧凑样式。
+- [research.ts](../apps/mobile/src/research.ts)：修复丢失声明的 `parseIntrinsicValue`
+  （函数头被截断导致 `tsc` 报 `TS1128`），恢复为 `function parseIntrinsicValue(value:
+  unknown): IntrinsicValue | undefined`。
+- [artifact-html.test.ts](../apps/mobile/test/artifact-html.test.ts)：新增两个回归测试——
+  ① 用**与目标顺序相反的键序**构造 6 章节，断言目录为指定六项、资讯为 `news-list`、
+  不再有 `Excerpt` 表头；② 用 12 章节（含 `null` / 空数组）构造，断言空章节被剔除、
+  扩展章节并入估值/财务分组、字段标签为中文。
+
+**验证**
+
+- `pnpm --filter @lingwu/mobile typecheck`（`tsc --noEmit`）退出码 0；
+  `npx biome check apps/mobile/src/artifact-html.ts apps/mobile/test/artifact-html.test.ts` 无修复。
+- `npx tsx --import ./tests/setup.ts --test apps/mobile/test/artifact-html.test.ts` →
+  **18 tests / 18 pass / 0 fail**。
+- 用模拟真实服务端输出（12 章节、美股降级留空）渲染 `/tmp/report-preview.html` 核对：
+  目录为「公司概览 → 相关资讯 → 估值参考 → 内在价值 → 安全边际 → 市场情绪 → 财务概览 →
+  同业对比 → 风险提示」，空章节与空占位数为 0，资讯为卡片列表，字段标签全中文。
+- 用 Chrome DevTools 打开 `file:///tmp/report-preview.html` 整页截图复核：「财务概览」已渲染为
+  一行一字段的键值表（`<dl class="kv">`，14 行），不再单行挤排。
+
+**注意事项**
+
+- 重排与去空章节**只在渲染层**生效，未改动服务端 schema 与落库顺序，避免动数据契约。
+- 空章节剔除目前仅作用于研究产物；其他产物（简报 / 财务等）仍保留原有空值占位行为。
+- 章节顺序为固定白名单，若后续研究产物新增 section key，需同步维护
+  `RESEARCH_SECTION_ORDER`，否则新键会沉到末尾。
+
+### 2027-01-02 · 标的详情「近期走势」K 线图拉高
+
+**背景**
+
+- 标的详情页「近期走势」区（行情 tab 下的 `QuoteSection`）内的 `CandleChart` 高度此前硬编码为
+  `240`，蜡烛、均线与成交量三道在同一条窄幅内挤在一起，视觉上很局促。
+- 用户选中该 K 线区块，要求**拉长图表高度**，让显示的内容不再局促。
+
+**处理**
+
+- [symbol-detail.tsx](../apps/mobile/src/symbol-detail.tsx) 中 `CandleChart` 的 `height` 由 `240`
+  调为 `340`（约第 945 行）。高度增大后，`CandleChart` 内部按比例计算的 `priceH`（价格区，约 74%）
+  与 `volH`（成交量区）同步放大，蜡烛间距、均线走势与量柱都获得更多纵向空间（见
+  [candle-chart.tsx](../apps/mobile/src/candle-chart.tsx) 第 155-157 行）。
+- 图表宽度仍由 `measureChart` 按卡片实测宽度自适应，未改动。
+
+**验证**
+
+- `pnpm --filter @lingwu/mobile typecheck`（`tsc --noEmit`）退出码 0；
+  `npx biome check apps/mobile/src/symbol-detail.tsx` 无修复。
+- 浏览器预览（`localhost:8081`，AAPL 详情页）实测：K 线 `svg` 的 `height="340"`，蜡烛 / 均线 /
+  成交量三道分布舒展，无重叠溢出。
+
+**注意事项**
+
+- 高度为硬编码常量，未接入响应式；若后续需按屏高自适应，可改为按可用高度或 `height * ratio` 计算。
+- 仅在行情 tab 的「近期走势」使用，未影响自选列表等其它复用 `CandleChart` 的位置。
+
+### 2027-01-02 · 标的详情焦点卡：重排为两行紧凑布局，压缩整卡高度
+
+**背景**
+
+- 标的详情页焦点卡（`SymbolHeroCard`）此前是「三段堆叠」：身份区（市场标签 + 代码 + 公司名，
+  公司名独占一行）、价格区（大号价格 / 涨跌徽标 / 涨跌额三行堆叠）、以及底部带 1px 分隔线的
+  整行元信息（成交量 / 数据时间 / 币种）与「从「我的观察」移除」按钮。整体偏高、信息分散。
+- 用户选中该卡片区块，要求**重新排版使元素分布更合理美观**，并**减小整卡高度**。
+
+**处理**
+
+- [symbol-detail.tsx](../apps/mobile/src/symbol-detail.tsx) `SymbolHeroCard` 重排为**两行紧凑布局**：
+  - **身份区**：代码与公司名**并排一行**（`alignItems: baseline`），省掉公司名原来独占的一行。
+  - **第 1 行**：身份区（左）+「价格 · 涨跌徽标 · 涨跌额」并排（右）。价格、涨跌、涨跌额由原来
+    的**三行堆叠**压成一行（`alignItems: baseline` + `flexWrap`），省掉独立的涨跌行；大号价格在
+    宽屏取 28px、窄屏取 32px。
+  - **第 2 行**：三项元信息（`metaGroup`）居左 + 主操作（深度研究 / 让 Agent 分析）与「从我的观察
+    移除」（`footerAction`）居右，共用一行收尾；窄屏 `stacked` 时两行各自纵向堆叠、左对齐。
+  - 外层 `Card` 内距收紧为 `padding: compact ? space.sm : space.md`、`gap: space.xs`。
+  - 加载态 / 不可用态沿用 `fallbackActions`，未受影响。
+
+**验证**
+
+- `pnpm --filter @lingwu/mobile typecheck`（`tsc --noEmit`）退出码 0；
+  `npx biome check apps/mobile/src/symbol-detail.tsx` 无修复。
+- 布局为纯前端重排，未触及数据层与接口；浏览器手工核验需经「自选列表 → 点开标的」多步交互，
+  本次未在预览中走完该路径。
+
+**注意事项**
+
+- 身份区 `maxWidth` 宽屏为 `56%`，若公司名变长仍会折行；三项元信息与右侧操作按钮同处第 2 行，
+  文案变长时靠 `flexWrap` 折行，需复检折行表现。
+- 「从我的观察移除」仍为 `footerAction` 插槽、主操作仍为 `actions` 插槽，调用方传参无需改动。
+- 该卡片与自选列表复用的 `QuoteCard` **相互独立**，本次仅改详情页焦点卡，自选列表不受影响。
+
 ### 2027-01-01 · 凭据保险库新增「用户名或邮箱（可选）」字段
 
 **背景**

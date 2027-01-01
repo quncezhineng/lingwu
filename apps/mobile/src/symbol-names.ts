@@ -39,6 +39,10 @@ const SYMBOL_NAMES: Record<string, SymbolNames> = {
   "000333": { zh: "美的集团", en: "Midea Group" },
   "000651": { zh: "格力电器", en: "Gree Electric" },
   "002594": { zh: "比亚迪", en: "BYD" },
+  "000568": { zh: "泸州老窖", en: "Luzhou Laojiao" },
+  "600809": { zh: "山西汾酒", en: "Shanxi Xinghuacun Fen Wine" },
+  "601127": { zh: "赛力斯", en: "Seres" },
+  "600104": { zh: "上汽集团", en: "SAIC Motor" },
   "601899": { zh: "紫金矿业", en: "Zijin Mining" },
   "600276": { zh: "恒瑞医药", en: "Hengrui Pharmaceuticals" },
   "601012": { zh: "隆基绿能", en: "LONGi Green Energy" },
@@ -87,6 +91,14 @@ const SYMBOL_NAMES: Record<string, SymbolNames> = {
   JD: { zh: "京东", en: "JD.com" },
   NIO: { zh: "蔚来", en: "NIO" },
   TSM: { zh: "台积电", en: "TSMC" },
+  AMD: { zh: "超威半导体", en: "AMD" },
+  INTC: { zh: "英特尔", en: "Intel" },
+  AVGO: { zh: "博通", en: "Broadcom" },
+  SNAP: { zh: "Snap", en: "Snap" },
+  PINS: { zh: "Pinterest", en: "Pinterest" },
+  GM: { zh: "通用汽车", en: "General Motors" },
+  F: { zh: "福特", en: "Ford" },
+  RIVN: { zh: "Rivian", en: "Rivian" },
   SPY: { zh: "标普500ETF", en: "SPDR S&P 500 ETF" },
   QQQ: { zh: "纳斯达克100ETF", en: "Invesco QQQ Trust" },
 };
@@ -123,4 +135,12 @@ export function localizedSymbolName(
     if (entry) return locale === "zh-Hans" ? entry.zh : entry.en;
   }
   return fallback;
+}
+
+/**
+ * 同业对比的名称列：先按当前语言查静态表（避免行情源只给英文名），
+ * 再回退行情源返回的名字，最后才用「—」占位，保证同名列出公司名而非空白。
+ */
+export function localizedPeerName(peer: { symbol: string; name?: string }): string {
+  return localizedSymbolName({ code: peer.symbol, name: peer.name ?? "" }) || "—";
 }

@@ -671,6 +671,280 @@ else:
     print(json.dumps({"PE(TTM)": row["PE(TTM)"], "市净率": row["市净率"], "总市值": row["总市值"]}, ensure_ascii=False, default=str))
 `;
 
+/**
+ * 估值历史脚本：拉取近十年 PE(TTM) 与 PB 序列（百度股市通口径）。
+ * 用于 M4 相对中位 PE/PB 估值带与 M7 情绪分位。
+ * 返回 {"records": [{date, pe_ttm, pb}, ...]}，接口失败输出空 records。
+ */
+const AKSHARE_VALUATION_HISTORY_SCRIPT = (code: string) => `
+import json
+import akshare as ak
+out = {"records": []}
+try:
+    merged = {}
+    for key, ind in (("pe_ttm", "市盈率(TTM)"), ("pb", "市净率")):
+        try:
+            df = ak.stock_zh_valuation_baidu(symbol="${code}", indicator=ind, period="近十年")
+            for _, r in df.iterrows():
+                d = str(r.get("date") or "").replace("-", "")
+                if not d or d in ("nan", "NaT"):
+                    continue
+                v = r.get("value")
+                try:
+                    v = float(v)
+                except (TypeError, ValueError):
+                    v = None
+                merged.setdefault(d, {})[key] = v
+        except Exception:
+            pass
+    out["records"] = [
+        {"date": d, "pe_ttm": v.get("pe_ttm"), "pb": v.get("pb")}
+        for d, v in sorted(merged.items())
+    ]
+except Exception:
+    pass
+print(json.dumps(out, ensure_ascii=False, default=str))
+`;
+
+/**
+ * 分红历史脚本：东财分红明细，仅保留「已实施」现金分红。
+ * 返回 {"records": [{period, cash_div_tax}, ...]}，按报告期倒序。
+ * 用于 M4 DDM 估值；接口失败输出空 records。
+ */
+const AKSHARE_DIVIDENDS_SCRIPT = (code: string) => `
+import json
+import akshare as ak
+out = {"records": []}
+try:
+    df = ak.stock_fhps_detail_em(symbol="${code}")
+    recs = []
+    for _, r in df.iterrows():
+        period = str(r.get("报告期", "") or "").replace("-", "")
+        proc = str(r.get("方案进度", "") or "")
+        per10 = r.get("现金分红-现金分红比例")
+        try:
+            per10 = float(per10)
+        except (TypeError, ValueError):
+            per10 = None
+        if not period or "实施" not in proc or per10 is None or not (per10 > 0):
+            continue
+        recs.append({"period": period, "cash_div_tax": round(per10 / 10.0, 4)})
+    recs.sort(key=lambda x: x["period"], reverse=True)
+    out["records"] = recs
+except Exception:
+    pass
+print(json.dumps(out, ensure_ascii=False, default=str))
+`;
+
+/**
+ * 10 年财务指标历史脚本：新浪 stock_financial_analysis_indicator（按日期升序）。
+ * 只保留年报口径（period 以 1231 结尾），返回 revenue/n_income 总量与每股口径，
+ * 用于 M3 正常化增速。接口失败输出空 records。
+ */
+const AKSHARE_FINANCIALS_SCRIPT = (code: string) => `
+import json
+import akshare as ak
+out = {"records": []}
+try:
+    df = ak.stock_financial_analysis_indicator(symbol="${code}")
+    recs = []
+    for _, r in df.iterrows():
+        period = str(r.get("日期", "") or "").replace("-", "")
+        # 新浪按日期升序返回，含季报/中报；只用年报（YYYY1231）做正常化增速
+        if len(period) != 8 or not period.endswith("1231"):
+            continue
+        def f(v):
+            try:
+                return float(v)
+            except (TypeError, ValueError):
+                return None
+        eps = f(r.get("摊薄每股收益(元)")) or f(r.get("加权每股收益(元)")) or f(r.get("每股收益"))
+        roe = f(r.get("净资产收益率(%)"))
+        recs.append({
+            "period": period,
+            "roe": roe,
+            "eps": eps,
+            "ocfps": f(r.get("每股经营性现金流(元)")) or f(r.get("每股经营现金流")),
+        })
+    out["records"] = recs
+except Exception:
+    pass
+print(json.dumps(out, ensure_ascii=False, default=str))
+`;
+
+/**
+ * 完整财务历史脚本：合并利润表 + 现金流量表 + 财务指标，输出 M2/M3/M5 所需全字段。
+ *
+ * 数据源（新浪，`stock_financial_report_sina` + `stock_financial_analysis_indicator`）：
+ * - 利润表：营业收入、净利润（总量，用于 M3 营收/净利同比、M2 现金流对净利）
+ * - 现金流量表：经营活动产生的现金流量净额（M2 现金流质量）
+ * - 财务指标：ROE、销售毛利率、销售净利率、资产负债率、摊薄每股收益（M2/M5/相对估值）
+ *
+ * 只保留年报口径（报告日 YYYY1231），按报告日升序。返回 {"records": [{period, revenue,
+ * n_income, n_cashflow_act, roe, gross_margin, net_margin, debt_to_assets, eps}, ...]}。
+ * 任一子接口失败都整体降级输出空 records（不臆造部分数据）。
+ */
+const AKSHARE_FINANCIALS_FULL_SCRIPT = (code: string) => `
+import json
+import akshare as ak
+out = {"records": []}
+
+def tof(v):
+    try:
+        if v is None:
+            return None
+        f = float(v)
+        return f if f == f else None  # NaN -> None
+    except (TypeError, ValueError):
+        return None
+
+def period8(rep_date):
+    s = str(rep_date or "")
+    s = s.replace("-", "").strip()
+    return s if len(s) == 8 and s.endswith("1231") else None
+
+try:
+    prefix = "sh" if "${code}".startswith("6") else "sz"
+    # 利润表：营业收入 / 净利润 / 营业成本（毛利率由 (营收-营业成本)/营收 计算）
+    income = {}
+    try:
+        di = ak.stock_financial_report_sina(stock=prefix + "${code}", symbol="利润表")
+        for _, r in di.iterrows():
+            p = period8(r.get("报告日"))
+            if p is None:
+                continue
+            rev = tof(r.get("营业收入"))
+            cost = tof(r.get("营业成本"))
+            gm = None
+            if rev is not None and cost is not None and rev > 0:
+                gm = round((rev - cost) / rev * 100, 4)
+            income[p] = {
+                "revenue": rev,
+                "n_income": tof(r.get("净利润")),
+                "gross_margin": gm,
+            }
+    except Exception:
+        pass
+    # 现金流量表：经营活动产生的现金流量净额
+    cashflow = {}
+    try:
+        dc = ak.stock_financial_report_sina(stock=prefix + "${code}", symbol="现金流量表")
+        for _, r in dc.iterrows():
+            p = period8(r.get("报告日"))
+            if p is None:
+                continue
+            cashflow[p] = tof(r.get("经营活动产生的现金流量净额"))
+    except Exception:
+        pass
+    # 财务指标：ROE / 毛利率 / 净利率 / 资产负债率 / EPS
+    ind = {}
+    try:
+        df = ak.stock_financial_analysis_indicator(symbol="${code}")
+        for _, r in df.iterrows():
+            p = period8(r.get("日期"))
+            if p is None:
+                continue
+            eps = tof(r.get("摊薄每股收益(元)")) or tof(r.get("加权每股收益(元)")) or tof(r.get("每股收益"))
+            ind[p] = {
+                "roe": tof(r.get("净资产收益率(%)")),
+                "net_margin": tof(r.get("销售净利率(%)")),
+                "debt_to_assets": tof(r.get("资产负债率(%)")),
+                "eps": eps,
+            }
+    except Exception:
+        pass
+    # 合并：以利润表 + 财务指标的年报期为并集，按报告日升序
+    periods = sorted(set(income) | set(ind))
+    recs = []
+    for p in periods:
+        rec = {"period": p}
+        inc = income.get(p) or {}
+        di = ind.get(p) or {}
+        rec["revenue"] = inc.get("revenue")
+        rec["n_income"] = inc.get("n_income")
+        rec["n_cashflow_act"] = cashflow.get(p)
+        rec["roe"] = di.get("roe")
+        rec["gross_margin"] = inc.get("gross_margin")
+        rec["net_margin"] = di.get("net_margin")
+        rec["debt_to_assets"] = di.get("debt_to_assets")
+        rec["eps"] = di.get("eps")
+        recs.append(rec)
+    out["records"] = recs
+except Exception:
+    pass
+print(json.dumps(out, ensure_ascii=False, default=str))
+`;
+
+/**
+ * 治理事件脚本：股权质押比例 + 前十大股东集中度（东财，best-effort）。
+ * 返回 {"records": [{kind, date, ratio, description}, ...]}；任一接口失败只缺对应项，
+ * 全部失败输出空 records（中性计，不臆测）。
+ */
+const AKSHARE_GOVERNANCE_SCRIPT = (code: string) => `
+import json
+import datetime
+import akshare as ak
+out = {"records": []}
+recs = []
+# 股权质押比例：接口只接受 date（YYYYMMDD，需有效交易日），返回全市场，按股票代码过滤。
+# 从近 10 个交易日里从后往前尝试，取第一个能取到数据的交易日。
+try:
+    for offset in range(10):
+        d = (datetime.datetime.now() - datetime.timedelta(days=offset)).strftime("%Y%m%d")
+        try:
+            df = ak.stock_gpzy_pledge_ratio_em(date=d)
+        except Exception:
+            continue
+        if df is None or df.empty or "股票代码" not in df.columns:
+            continue
+        hit = df[df["股票代码"].astype(str).str.zfill(6) == "${code}"]
+        if hit.empty:
+            continue
+        row = hit.iloc[-1]
+        ratio = None
+        try:
+            ratio = float(str(row.get("质押比例") or "").replace("%", "")) / 100.0
+        except (TypeError, ValueError):
+            pass
+        if ratio is not None and ratio > 0:
+            recs.append({
+                "kind": "pledges",
+                "date": d,
+                "ratio": ratio,
+                "description": "股权质押比例 %.0f%%" % (ratio * 100),
+            })
+        break
+except Exception:
+    pass
+# 前十大股东集中度：symbol 需带交易所前缀（sh/sz），返回最近一期十大股东。
+try:
+    prefix = "sh" if "${code}".startswith("6") else "sz"
+    df10 = ak.stock_gdfx_top_10_em(symbol=prefix + "${code}")
+    if df10 is not None and not df10.empty:
+        ratio_col = next((c for c in ("占总股本持股比例", "占总股本比例", "持股比例", "占总股本比例(%)") if c in df10.columns), None)
+        if ratio_col is not None:
+            ratios = []
+            for _, r in df10.iterrows():
+                try:
+                    v = float(r.get(ratio_col))
+                except (TypeError, ValueError):
+                    continue
+                # 东财该列整列都是「百分数」形式（如 54.0、7.63、0.86），统一除以 100 归一为小数。
+                ratios.append(v / 100.0)
+            if ratios:
+                top10 = round(sum(ratios[:10]), 4)
+                recs.append({
+                    "kind": "control",
+                    "date": datetime.datetime.now().strftime("%Y%m%d"),
+                    "ratio": top10,
+                    "description": "前十大股东合计持股 %.0f%%" % (top10 * 100),
+                })
+except Exception:
+    pass
+out["records"] = recs
+print(json.dumps(out, ensure_ascii=False, default=str))
+`;
+
 const defaultPythonRunner: PythonRunner = (script, timeoutMs) =>
   new Promise((resolve, reject) => {
     execFile(
@@ -858,6 +1132,198 @@ export class AkshareProvider implements MarketDataProvider {
   async getHistory(): Promise<HistoryBar[]> {
     throw new MarketDataError("unsupported", "AKShare history is not implemented");
   }
+
+  /**
+   * 近十年 PE(TTM) / PB 估值历史序列（升序），供相对估值与情绪分位使用。
+   * 任何失败返回空数组（降级，不阻断）。
+   */
+  async getValuationHistory(symbol: string): Promise<ValuationPoint[]> {
+    const code = AkshareProvider.bareCode(symbol);
+    if (!CODE_PATTERN.test(code)) return [];
+    try {
+      const stdout = await this.pythonRunner(
+        AKSHARE_VALUATION_HISTORY_SCRIPT(code),
+        this.timeoutMs,
+      );
+      const parsed = JSON.parse(stdout) as { records?: unknown };
+      if (!Array.isArray(parsed.records)) return [];
+      const points: ValuationPoint[] = [];
+      for (const item of parsed.records) {
+        const row = item as Record<string, unknown>;
+        const date = typeof row.date === "string" ? row.date : "";
+        const num = (v: unknown) => {
+          const n = Number(v);
+          return Number.isFinite(n) && n > 0 ? n : undefined;
+        };
+        if (!date) continue;
+        points.push({
+          date,
+          pe_ttm: num(row.pe_ttm),
+          pb: num(row.pb),
+        });
+      }
+      return points;
+    } catch {
+      return [];
+    }
+  }
+
+  /** 分红历史（已实施现金分红，按报告期倒序），供 DDM 估值使用。任何失败返回空数组。 */
+  async getDividends(symbol: string): Promise<DividendRecord[]> {
+    const code = AkshareProvider.bareCode(symbol);
+    if (!CODE_PATTERN.test(code)) return [];
+    try {
+      const stdout = await this.pythonRunner(AKSHARE_DIVIDENDS_SCRIPT(code), this.timeoutMs);
+      const parsed = JSON.parse(stdout) as { records?: unknown };
+      if (!Array.isArray(parsed.records)) return [];
+      const records: DividendRecord[] = [];
+      for (const item of parsed.records) {
+        const row = item as Record<string, unknown>;
+        const period = typeof row.period === "string" ? row.period : "";
+        const cash = Number(row.cash_div_tax);
+        if (!period || !Number.isFinite(cash) || cash <= 0) continue;
+        records.push({ period, cash_div_tax: cash });
+      }
+      return records;
+    } catch {
+      return [];
+    }
+  }
+
+  /** 10 年财务指标历史（年报口径，升序），供 M3 正常化增速。任何失败返回空数组。 */
+  async getFinancialHistory(symbol: string): Promise<FinancialHistoryPoint[]> {
+    const code = AkshareProvider.bareCode(symbol);
+    if (!CODE_PATTERN.test(code)) return [];
+    try {
+      const stdout = await this.pythonRunner(AKSHARE_FINANCIALS_SCRIPT(code), this.timeoutMs);
+      const parsed = JSON.parse(stdout) as { records?: unknown };
+      if (!Array.isArray(parsed.records)) return [];
+      const points: FinancialHistoryPoint[] = [];
+      for (const item of parsed.records) {
+        const row = item as Record<string, unknown>;
+        const period = typeof row.period === "string" ? row.period : "";
+        if (!period) continue;
+        const num = (v: unknown) => {
+          const n = Number(v);
+          return Number.isFinite(n) ? n : undefined;
+        };
+        points.push({ period, roe: num(row.roe), eps: num(row.eps), ocfps: num(row.ocfps) });
+      }
+      return points;
+    } catch {
+      return [];
+    }
+  }
+
+  /**
+   * 完整财务历史（年报口径，升序），供 M2 财务质量 / M3 成长性 / M5 护城河使用。
+   * 任何失败返回空数组（降级，不阻断）。
+   */
+  async getFinancialStatements(symbol: string): Promise<FinancialStatementPoint[]> {
+    const code = AkshareProvider.bareCode(symbol);
+    if (!CODE_PATTERN.test(code)) return [];
+    try {
+      const stdout = await this.pythonRunner(AKSHARE_FINANCIALS_FULL_SCRIPT(code), this.timeoutMs);
+      const parsed = JSON.parse(stdout) as { records?: unknown };
+      if (!Array.isArray(parsed.records)) return [];
+      const points: FinancialStatementPoint[] = [];
+      for (const item of parsed.records) {
+        const row = item as Record<string, unknown>;
+        const period = typeof row.period === "string" ? row.period : "";
+        if (!period) continue;
+        const num = (v: unknown) => {
+          const n = Number(v);
+          return Number.isFinite(n) ? n : undefined;
+        };
+        points.push({
+          period,
+          revenue: num(row.revenue),
+          n_income: num(row.n_income),
+          n_cashflow_act: num(row.n_cashflow_act),
+          roe: num(row.roe),
+          gross_margin: num(row.gross_margin),
+          net_margin: num(row.net_margin),
+          debt_to_assets: num(row.debt_to_assets),
+          eps: num(row.eps),
+        });
+      }
+      return points;
+    } catch {
+      return [];
+    }
+  }
+
+  /** 治理事件（股权质押 / 前十大股东集中度），供 M6 治理分析。任何失败返回空数组。 */
+  async getGovernanceEvents(symbol: string): Promise<GovernanceEvent[]> {
+    const code = AkshareProvider.bareCode(symbol);
+    if (!CODE_PATTERN.test(code)) return [];
+    try {
+      const stdout = await this.pythonRunner(AKSHARE_GOVERNANCE_SCRIPT(code), this.timeoutMs);
+      const parsed = JSON.parse(stdout) as { records?: unknown };
+      if (!Array.isArray(parsed.records)) return [];
+      const records: GovernanceEvent[] = [];
+      for (const item of parsed.records) {
+        const row = item as Record<string, unknown>;
+        const kind = typeof row.kind === "string" ? row.kind : "";
+        const ratio = Number(row.ratio);
+        records.push({
+          kind,
+          date: typeof row.date === "string" ? row.date : "",
+          ratio: Number.isFinite(ratio) ? ratio : undefined,
+          description: typeof row.description === "string" ? row.description : "",
+        });
+      }
+      return records;
+    } catch {
+      return [];
+    }
+  }
+}
+
+/** 单点估值历史：PE(TTM) 与 PB。 */
+export interface ValuationPoint {
+  date: string;
+  pe_ttm?: number;
+  pb?: number;
+}
+
+/** 单条已实施现金分红（每股，元）。 */
+export interface DividendRecord {
+  period: string;
+  cash_div_tax: number;
+}
+
+/** 单期财务指标历史（年报口径，升序）。 */
+export interface FinancialHistoryPoint {
+  period: string;
+  roe?: number;
+  eps?: number;
+  ocfps?: number;
+}
+
+/**
+ * 单期完整财务记录（年报口径，升序）。字段口径与 finance-db 的 FinancialRecord 对齐，
+ * 由 AkShare 利润表 + 现金流量表 + 财务指标合并而成，用于点亮 M2/M3/M5。
+ * 单位：revenue/n_income/n_cashflow_act 为元；roe/gross_margin/net_margin/debt_to_assets 为百分数（如 15.2 表示 15.2%）。
+ */
+export interface FinancialStatementPoint {
+  period: string;
+  revenue?: number;
+  n_income?: number;
+  n_cashflow_act?: number;
+  roe?: number;
+  gross_margin?: number;
+  net_margin?: number;
+  debt_to_assets?: number;
+  eps?: number;
+}
+
+/** 单条治理事件（股权质押 / 前十大股东集中度）。 */
+export interface GovernanceEvent {
+  kind: string;
+  date: string;
+  ratio?: number;
+  description: string;
 }
 
 interface CacheEntry {
@@ -1374,6 +1840,84 @@ export class MarketDataService {
         ? error
         : new MarketDataError("network", `Unable to load history for ${symbol}`);
     }
+  }
+
+  /**
+   * 近十年 PE(TTM)/PB 估值历史序列（升序）。
+   * 仅 A 股的 AkShare 源能提供；其他市场或源缺失时返回空数组（降级，不阻断）。
+   */
+  async getValuationHistory(symbol: string): Promise<ValuationPoint[]> {
+    if (this.akshare instanceof AkshareProvider) {
+      try {
+        return await this.akshare.getValuationHistory(symbol);
+      } catch (error) {
+        this.report(
+          { phase: "getValuationHistory", provider: "akshare", kind: "provider_error", symbol },
+          error,
+        );
+      }
+    }
+    return [];
+  }
+
+  /** 分红历史（已实施现金分红，报告期倒序）。仅 A 股 AkShare 源能提供，否则空数组。 */
+  async getDividends(symbol: string): Promise<DividendRecord[]> {
+    if (this.akshare instanceof AkshareProvider) {
+      try {
+        return await this.akshare.getDividends(symbol);
+      } catch (error) {
+        this.report(
+          { phase: "getDividends", provider: "akshare", kind: "provider_error", symbol },
+          error,
+        );
+      }
+    }
+    return [];
+  }
+
+  /** 10 年财务指标历史（年报口径，升序）。仅 A 股 AkShare 源能提供，否则空数组。 */
+  async getFinancialHistory(symbol: string): Promise<FinancialHistoryPoint[]> {
+    if (this.akshare instanceof AkshareProvider) {
+      try {
+        return await this.akshare.getFinancialHistory(symbol);
+      } catch (error) {
+        this.report(
+          { phase: "getFinancialHistory", provider: "akshare", kind: "provider_error", symbol },
+          error,
+        );
+      }
+    }
+    return [];
+  }
+
+  /** 完整财务历史（年报口径，升序），供 M2/M3/M5。仅 A 股 AkShare 源能提供，否则空数组。 */
+  async getFinancialStatements(symbol: string): Promise<FinancialStatementPoint[]> {
+    if (this.akshare instanceof AkshareProvider) {
+      try {
+        return await this.akshare.getFinancialStatements(symbol);
+      } catch (error) {
+        this.report(
+          { phase: "getFinancialStatements", provider: "akshare", kind: "provider_error", symbol },
+          error,
+        );
+      }
+    }
+    return [];
+  }
+
+  /** 治理事件（股权质押 / 前十大股东集中度）。仅 A 股 AkShare 源能提供，否则空数组。 */
+  async getGovernanceEvents(symbol: string): Promise<GovernanceEvent[]> {
+    if (this.akshare instanceof AkshareProvider) {
+      try {
+        return await this.akshare.getGovernanceEvents(symbol);
+      } catch (error) {
+        this.report(
+          { phase: "getGovernanceEvents", provider: "akshare", kind: "provider_error", symbol },
+          error,
+        );
+      }
+    }
+    return [];
   }
 
   /**

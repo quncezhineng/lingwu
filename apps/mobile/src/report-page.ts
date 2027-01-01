@@ -34,6 +34,7 @@ import {
 } from "./financial-statements.ts";
 import { activeLocaleTag, formatTemplate } from "./i18n/translate.ts";
 import type { ResearchReport } from "./research.ts";
+import { localizedPeerName } from "./symbol-names.ts";
 
 export interface ReportLabels {
   disclaimer: string;
@@ -104,6 +105,32 @@ export interface ReportLabels {
   statementsAsOf?: string;
   /** 「本次未取到的字段」的补充说明；缺省时不渲染这行。 */
   unavailableHint?: string;
+
+  /* —— 移植 EconSwarm 新增分析章节的标题 —— */
+  /** 商业模式认知章节标题（M1）。 */
+  businessModel?: string;
+  /** 财务质量章节标题。 */
+  financialQuality?: string;
+  /** 护城河章节标题（M5）。 */
+  moat?: string;
+  /** 成长性章节标题。 */
+  growth?: string;
+  /** 正常化增速章节标题（M3 长期 CAGR）。 */
+  normalizedGrowth?: string;
+  /** 治理章节标题（M6）。 */
+  governance?: string;
+  /** 内在价值估算章节标题（M4）。 */
+  intrinsicValue?: string;
+  /** 市场情绪分位章节标题（M7）。 */
+  marketSentiment?: string;
+  /** 安全边际章节标题。 */
+  safetyMargin?: string;
+  /** 决策结论章节标题（M10）。 */
+  decision?: string;
+  /** 监控规则章节标题（M11）。 */
+  monitor?: string;
+  /** 结构化风险清单章节标题。 */
+  riskItems?: string;
 }
 
 /**
@@ -465,7 +492,7 @@ function reportMarkdown(report: ResearchReport, labels: ReportLabels, stamp: str
       const change =
         peer.changePercent === undefined ? (peer.error ?? "—") : signedPercent(peer.changePercent);
       lines.push(
-        `| ${peer.symbol} | ${peer.name ?? "—"} | ${formatNumber(peer.price)} | ${change} |`,
+        `| ${peer.symbol} | ${localizedPeerName(peer)} | ${formatNumber(peer.price)} | ${change} |`,
       );
     }
   }
@@ -579,8 +606,62 @@ ${report.id ? metaItem(icons.hash, report.id) : ""}
   }
 
   /* —— 章节 —— */
-  const toc: { id: string; label: string }[] = [{ id: "overview", label: labels.overview }];
-  const sections: string[] = [
+  const toc: { id: string; label: string }[] = [];
+  const sections: string[] = [];
+
+  // —— 决策结论（M10 移植）：报告收口，放在最前面 ——
+  if (report.decision && labels.decision && !report.decision.degraded) {
+    const d = report.decision;
+    toc.push({ id: "decision", label: labels.decision });
+    const dimRows = Object.entries(d.dimensions)
+      .map(([k, v]) => {
+        const label =
+          k === "business_quality"
+            ? "生意质地/财务"
+            : k === "growth_prosperity"
+              ? "成长景气"
+              : k === "valuation_margin"
+                ? "估值安全边际"
+                : k === "governance_risk"
+                  ? "治理"
+                  : k;
+        return { label, value: `${v} / 100` };
+      })
+      .filter((r) => r.value !== " / 100");
+    const tone =
+      d.blocked_by_veto || d.decision_code === "avoid"
+        ? "danger"
+        : d.decision_code === "buy"
+          ? "success"
+          : "info";
+    sections.push(
+      callout({
+        id: "decision",
+        title: labels.decision,
+        tone,
+        icon: d.decision_code === "buy" ? "check" : d.blocked_by_veto ? "warning" : "info",
+        body: [
+          `<div class="table-wrap"><table class="kv"><tbody>`,
+          `<tr><th scope="row">结论</th><td class="num">${escapeHtml(d.conclusion)}</td></tr>`,
+          `<tr><th scope="row">综合评分</th><td class="num">${d.total} / 100</td></tr>`,
+          `<tr><th scope="row">建议仓位</th><td class="num">${(d.position * 100).toFixed(0)}%</td></tr>`,
+          ...dimRows.map(
+            (r) =>
+              `<tr><th scope="row">${escapeHtml(r.label)}</th><td class="num">${escapeHtml(
+                r.value,
+              )}</td></tr>`,
+          ),
+          `</tbody></table></div>`,
+          ...d.reasons.map((r) => `<p>${escapeHtml(r)}</p>`),
+        ]
+          .filter(Boolean)
+          .join(""),
+      }),
+    );
+  }
+
+  toc.push({ id: "overview", label: labels.overview });
+  sections.push(
     card({
       id: "overview",
       title: labels.overview,
@@ -588,7 +669,46 @@ ${report.id ? metaItem(icons.hash, report.id) : ""}
         ? `<p>${escapeHtml(report.companyOverview)}</p>`
         : `<div class="empty">—</div>`,
     }),
-  ];
+  );
+
+  // —— 监控规则（M11 移植）：持有期操作指引，紧跟决策结论之后 ——
+  if (report.monitor && labels.monitor && report.monitor.rules.length) {
+    const m = report.monitor;
+    toc.push({ id: "monitor", label: labels.monitor });
+    const ruleLabel: Record<string, string> = {
+      price_buy: "买入参考",
+      price_sell: "卖出触发",
+      valuation_sell: "估值卖出",
+      mos_watch: "安全边际",
+      sentiment_watch: "情绪观察",
+      prosperity_watch: "景气观察",
+      fundamental_watch: "财务信号",
+      risk_watch: "风险监控",
+      decision_watch: "决策跟踪",
+    };
+    const body = [
+      `<p>${escapeHtml(m.summary)}（覆盖评分 ${m.score}）</p>`,
+      `<ul class="list">${m.rules
+        .map((r) => {
+          const label = ruleLabel[r.rule_type] ?? r.rule_type;
+          const sevTag =
+            r.severity === "critical" ? "严重" : r.severity === "warn" ? "关注" : "提示";
+          return `<li><strong>${escapeHtml(label)}</strong>${sevTag ? ` ${badge(sevTag)}` : ""}<br>${escapeHtml(
+            r.message,
+          )}</li>`;
+        })
+        .join("")}</ul>`,
+    ].join("");
+    sections.push(
+      callout({
+        id: "monitor",
+        title: labels.monitor,
+        tone: "neutral",
+        icon: "info",
+        body,
+      }),
+    );
+  }
 
   const financials = financialRows(report, labels);
   const statements = statementsView(report, labels, locale);
@@ -624,6 +744,221 @@ ${report.id ? metaItem(icons.hash, report.id) : ""}
     );
   }
 
+  // —— 商业模式认知（M1 移植） ——
+  if (report.businessModel && labels.businessModel) {
+    const bm = report.businessModel;
+    toc.push({ id: "business-model", label: labels.businessModel });
+    const rows: { label: string; value: string }[] = [
+      { label: "生意类型", value: bm.label },
+      { label: "可理解性", value: bm.understandability },
+    ];
+    sections.push(
+      card({
+        id: "business-model",
+        title: labels.businessModel,
+        badge: bm.business_type,
+        body: [
+          bm.one_liner ? `<p>${escapeHtml(bm.one_liner)}</p>` : "",
+          `<div class="table-wrap"><table class="kv"><tbody>${rows
+            .map(
+              (r) =>
+                `<tr><th scope="row">${escapeHtml(r.label)}</th><td class="num">${escapeHtml(
+                  r.value,
+                )}</td></tr>`,
+            )
+            .join("")}</tbody></table></div>`,
+          ...bm.evidence.map((e) => `<p>${escapeHtml(e)}</p>`),
+        ]
+          .filter(Boolean)
+          .join(""),
+      }),
+    );
+  }
+
+  // —— 护城河财务代理评级（M5 移植） ——
+  if (report.moat && labels.moat) {
+    const mo = report.moat;
+    toc.push({ id: "moat", label: labels.moat });
+    const rows: { label: string; value: string }[] = [];
+    rows.push({ label: "宽度评级", value: mo.width_label });
+    rows.push({ label: "代理评分", value: `${mo.score} / 100` });
+    const signals = mo.signals.length
+      ? `<ul class="list">${mo.signals.map((s) => `<li>${escapeHtml(s)}</li>`).join("")}</ul>`
+      : "";
+    const sources = mo.sources.length
+      ? `<ul class="list">${mo.sources.map((s) => `<li>${escapeHtml(s)}</li>`).join("")}</ul>`
+      : "";
+    sections.push(
+      card({
+        id: "moat",
+        title: labels.moat,
+        badge: mo.width_label,
+        body: [
+          `<div class="table-wrap"><table class="kv"><tbody>${rows
+            .map(
+              (r) =>
+                `<tr><th scope="row">${escapeHtml(r.label)}</th><td class="num">${escapeHtml(
+                  r.value,
+                )}</td></tr>`,
+            )
+            .join("")}</tbody></table></div>`,
+          signals,
+          sources,
+          mo.summary ? `<p>${escapeHtml(mo.summary)}</p>` : "",
+        ]
+          .filter(Boolean)
+          .join(""),
+      }),
+    );
+  }
+
+  // —— 财务质量（M2 移植） ——
+  if (report.financialQuality && labels.financialQuality) {
+    const q = report.financialQuality;
+    toc.push({ id: "quality", label: labels.financialQuality });
+    const rows: { label: string; value: string }[] = [];
+    if (q.quality_score !== null)
+      rows.push({ label: "综合评分", value: `${q.quality_score} / 100` });
+    if (q.roe_latest !== null) rows.push({ label: "ROE", value: `${q.roe_latest}%` });
+    if (q.net_margin !== null) rows.push({ label: "净利率", value: `${q.net_margin}%` });
+    if (q.gross_margin !== null) rows.push({ label: "毛利率", value: `${q.gross_margin}%` });
+    if (q.debt_to_assets !== null)
+      rows.push({ label: "资产负债率", value: `${q.debt_to_assets}%` });
+    if (q.ocf_to_np !== null) rows.push({ label: "经营现金流/净利", value: `${q.ocf_to_np}` });
+    const signals = q.signals.length
+      ? `<ul class="list">${q.signals.map((s) => `<li>${escapeHtml(s.label)}</li>`).join("")}</ul>`
+      : "";
+    sections.push(
+      card({
+        id: "quality",
+        title: labels.financialQuality,
+        badge: q.tier,
+        body: [
+          rows.length
+            ? `<div class="table-wrap"><table class="kv"><tbody>${rows
+                .map(
+                  (r) =>
+                    `<tr><th scope="row">${escapeHtml(r.label)}</th><td class="num">${escapeHtml(
+                      r.value,
+                    )}</td></tr>`,
+                )
+                .join("")}</tbody></table></div>`
+            : "",
+          q.summary ? `<p>${escapeHtml(q.summary)}</p>` : "",
+          signals,
+        ]
+          .filter(Boolean)
+          .join(""),
+      }),
+    );
+  }
+
+  // —— 成长性（M3 移植） ——
+  if (report.growth && labels.growth) {
+    const g = report.growth;
+    toc.push({ id: "growth", label: labels.growth });
+    const rows: { label: string; value: string }[] = [];
+    if (g.growth_estimate !== null)
+      rows.push({ label: "营收同比", value: `${g.growth_estimate.toFixed(1)}%` });
+    if (g.profit_growth !== null)
+      rows.push({ label: "净利同比", value: `${g.profit_growth.toFixed(1)}%` });
+    sections.push(
+      card({
+        id: "growth",
+        title: labels.growth,
+        body: [
+          rows.length
+            ? `<div class="table-wrap"><table class="kv"><tbody>${rows
+                .map(
+                  (r) =>
+                    `<tr><th scope="row">${escapeHtml(r.label)}</th><td class="num">${escapeHtml(
+                      r.value,
+                    )}</td></tr>`,
+                )
+                .join("")}</tbody></table></div>`
+            : "",
+          g.summary ? `<p>${escapeHtml(g.summary)}</p>` : "",
+        ]
+          .filter(Boolean)
+          .join(""),
+      }),
+    );
+  }
+
+  if (report.normalizedGrowth && labels.normalizedGrowth) {
+    const ng = report.normalizedGrowth;
+    toc.push({ id: "normalized-growth", label: labels.normalizedGrowth });
+    const rows: { label: string; value: string }[] = [];
+    if (ng.eps_cagr !== null)
+      rows.push({ label: "每股收益 CAGR", value: `${ng.eps_cagr.toFixed(1)}%` });
+    if (ng.avg_roe !== null)
+      rows.push({ label: "长期 ROE 均值", value: `${ng.avg_roe.toFixed(1)}%` });
+    if (ng.periods > 0) rows.push({ label: "年报期数", value: `${ng.periods}` });
+    sections.push(
+      card({
+        id: "normalized-growth",
+        title: labels.normalizedGrowth,
+        body: [
+          rows.length
+            ? `<div class="table-wrap"><table class="kv"><tbody>${rows
+                .map(
+                  (r) =>
+                    `<tr><th scope="row">${escapeHtml(r.label)}</th><td class="num">${escapeHtml(
+                      r.value,
+                    )}</td></tr>`,
+                )
+                .join("")}</tbody></table></div>`
+            : "",
+          ng.summary ? `<p>${escapeHtml(ng.summary)}</p>` : "",
+        ]
+          .filter(Boolean)
+          .join(""),
+      }),
+    );
+  }
+
+  if (report.governance && labels.governance) {
+    const gov = report.governance;
+    toc.push({ id: "governance", label: labels.governance });
+    const levelLabel =
+      gov.level === "high"
+        ? "高"
+        : gov.level === "medium"
+          ? "中"
+          : gov.level === "low"
+            ? "低"
+            : "未知";
+    const rows: { label: string; value: string }[] = [];
+    if (gov.pledge_ratio !== null)
+      rows.push({ label: "股权质押比例", value: `${(gov.pledge_ratio * 100).toFixed(1)}%` });
+    if (gov.top10_ratio !== null)
+      rows.push({ label: "前十大股东持股", value: `${(gov.top10_ratio * 100).toFixed(1)}%` });
+    rows.push({ label: "治理风险等级", value: levelLabel });
+    sections.push(
+      callout({
+        id: "governance",
+        title: labels.governance,
+        tone: gov.level === "high" ? "warning" : "neutral",
+        icon: "info",
+        body: [
+          rows.length
+            ? `<div class="table-wrap"><table class="kv"><tbody>${rows
+                .map(
+                  (r) =>
+                    `<tr><th scope="row">${escapeHtml(r.label)}</th><td class="num">${escapeHtml(
+                      r.value,
+                    )}</td></tr>`,
+                )
+                .join("")}</tbody></table></div>`
+            : "",
+          gov.summary ? `<p>${escapeHtml(gov.summary)}</p>` : "",
+        ]
+          .filter(Boolean)
+          .join(""),
+      }),
+    );
+  }
+
   toc.push({ id: "peers", label: labels.peers });
   sections.push(
     card({
@@ -646,7 +981,7 @@ ${report.id ? metaItem(icons.hash, report.id) : ""}
                 )}</span>`;
           return [
             `<span class="mono strong">${escapeHtml(peer.symbol)}</span>`,
-            escapeHtml(peer.name ?? "—"),
+            escapeHtml(localizedPeerName(peer)),
             formatNumber(peer.price),
             change,
           ];
@@ -705,6 +1040,82 @@ ${report.id ? metaItem(icons.hash, report.id) : ""}
     );
   }
 
+  // —— 内在价值估算（M4 移植） ——
+  if (report.intrinsicValue && labels.intrinsicValue) {
+    const iv = report.intrinsicValue;
+    toc.push({ id: "intrinsic", label: labels.intrinsicValue });
+    const rows: { label: string; value: string }[] = [];
+    if (iv.dcf !== null) rows.push({ label: "DCF", value: formatNumber(iv.dcf) });
+    if (iv.graham_number !== null)
+      rows.push({ label: "格雷厄姆数", value: formatNumber(iv.graham_number) });
+    if (iv.relative_median_pe !== null)
+      rows.push({ label: "相对中位 PE", value: formatNumber(iv.relative_median_pe) });
+    if (iv.pb_band !== null) rows.push({ label: "PB 带", value: formatNumber(iv.pb_band) });
+    if (iv.ddm !== null) rows.push({ label: "DDM", value: formatNumber(iv.ddm) });
+    const fair = iv.fair_value;
+    sections.push(
+      card({
+        id: "intrinsic",
+        title: labels.intrinsicValue,
+        body: [
+          fair
+            ? propGrid([
+                { label: labels.low, value: escapeHtml(formatNumber(fair.low)) },
+                { label: labels.mid, value: escapeHtml(formatNumber(fair.mid)) },
+                { label: labels.high, value: escapeHtml(formatNumber(fair.high)) },
+              ])
+            : "",
+          rows.length
+            ? `<div class="table-wrap"><table class="kv"><tbody>${rows
+                .map(
+                  (r) =>
+                    `<tr><th scope="row">${escapeHtml(r.label)}</th><td class="num">${escapeHtml(
+                      r.value,
+                    )}</td></tr>`,
+                )
+                .join("")}</tbody></table></div>`
+            : "",
+          iv.note ? `<p>${escapeHtml(iv.note)}</p>` : "",
+        ]
+          .filter(Boolean)
+          .join(""),
+      }),
+    );
+  }
+
+  // —— 市场情绪分位（M7 移植） ——
+  if (report.marketSentiment && labels.marketSentiment) {
+    const ms = report.marketSentiment;
+    toc.push({ id: "sentiment", label: labels.marketSentiment });
+    const rows: { label: string; value: string }[] = [];
+    if (ms.pe_percentile !== null) rows.push({ label: "PE 分位", value: `${ms.pe_percentile}%` });
+    if (ms.pb_percentile !== null) rows.push({ label: "PB 分位", value: `${ms.pb_percentile}%` });
+    if (ms.pe_median !== null) rows.push({ label: "PE 中位", value: formatNumber(ms.pe_median) });
+    if (ms.pb_median !== null) rows.push({ label: "PB 中位", value: formatNumber(ms.pb_median) });
+    sections.push(
+      card({
+        id: "sentiment",
+        title: labels.marketSentiment,
+        badge: ms.state,
+        body: [
+          rows.length
+            ? `<div class="table-wrap"><table class="kv"><tbody>${rows
+                .map(
+                  (r) =>
+                    `<tr><th scope="row">${escapeHtml(r.label)}</th><td class="num">${escapeHtml(
+                      r.value,
+                    )}</td></tr>`,
+                )
+                .join("")}</tbody></table></div>`
+            : "",
+          ms.note ? `<p>${escapeHtml(ms.note)}</p>` : "",
+        ]
+          .filter(Boolean)
+          .join(""),
+      }),
+    );
+  }
+
   toc.push({ id: "news", label: labels.news });
   sections.push(
     card({
@@ -724,6 +1135,38 @@ ${report.id ? metaItem(icons.hash, report.id) : ""}
     }),
   );
 
+  // —— 安全边际（M8 移植） ——
+  if (report.safetyMargin && labels.safetyMargin) {
+    const m = report.safetyMargin;
+    toc.push({ id: "safety-margin", label: labels.safetyMargin });
+    const rows: { label: string; value: string }[] = [];
+    if (m.buy_zone !== null) rows.push({ label: "买点参考", value: formatNumber(m.buy_zone) });
+    if (m.sell_zone !== null) rows.push({ label: "卖点参考", value: formatNumber(m.sell_zone) });
+    if (m.discount !== null) rows.push({ label: "安全边际折扣", value: `${m.discount}%` });
+    sections.push(
+      card({
+        id: "safety-margin",
+        title: labels.safetyMargin,
+        badge: m.mos_state,
+        body: [
+          rows.length
+            ? `<div class="table-wrap"><table class="kv"><tbody>${rows
+                .map(
+                  (r) =>
+                    `<tr><th scope="row">${escapeHtml(r.label)}</th><td class="num">${escapeHtml(
+                      r.value,
+                    )}</td></tr>`,
+                )
+                .join("")}</tbody></table></div>`
+            : "",
+          m.note ? `<p>${escapeHtml(m.note)}</p>` : "",
+        ]
+          .filter(Boolean)
+          .join(""),
+      }),
+    );
+  }
+
   if (report.risks.length) {
     toc.push({ id: "risks", label: labels.risks });
     sections.push(
@@ -734,6 +1177,26 @@ ${report.id ? metaItem(icons.hash, report.id) : ""}
         icon: "warning",
         body: `<ul class="list">${report.risks
           .map((risk) => `<li>${escapeHtml(risk)}</li>`)
+          .join("")}</ul>`,
+      }),
+    );
+  }
+
+  // —— 结构化风险清单（M9 移植） ——
+  if (report.riskItems?.length && labels.riskItems) {
+    toc.push({ id: "risk-items", label: labels.riskItems });
+    sections.push(
+      card({
+        id: "risk-items",
+        title: labels.riskItems,
+        badge: `${report.riskItems.length}`,
+        body: `<ul class="list">${report.riskItems
+          .map(
+            (r) =>
+              `<li>${r.veto ? '<span class="strong">⚠️ 否决项</span> · ' : ""}${escapeHtml(
+                r.title,
+              )}${r.detail ? ` — ${escapeHtml(r.detail)}` : ""}</li>`,
+          )
           .join("")}</ul>`,
       }),
     );

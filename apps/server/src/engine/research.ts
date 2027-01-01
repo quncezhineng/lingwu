@@ -6,15 +6,36 @@ import {
   financeDbConfig,
 } from "../../../../packages/integrations/src/finance-db.ts";
 import {
+  type DividendRecord,
+  type FinancialHistoryPoint,
+  type FinancialStatementPoint,
+  type GovernanceEvent,
   type Market,
   MarketDataError,
   type MarketDataService,
   normalizeYahooSymbol,
   type Quote,
+  type ValuationPoint,
 } from "../../../../packages/integrations/src/market-data.ts";
 import type { Store } from "../db.ts";
 import { AppError } from "../errors.ts";
 import type { SearchService } from "../search.ts";
+import {
+  analyzeBusinessModel,
+  analyzeDecision,
+  analyzeFinancialQuality,
+  analyzeGovernance,
+  analyzeGrowth,
+  analyzeMarketSentiment,
+  analyzeMoat,
+  analyzeNormalizedGrowth,
+  analyzeRiskItems,
+  analyzeSafetyMargin,
+  buildMonitorPlan,
+  estimateIntrinsicValue,
+  extractFinancialRecords,
+  relativeValuation,
+} from "./research-analysis.ts";
 
 const REPORT_KIND = "research_reports";
 
@@ -396,6 +417,130 @@ export async function generateResearchReport(
   await progress("estimate_valuation", "Estimating a valuation range");
   const valuation = estimateValuation(quote);
 
+  // —— 扩展数据源（AkShare 历史估值/分红/10年财务/治理），点亮 M4 完整估值 + M7 情绪分位 + M3 正常化增速 + M6 治理 ——
+  // 仅 A 股能取到，其他市场或源缺失时返回空，分析模块自动降级。
+  let valuationHistory: ValuationPoint[] = [];
+  let dividends: DividendRecord[] = [];
+  let financialHistory: FinancialHistoryPoint[] = [];
+  let governanceEvents: GovernanceEvent[] = [];
+  let akFinancialStatements: FinancialStatementPoint[] = [];
+  if (symbol.endsWith(".SS") || symbol.endsWith(".SZ") || symbol.endsWith(".SH")) {
+    const [vh, dv, fh, gv, fs] = await Promise.all([
+      deps.market.getValuationHistory(symbol).catch(() => []),
+      deps.market.getDividends(symbol).catch(() => []),
+      deps.market.getFinancialHistory(symbol).catch(() => []),
+      deps.market.getGovernanceEvents(symbol).catch(() => []),
+      deps.market.getFinancialStatements(symbol).catch(() => []),
+    ]);
+    valuationHistory = vh;
+    dividends = dv;
+    financialHistory = fh;
+    governanceEvents = gv;
+    akFinancialStatements = fs;
+  }
+
+  // —— 移植 EconSwarm 规则层分析（M2/M3/M4/M6/M7/M8/M9），全部可选、降级不阻断 ——
+  // 财务记录优先取 AkShare 完整历史（A 股，覆盖更长历史且含总量字段），缺失时退回 finance-db。
+  const records = extractFinancialRecords(statements, akFinancialStatements);
+  const quality = records.length > 0 ? analyzeFinancialQuality(records) : null;
+  const growth = records.length > 0 ? analyzeGrowth(records) : null;
+  const normalizedGrowth = analyzeNormalizedGrowth(financialHistory);
+  const governance = analyzeGovernance(governanceEvents);
+
+  // —— M1 商业模式认知：生意类型分类 + 能力圈（用公司名 + 行业 + 财务启发式）——
+  const businessModel = analyzeBusinessModel({
+    name: profile.name,
+    sector: profile.sector,
+    roe: quality?.roe_latest ?? null,
+    gross_margin: quality?.gross_margin ?? null,
+    debt_to_assets: quality?.debt_to_assets ?? null,
+  });
+
+  // —— M5 护城河：财务代理评级（相对行业基准），消费 10 年 ROE 序列（最新在前）——
+  const roeHistory = records
+    .map((r) => r.roe)
+    .filter((v): v is number => typeof v === "number" && Number.isFinite(v))
+    .reverse();
+  const moat = analyzeMoat({
+    businessType: businessModel.business_type,
+    roe: quality?.roe_latest ?? null,
+    gross_margin: quality?.gross_margin ?? null,
+    net_margin: quality?.net_margin ?? null,
+    debt_to_assets: quality?.debt_to_assets ?? null,
+    roeHistory,
+  });
+
+  const relVal = relativeValuation(quote, records);
+  const marketSentiment = analyzeMarketSentiment(quote, valuationHistory);
+  const intrinsicValue = estimateIntrinsicValue({
+    records,
+    valuationHistory,
+    dividends,
+  });
+  const valuationLow = typeof valuation.low === "number" ? valuation.low : null;
+  const valuationHigh = typeof valuation.high === "number" ? valuation.high : null;
+  const valuationMid = typeof valuation.mid === "number" ? valuation.mid : null;
+  // 若已有内在价值估算，优先用它作为安全边际的估值区间锚。
+  const safetyValuation =
+    intrinsicValue.fair_value ??
+    (valuationLow !== null && valuationMid !== null && valuationHigh !== null
+      ? { low: valuationLow, mid: valuationMid, high: valuationHigh }
+      : null);
+  const safetyMargin = analyzeSafetyMargin(quote, safetyValuation);
+  const riskItems = analyzeRiskItems(quality, growth);
+
+  // 高估情绪 + 相对估值偏高 → 追加风险提示
+  if (marketSentiment.state === "overvalued")
+    riskItems.push({
+      source: "M7 市场情绪",
+      severity: "medium",
+      title: "估值处于历史高位",
+      detail: marketSentiment.note,
+      veto: false,
+    });
+
+  // 治理风险信号 → 追加到风险清单
+  for (const sig of governance.signals) {
+    riskItems.push({
+      source: "M6 治理",
+      severity: governance.level === "high" ? "high" : "medium",
+      title: sig,
+      detail: governance.summary,
+      veto: false,
+    });
+  }
+
+  // 护城河侵蚀信号 → 追加到风险清单（喂 M9）
+  for (const sig of moat.erosion_signals) {
+    riskItems.push({
+      source: "M5 护城河",
+      severity: "medium",
+      title: sig,
+      detail: moat.summary,
+      veto: false,
+    });
+  }
+
+  // —— M10 决策：汇聚各模块产出 → 五维评分 + 结论 + 仓位建议 ——
+  const decision = analyzeDecision({
+    quality,
+    growth,
+    safetyMargin,
+    marketSentiment,
+    governance,
+    riskItems,
+  });
+
+  // —— M11 监控：从各模块产出生成持有期监控规则 ——
+  const monitor = buildMonitorPlan({
+    quality,
+    growth,
+    safetyMargin,
+    marketSentiment,
+    riskItems,
+    decision,
+  });
+
   const risks = buildRisks({
     quote,
     sector: profile.sector,
@@ -404,6 +549,8 @@ export async function generateResearchReport(
     peerNote,
   });
   if (!profile.name) risks.push("公司资料未完整解析，标题为代码兜底。");
+  if (relVal.relative_position === "expensive")
+    risks.push("相对估值偏高（PE 处于较高水平），估值回归风险需关注。");
 
   const report: ResearchReport = {
     id: randomUUID(),
@@ -413,10 +560,22 @@ export async function generateResearchReport(
     sections: {
       company_overview: companyOverview({ symbol, ...profile, quote }),
       financials,
+      business_model: businessModel,
+      financial_quality: quality,
+      moat,
+      growth,
+      normalized_growth: normalizedGrowth,
+      governance,
       news,
       peer_comparison: peers,
-      valuation,
+      valuation: { ...valuation, relative: relVal },
+      intrinsic_value: intrinsicValue,
+      market_sentiment: marketSentiment,
+      safety_margin: safetyMargin,
+      decision,
+      monitor,
       risks,
+      risk_items: riskItems,
     },
     generated_at: now.toISOString(),
   };

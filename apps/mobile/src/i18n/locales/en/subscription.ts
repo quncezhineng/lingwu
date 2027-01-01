@@ -59,7 +59,6 @@ const subscription = {
   "subscription.ledgerConsume": "Model usage",
   "subscription.ledgerExpire": "Expired",
   "subscription.ledgerInvite": "Invite reward",
-  "subscription.ledgerPageLabel": "Go to page {page}",
 
   // —— 套餐订阅 ——
   "subscription.title": "Plan & billing",

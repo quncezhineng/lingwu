@@ -11,7 +11,9 @@
  *   章节带 01/02/03 编号与锚点，超过三节时生成「本页目录」；
  * - 章节标题用衬线体、数据用无衬线体 + tabular-nums，正文 15px/1.75；
  * - 键值对只用于「纯标量对象」，含嵌套结构的一律拆成独立章节，
- *   避免把表格压进 68% 宽的键值列里。
+ *   避免把表格压进 68% 宽的键值列里；
+ * - 深度研究（B5）的章节固定按「公司概览 → 相关资讯 → 估值参考 → 财务概览 →
+ *   同业对比 → 风险提示」输出，「相关资讯」用卡片列表而非宽表。
  *
  * 财务产物（kind === "finance"）仍保留专属的收入/支出/结余统计卡与
  * 分类占比条形图；其余产物按数据结构通用渲染。
@@ -230,7 +232,55 @@ const DOMAIN_LABELS: Record<string, { zh: string; en: string }> = {
   peer_comparison: { zh: "同业对比", en: "Peer comparison" },
   peers: { zh: "同业对比", en: "Peers" },
   valuation: { zh: "估值参考", en: "Valuation" },
+  intrinsic_value: { zh: "内在价值", en: "Intrinsic value" },
+  safety_margin: { zh: "安全边际", en: "Safety margin" },
+  market_sentiment: { zh: "市场情绪", en: "Market sentiment" },
+  financial_quality: { zh: "盈利质量", en: "Financial quality" },
+  growth: { zh: "成长性", en: "Growth" },
   risks: { zh: "风险提示", en: "Risks" },
+  risk_items: { zh: "风险条目", en: "Risk items" },
+  // 深度研究扩展章节（M2/M3/M4/M7）里的分析字段：不补标签会在中文报告里漏出
+  // humanize() 生成的英文（Current Price / Mos State / Growth Estimate…）。
+  previousClose: { zh: "昨收", en: "Prev close" },
+  dayHigh: { zh: "当日最高", en: "Day high" },
+  dayLow: { zh: "当日最低", en: "Day low" },
+  fiftyTwoWeekHigh: { zh: "52 周最高", en: "52-week high" },
+  fiftyTwoWeekLow: { zh: "52 周最低", en: "52-week low" },
+  asOf: { zh: "数据时间", en: "As of" },
+  statements: { zh: "财务报表", en: "Statements" },
+  unavailable: { zh: "缺失字段", en: "Unavailable" },
+  current: { zh: "当前价", en: "Current" },
+  assumptions: { zh: "假设", en: "Assumptions" },
+  caveat: { zh: "提示", en: "Caveat" },
+  relative: { zh: "相对估值", en: "Relative" },
+  relative_position: { zh: "相对位置", en: "Relative position" },
+  industry_pe: { zh: "行业市盈率", en: "Industry P/E" },
+  fair_value: { zh: "合理价值", en: "Fair value" },
+  current_price: { zh: "当前价", en: "Current price" },
+  intrinsic_low: { zh: "内在价值下限", en: "Intrinsic low" },
+  intrinsic_mid: { zh: "内在价值中枢", en: "Intrinsic mid" },
+  intrinsic_high: { zh: "内在价值上限", en: "Intrinsic high" },
+  discount: { zh: "折价", en: "Discount" },
+  mos_state: { zh: "安全边际", en: "Margin of safety" },
+  buy_zone: { zh: "买入区", en: "Buy zone" },
+  sell_zone: { zh: "卖出区", en: "Sell zone" },
+  quality_score: { zh: "质量评分", en: "Quality score" },
+  tier: { zh: "评级", en: "Tier" },
+  roe_latest: { zh: "最新 ROE", en: "Latest ROE" },
+  debt_to_assets: { zh: "资产负债率", en: "Debt / assets" },
+  ocf_to_np: { zh: "现金流 / 净利润", en: "OCF / net income" },
+  signals: { zh: "信号", en: "Signals" },
+  degraded: { zh: "数据降级", en: "Degraded" },
+  growth_estimate: { zh: "预期增速", en: "Growth estimate" },
+  profit_growth: { zh: "利润增速", en: "Profit growth" },
+  trend: { zh: "趋势", en: "Trend" },
+  prosperity: { zh: "景气度", en: "Prosperity" },
+  periods: { zh: "期数", en: "Periods" },
+  state: { zh: "情绪", en: "State" },
+  percentile: { zh: "历史分位", en: "Percentile" },
+  severity: { zh: "严重度", en: "Severity" },
+  detail: { zh: "说明", en: "Detail" },
+  veto: { zh: "否决项", en: "Veto" },
   market_data: { zh: "市场数据", en: "Market data" },
   indices: { zh: "主要指数", en: "Indices" },
   symbol_updates: { zh: "自选异动", en: "Watchlist moves" },
@@ -394,6 +444,57 @@ function renderValue(value: unknown): string {
   }
   if (isRecord(value)) return renderKeyValue(value);
   return text(value);
+}
+
+/** 链接 -> 域名，作为资讯来源的兜底展示。 */
+function urlHost(value: unknown): string {
+  if (typeof value !== "string") return "";
+  const match = /^https?:\/\/([^/\s]+)/i.exec(value.trim());
+  return match ? match[1] : "";
+}
+
+/** 标题/摘要类文本压成一行纯文本：折叠空白、去掉 Markdown 标记与内嵌链接。 */
+function plainLine(source: string): string {
+  return source
+    .replace(/https?:\/\/\S+/g, " ")
+    .replace(/^[ \t]*#{1,6}[ \t]*/gm, "")
+    .replace(/[*_`>]+/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/**
+ * 资讯列表：一条一条读，代替把标题、链接、长摘要挤进四列宽表。
+ * 摘要按两行截断（-webkit-line-clamp），保留信息但不会撑散版式。
+ */
+function renderNewsList(items: unknown[]): string {
+  const records = items.filter(isRecord);
+  if (records.length === 0) return renderValue(items);
+  const rows = records
+    .map((row) => {
+      const title =
+        plainLine(String(row.title ?? row.headline ?? row.name ?? "")) || tr("agent.artifactEmpty");
+      const rawStamp = row.publishedAt ?? row.published_at ?? row.date ?? "";
+      const stampText =
+        typeof rawStamp === "string" ? formatDay(rawStamp) || formatStamp(rawStamp) : "";
+      const source =
+        plainLine(String(row.source ?? row.publisher ?? "")) || urlHost(row.url ?? row.link);
+      const excerpt = plainLine(String(row.excerpt ?? row.summary ?? row.description ?? ""));
+      return `<li class="news-item">
+      <div class="news-head">
+        <span class="news-title">${escapeHtml(title)}</span>
+        ${
+          stampText
+            ? `<time class="news-time" datetime="${escapeHtml(String(rawStamp))}">${escapeHtml(stampText)}</time>`
+            : ""
+        }
+      </div>
+      ${source ? `<div class="news-source">${escapeHtml(source)}</div>` : ""}
+      ${excerpt ? `<p class="news-excerpt">${escapeHtml(excerpt)}</p>` : ""}
+    </li>`;
+    })
+    .join("");
+  return `<ul class="news-list">${rows}</ul>`;
 }
 
 /** 单元格里的裸链接：压成「域名/路径」短文本，完整地址放 title 供悬停查看。 */
@@ -646,22 +747,25 @@ function scalarHtml(key: string, value: unknown): string {
  *
  * `html` 用于已经在别处渲染好的片段（要点速览、摘要、指标格），`value` 保留
  * 原始数据值，让 HTML 与 Markdown 两条导出路径共用同一份章节结构。
+ * `key` 记录字段的叶子键（如 `news`），研究产物据此重排章节顺序。
  */
 interface Section {
   id: string;
   title: string;
   html?: string;
   value?: unknown;
+  key?: string;
 }
 
 function sectionId(key: string): string {
   return `sec-${key.replace(/[^a-zA-Z0-9_-]/g, "-").toLowerCase()}`;
 }
 
-/** 章节内容渲染：完整 HTML 文档走隔离预览，散文按段落排版，其余按数据结构渲染。 */
+/** 章节内容渲染：资讯走列表，完整 HTML 文档走隔离预览，散文按段落排版，其余按数据结构渲染。 */
 function sectionBody(section: Section): string {
   if (section.html !== undefined) return section.html;
   const value = section.value;
+  if (section.key === "news" && Array.isArray(value)) return renderNewsList(value);
   if (typeof value === "string") {
     const trimmed = value.trim();
     if (!trimmed) return `<span class="empty">${tr("agent.artifactEmpty")}</span>`;
@@ -670,6 +774,30 @@ function sectionBody(section: Section): string {
     }
   }
   return isHtmlDocument(value) ? htmlPreview(value, section.title) : renderValue(section.value);
+}
+
+/**
+ * 混合对象里的标量子项：少时并成一行元信息，多时改用键值表。
+ *
+ * 行情类对象（`financials`）会带上十几个短字段（最新价 / 昨收 / 涨跌 / 52 周高低 …），
+ * 塞进一行只会挤成一团；超过 {@link META_ROW_LIMIT} 个就换键值表，一行一个字段。
+ */
+const META_ROW_LIMIT = 6;
+function renderMeta(meta: [string, unknown][]): string {
+  if (meta.length <= META_ROW_LIMIT) {
+    return `<div class="meta-row">${meta
+      .map(
+        ([key, value]) =>
+          `<span class="meta-item"><span class="meta-key">${label(key)}</span>${scalarHtml(key, value)}</span>`,
+      )
+      .join("")}</div>`;
+  }
+  return `<dl class="kv">${meta
+    .map(
+      ([key, value]) =>
+        `<dt>${label(key)}</dt><dd${isNumeric(value) ? ' class="num"' : ""}>${scalarHtml(key, value)}</dd>`,
+    )
+    .join("")}</dl>`;
 }
 
 /**
@@ -687,9 +815,10 @@ function pushSection(
   value: unknown,
   depth: number,
   title = labelText(key),
+  sourceKey: string = key,
 ): void {
   if (!isRecord(value) || isHtmlDocument(value) || !hasNested(value) || depth >= 2) {
-    sections.push({ id: sectionId(key), title, value });
+    sections.push({ id: sectionId(key), title, value, key: sourceKey });
     return;
   }
   const entries = Object.entries(value).filter(
@@ -701,24 +830,23 @@ function pushSection(
   // 纯命名空间（`sections`）：拆开更利于阅读，父级标题本身没有信息量。
   if (meta.length === 0 || NAMESPACE_KEYS.has(key)) {
     for (const [childKey, childValue] of entries) {
-      pushSection(sections, `${key}-${childKey}`, childValue, depth + 1, labelText(childKey));
+      pushSection(
+        sections,
+        `${key}-${childKey}`,
+        childValue,
+        depth + 1,
+        labelText(childKey),
+        childKey,
+      );
     }
     return;
   }
 
-  // 混合对象（`market_data`）：结构化子项带小标题，标量子项收成一行元信息。
+  // 混合对象（`financials` / `market_data`）：结构化子项带小标题，标量子项按数量排布。
   const parts: string[] = [];
-  if (meta.length) {
-    parts.push(
-      `<div class="meta-row">${meta
-        .map(
-          ([metaKey, metaValue]) =>
-            `<span class="meta-item"><span class="meta-key">${label(metaKey)}</span>${scalarHtml(metaKey, metaValue)}</span>`,
-        )
-        .join("")}</div>`,
-    );
-  }
+  if (meta.length) parts.push(renderMeta(meta));
   for (const [childKey, childValue] of structured) {
+    if (isEmptyValue(childValue)) continue;
     parts.push(
       `<div class="block"><h3 class="block-title">${label(childKey)}</h3>${
         isRecord(childValue) && !hasNested(childValue)
@@ -727,7 +855,67 @@ function pushSection(
       }</div>`,
     );
   }
-  sections.push({ id: sectionId(key), title, html: parts.join("") });
+  sections.push({ id: sectionId(key), title, html: parts.join(""), key: sourceKey });
+}
+
+/**
+ * 研究产物的章节顺序（B5 深度研究）。
+ *
+ * 数据里的键顺序由 schema 与落库决定，读者关心的顺序却不一样：先看「公司是谁」，
+ * 再看「发生了什么 / 值多少 / 赚不赚钱 / 同行如何 / 风险在哪」。这里只重排研究
+ * 产物；其他产物仍按原始键顺序渲染，避免误伤。
+ */
+const RESEARCH_SECTION_ORDER = [
+  "company_overview",
+  "news",
+  "valuation",
+  "intrinsic_value",
+  "safety_margin",
+  "market_sentiment",
+  "financials",
+  "financial_quality",
+  "growth",
+  "peer_comparison",
+  "risks",
+  "risk_items",
+];
+
+/** 空值（null / 空串 / 空数组）：块级渲染直接跳过，不留占位噪音。 */
+function isEmptyValue(value: unknown): boolean {
+  return (
+    value === null ||
+    value === undefined ||
+    (typeof value === "string" && value.trim() === "") ||
+    (Array.isArray(value) && value.length === 0)
+  );
+}
+
+/**
+ * 章节是否有实质内容。降级数据（美股无报表、缺少历史估值）会留下
+ * `null`、空数组这类空章节，渲染出来只有一行占位符，属于报表噪音。
+ */
+function hasSectionContent(section: Section): boolean {
+  if (section.html !== undefined) return true;
+  if (isEmptyValue(section.value)) return false;
+  if (isRecord(section.value)) return Object.keys(section.value).length > 0;
+  return true;
+}
+
+/** 按研究产物章节优先级稳定排序；先剔除空章节，再按名次排列，未列入名次的保持原相对顺序并排在其后。 */
+function orderResearchSections(sections: Section[]): Section[] {
+  const rank = new Map(RESEARCH_SECTION_ORDER.map((key, index) => [key, index]));
+  return sections
+    .filter(hasSectionContent)
+    .map((section, index) => ({ section, index }))
+    .sort((a, b) => {
+      const left = a.section.key ? rank.get(a.section.key) : undefined;
+      const right = b.section.key ? rank.get(b.section.key) : undefined;
+      if (left === undefined && right === undefined) return a.index - b.index;
+      if (left === undefined) return 1;
+      if (right === undefined) return -1;
+      return left - right;
+    })
+    .map((item) => item.section);
 }
 
 /**
@@ -752,7 +940,11 @@ function splitGeneric(artifact: AgentArtifact): {
     }
     pushSection(sections, key, value, 0);
   }
-  return { metrics, sections };
+  return {
+    metrics,
+    // 研究产物按「公司 → 资讯 → 估值 → 财务 → 同业 → 风险」重排，其余产物保持原序。
+    sections: artifact.kind === "research_report" ? orderResearchSections(sections) : sections,
+  };
 }
 
 /** 指标卡：编号式数据格，数量决定列数，避免最后一行被拉成不等宽的卡。 */
@@ -1174,6 +1366,23 @@ export function renderArtifactHtml(
   .bullet-list .markdown { margin: 4px 0; }
   .empty, .note { color: var(--ink-faint); font-size: 12.5px; }
   .note { margin: 8px 0 0; }
+
+  /* 资讯列表：标题 + 时间/来源 + 摘要，比四列宽表更耐读 */
+  .news-list { margin: 0; padding: 0; list-style: none; }
+  .news-item { padding: 14px 0; border-bottom: 1px solid var(--rule-soft); }
+  .news-item:first-child { padding-top: 4px; }
+  .news-item:last-child { border-bottom: 0; padding-bottom: 0; }
+  .news-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+  .news-title { font-size: 14.5px; font-weight: 600; color: var(--ink-strong); line-height: 1.5; }
+  .news-time {
+    flex: none; color: var(--ink-faint); font-size: 12px;
+    font-variant-numeric: tabular-nums; white-space: nowrap;
+  }
+  .news-source { margin-top: 3px; color: var(--ink-faint); font-size: 12px; }
+  .news-excerpt {
+    margin: 6px 0 0; color: var(--ink-soft); font-size: 13px; line-height: 1.7;
+    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+  }
 
   /* 财务产物：占比条 */
   .bar-row {

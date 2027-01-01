@@ -17,8 +17,10 @@ import {
   Platform,
   Pressable,
   ScrollView,
+  type TextStyle,
   useWindowDimensions,
   View,
+  type ViewStyle,
 } from "react-native";
 import type { AgentTask, Monitor, RunEvent } from "../../../packages/domain/src/agent";
 import { useAgentWorkspace } from "./agent-workspace";
@@ -90,7 +92,7 @@ import {
   startResearch,
 } from "./research";
 import { monitorsForSymbol } from "./symbol-monitors";
-import { localizedSymbolName } from "./symbol-names";
+import { localizedPeerName, localizedSymbolName } from "./symbol-names";
 import { breakpoints } from "./theme";
 import { Toggle } from "./toggle";
 import {
@@ -194,31 +196,112 @@ function statementItemLabel(item: StatementItem, t: (key: TranslationKey) => str
 }
 
 /**
+ * 研报排版令牌：把「标题层级 / 表格 / 面板」收敛成一组共用样式。
+ *
+ * 深度研究报告各处都用裸值会各写各的，这里统一到一套字号 / 字重 / 颜色，
+ * 让「公司概览 → 相关资讯 → 估值参考 → 财务概览 → 同业对比 → 风险提示 → 数据来源」
+ * 在同一节奏里呈现，重点一目了然、层级稳定可扫读。
+ */
+const reportType: Record<
+  "title" | "section" | "sectionIndex" | "sub" | "body" | "th" | "tdLabel" | "tdValue",
+  TextStyle
+> = {
+  /** 报告主标题：20/28 w600，正文以上最大一档。 */
+  title: {
+    fontSize: 20,
+    lineHeight: 28,
+    fontWeight: "600",
+    letterSpacing: 0.2,
+    color: colors.text,
+  },
+  /** 一级章节标题：15/22 w700，靠字号 + 字重压过正文。 */
+  section: {
+    fontSize: 15,
+    lineHeight: 22,
+    fontWeight: "700",
+    letterSpacing: 0.2,
+    color: colors.text,
+  },
+  /** 一级章节编号（01 / 02 …）：主色小字，与标题形成主次。 */
+  sectionIndex: {
+    fontSize: 11,
+    lineHeight: 22,
+    fontWeight: "700",
+    letterSpacing: 0.5,
+    color: colors.primaryStrong,
+    fontVariant: ["tabular-nums"],
+  },
+  /** 二级小标题（利润表 / 资产负债表 / 假设 …）：13/20 w600。 */
+  sub: { fontSize: 13, lineHeight: 20, fontWeight: "600", letterSpacing: 0.2, color: colors.text },
+  /** 正文段落：14/24，长文按松行高换取阅读感。 */
+  body: { fontSize: 14, lineHeight: 24, color: colors.text },
+  /** 表格表头文字：11/17 w600 中性灰，弱于数据、强于说明。 */
+  th: { fontSize: 11, lineHeight: 17, fontWeight: "600", letterSpacing: 0.3, color: colors.muted },
+  /** 表格行内字段名：12 中性灰。 */
+  tdLabel: { fontSize: 12, lineHeight: 19, color: colors.muted },
+  /** 表格行内数值：12 w600 加深 + 等宽数字，便于纵向比对。 */
+  tdValue: {
+    fontSize: 12,
+    lineHeight: 19,
+    fontWeight: "600",
+    color: colors.text,
+    fontVariant: ["tabular-nums"],
+  },
+};
+
+/** 表格 / 面板统一外框：1px 描边 + 8px 圆角 + 裁切内侧分隔线。 */
+const reportFrame: ViewStyle = {
+  borderWidth: 1,
+  borderColor: colors.line,
+  borderRadius: radius.medium,
+  overflow: "hidden",
+};
+
+/** 表格行使用的细分隔线颜色（与表头的 lineSoft 一致）。 */
+const reportRowDivider: ViewStyle = { borderTopWidth: 1, borderTopColor: colors.lineSoft };
+
+/**
  * 财务明细：把研报 `financials.statements` 的原始查询结果排成
  * 「报表 → 报告期 → 指标」三段式，替代过去直接把整段 JSON 打印出来的做法。
  *
- * 每张报表一张带描边的卡片：卡片头是报表名，下面一期一行（左侧报告期，
- * 右侧指标按「名称 + 数值」的短标签横向换行排列），金额按语言量级收敛。
+ * 每张报表一张带描边的卡片：卡片头是报表名，下面按报告期分组——报告期做二级
+ * 小标题，指标一律排成「左字段名 / 右数值」的整行表格，和「财务概览」「同业对比」
+ * 共用同一套表格样式，金额按语言量级收敛。
  */
 function StatementsView({ view }: { view: StatementView }) {
   const { t } = useTranslation();
   return (
-    <View style={{ gap: space.xs }}>
-      <Text style={[s.small, { fontSize: 11, color: colors.faint }]}>
+    <View style={{ gap: space.sm }}>
+      <Text style={[s.small, { color: colors.faint, fontVariant: ["tabular-nums"] }]}>
         {t("research.statementsAsOf", { date: view.asOf })}
       </Text>
       {view.datasets.map((dataset) => {
         const titleKey = statementDatasetKey(dataset.dataset);
+        // 展平成「报告期标题行 + 指标行」以便共用分隔线逻辑（首行不画线）。
+        const rows: Array<{
+          kind: "date" | "item";
+          key: string;
+          date?: string;
+          item?: StatementItem;
+        }> = [];
+        for (const period of dataset.periods) {
+          if (period.date) {
+            rows.push({
+              kind: "date",
+              key: `${dataset.dataset}-${period.date}`,
+              date: period.date,
+            });
+          }
+          for (const item of period.items) {
+            rows.push({
+              kind: "item",
+              key: `${dataset.dataset}-${period.date}-${item.key}`,
+              item,
+            });
+          }
+        }
         return (
-          <View
-            key={dataset.dataset}
-            style={{
-              borderWidth: 1,
-              borderColor: colors.line,
-              borderRadius: radius.medium,
-              overflow: "hidden",
-            }}
-          >
+          <View key={dataset.dataset} style={reportFrame}>
             <View
               style={{
                 paddingHorizontal: space.sm,
@@ -228,52 +311,44 @@ function StatementsView({ view }: { view: StatementView }) {
                 borderBottomColor: colors.lineSoft,
               }}
             >
-              <Text
-                style={{
-                  fontSize: 12,
-                  lineHeight: 20,
-                  fontWeight: "600",
-                  color: colors.heading,
-                }}
-              >
-                {titleKey ? t(titleKey) : dataset.dataset}
-              </Text>
+              <Text style={reportType.sub}>{titleKey ? t(titleKey) : dataset.dataset}</Text>
             </View>
-            {dataset.periods.map((period, index) => (
-              <View
-                key={`${dataset.dataset}-${period.date}`}
-                style={{
-                  flexDirection: "row",
-                  gap: space.sm,
-                  paddingHorizontal: space.sm,
-                  paddingVertical: space.xs,
-                  borderTopWidth: index ? 1 : 0,
-                  borderTopColor: colors.lineSoft,
-                }}
-              >
-                <Text style={[s.small, s.metric, { width: 62, fontSize: 11 }]}>
-                  {period.date || "—"}
-                </Text>
+            {rows.map((row, index) =>
+              row.kind === "date" ? (
                 <View
-                  style={{
-                    flex: 1,
-                    flexDirection: "row",
-                    flexWrap: "wrap",
-                    columnGap: space.sm,
-                    rowGap: space.hairline,
-                  }}
+                  key={row.key}
+                  style={[
+                    { paddingHorizontal: space.sm, paddingVertical: space.compact },
+                    index ? reportRowDivider : null,
+                  ]}
                 >
-                  {period.items.map((item) => (
-                    <View key={item.key} style={{ flexDirection: "row", gap: space.xxs }}>
-                      <Text style={[s.muted, { fontSize: 11 }]}>{statementItemLabel(item, t)}</Text>
-                      <Text style={[s.metric, { fontSize: 11, color: colors.text }]}>
-                        {formatStatementValue(item)}
-                      </Text>
-                    </View>
-                  ))}
+                  <Text
+                    style={[
+                      reportType.th,
+                      { color: colors.heading, fontVariant: ["tabular-nums"] },
+                    ]}
+                  >
+                    {row.date}
+                  </Text>
                 </View>
-              </View>
-            ))}
+              ) : (
+                <View
+                  key={row.key}
+                  style={[
+                    s.between,
+                    { paddingHorizontal: space.sm, minHeight: 34, gap: space.xs },
+                    index ? reportRowDivider : null,
+                  ]}
+                >
+                  <Text style={[reportType.tdLabel, { flex: 1 }]} numberOfLines={1}>
+                    {statementItemLabel(row.item as StatementItem, t)}
+                  </Text>
+                  <Text style={reportType.tdValue}>
+                    {formatStatementValue(row.item as StatementItem)}
+                  </Text>
+                </View>
+              ),
+            )}
           </View>
         );
       })}
@@ -282,37 +357,40 @@ function StatementsView({ view }: { view: StatementView }) {
 }
 
 /**
- * 研报内的二级小标题（概览 / 财务 / 同业对比 / 估值区间 …）。
+ * 研报一级章节标题：`01 公司概览` 的「编号 + 标题」组合。
  *
- * 用 12/20 w600 的深灰标题 + 一条细分隔线，把长报告切成可扫读的小节；
- * 首个条目不加分隔线，避免和报告抬头挤在一起。
+ * 编号用主色等宽数字（`reportType.sectionIndex`）与标题拉开主次，标题用
+ * 15/22 w700（`reportType.section`）稳稳压过正文；除首个章节外，各章节统一
+ * 用「大留白 + 1px 分隔线」隔开，让「公司概览 → 相关资讯 → 估值参考 →
+ * 财务概览 → 同业对比 → 风险提示 → 数据来源」一眼可扫读、可定位。
  */
-function SectionLabel({ children, first }: { children: string; first?: boolean }) {
+function SectionLabel({
+  children,
+  no,
+  first,
+}: {
+  children: string;
+  /** 一级章节序号，渲染成 `01` / `02` …。 */
+  no: number;
+  first?: boolean;
+}) {
   return (
     <View
       style={
         first
-          ? { marginTop: space.sm }
+          ? { marginTop: space.md }
           : {
               marginTop: space.xl,
               paddingTop: space.md,
               borderTopWidth: 1,
-              borderTopColor: colors.lineSoft,
+              borderTopColor: colors.line,
             }
       }
     >
-      <Text
-        style={{
-          fontSize: 12,
-          lineHeight: 20,
-          fontWeight: "600",
-          letterSpacing: 0.3,
-          color: colors.heading,
-          marginBottom: space.xs,
-        }}
-      >
-        {children}
-      </Text>
+      <View style={[s.row, { gap: space.xs, marginBottom: space.sm }]}>
+        <Text style={reportType.sectionIndex}>{String(no).padStart(2, "0")}</Text>
+        <Text style={reportType.section}>{children}</Text>
+      </View>
     </View>
   );
 }
@@ -435,12 +513,15 @@ function SymbolHeroCard({
           </View>
           {statusChip}
         </View>
-        <Text style={[s.title, compact && { fontSize: 20, lineHeight: 28 }]} numberOfLines={1}>
-          {symbol.code}
-        </Text>
-        <Text style={[textScale.markMedium, { color: colors.muted }]} numberOfLines={2}>
-          {displayName}
-        </Text>
+        {/* 代码与公司名并排一行，省掉原来公司名独占的一行高度 */}
+        <View style={[s.row, { alignItems: "baseline", gap: space.xs, flexWrap: "wrap" }]}>
+          <Text style={[s.title, compact && { fontSize: 20, lineHeight: 28 }]} numberOfLines={1}>
+            {symbol.code}
+          </Text>
+          <Text style={[textScale.markMedium, { color: colors.muted }]} numberOfLines={1}>
+            {displayName}
+          </Text>
+        </View>
       </View>
     );
 
@@ -506,6 +587,33 @@ function SymbolHeroCard({
     if (time?.label) meta.push({ label: t("research.finAsOf"), value: time.label });
     meta.push({ label: t("research.finCurrency"), value: currency });
 
+    // 三项元信息不再独占带分隔线的底部整行：上移到「身份区」与「价格区」之间，
+    // 宽屏时横向居中、窄屏折行后自然夹在两者中间，整体更紧凑。
+    const metaGroup = (
+      <View
+        style={{
+          flexDirection: "row",
+          flexWrap: "wrap",
+          alignItems: "center",
+          alignSelf: stacked ? "flex-start" : "center",
+          gap: space.sm,
+        }}
+      >
+        {meta.map((item) => (
+          <View key={item.label} style={{ gap: 0 }}>
+            <Text style={[textScale.markSmall, { color: colors.muted }]}>{item.label}</Text>
+            <Text style={[s.metric, textScale.bodySmall, { color: colors.text }]}>
+              {item.value}
+            </Text>
+          </View>
+        ))}
+      </View>
+    );
+
+    // 两行紧凑布局：
+    // 第 1 行 = 身份区（左）+「价格 · 涨跌 · 涨跌额」并排（右）；
+    // 第 2 行 = 三项元信息（左）+ 主操作与「从自选移除」（右）。
+    // 相比原先「价格区三行堆叠 + 底部独立整行」，整卡高度显著压缩。
     return (
       <View style={{ gap: space.xs }}>
         <View
@@ -517,7 +625,18 @@ function SymbolHeroCard({
           }}
         >
           {identity(statusChip)}
-          <View style={{ alignItems: stacked ? "flex-start" : "flex-end", gap: space.xxs }}>
+          {/* 价格、涨跌徽标、涨跌额并排一行，省掉原本独立的涨跌行 */}
+          <View
+            style={[
+              s.row,
+              {
+                flexWrap: "wrap",
+                alignItems: "baseline",
+                justifyContent: stacked ? "flex-start" : "flex-end",
+                gap: space.tight,
+              },
+            ]}
+          >
             <Text
               style={[
                 s.metric,
@@ -533,83 +652,65 @@ function SymbolHeroCard({
             </Text>
             {quote.changePercent !== undefined && (
               <View
-                style={{
-                  flexDirection: "row",
-                  alignItems: "center",
-                  flexWrap: "wrap",
-                  justifyContent: stacked ? "flex-start" : "flex-end",
-                  gap: space.tight,
-                }}
+                style={[
+                  s.row,
+                  {
+                    gap: space.xxs,
+                    paddingHorizontal: space.tight,
+                    paddingVertical: space.hairline,
+                    borderRadius: radius.small,
+                    backgroundColor: pillSurface,
+                  },
+                ]}
               >
-                <View
+                <Text
                   style={[
-                    s.row,
-                    {
-                      gap: space.xxs,
-                      paddingHorizontal: space.tight,
-                      paddingVertical: space.hairline,
-                      borderRadius: radius.small,
-                      backgroundColor: pillSurface,
-                    },
+                    s.metric,
+                    { fontSize: 14, lineHeight: 22, fontWeight: "600", color: dayColor },
                   ]}
                 >
-                  <Text
-                    style={[
-                      s.metric,
-                      { fontSize: 14, lineHeight: 22, fontWeight: "600", color: dayColor },
-                    ]}
-                  >
-                    {arrow} {formatPercent(quote.changePercent)}
-                  </Text>
-                </View>
-                {!!changeAmount && (
-                  <Text
-                    style={[
-                      s.metric,
-                      { fontSize: 13, lineHeight: 20, fontWeight: "600", color: dayColor },
-                    ]}
-                  >
-                    {changeAmount}
-                  </Text>
-                )}
+                  {arrow} {formatPercent(quote.changePercent)}
+                </Text>
               </View>
             )}
-            {/* 主操作贴着价格区右下角：与报价同处一个视觉块，不再另起一行。 */}
-            {!!actions && (
-              <View
-                style={{
-                  flexDirection: "row",
-                  flexWrap: "wrap",
-                  justifyContent: stacked ? "flex-start" : "flex-end",
-                  gap: space.xs,
-                  marginTop: 0,
-                }}
+            {!!changeAmount && (
+              <Text
+                style={[
+                  s.metric,
+                  { fontSize: 13, lineHeight: 20, fontWeight: "600", color: dayColor },
+                ]}
               >
-                {actions}
-              </View>
+                {changeAmount}
+              </Text>
             )}
           </View>
         </View>
+        {/* 第 2 行：元信息居左，主操作与「从自选移除」居右，共用一行收尾 */}
         <View
           style={{
-            flexDirection: "row",
+            flexDirection: stacked ? "column" : "row",
             flexWrap: "wrap",
-            alignItems: "center",
+            alignItems: stacked ? "flex-start" : "center",
+            justifyContent: "space-between",
             gap: space.sm,
-            paddingTop: 0,
-            borderTopWidth: 1,
-            borderTopColor: colors.lineSoft,
           }}
         >
-          {meta.map((item) => (
-            <View key={item.label} style={{ gap: 0 }}>
-              <Text style={[textScale.markSmall, { color: colors.muted }]}>{item.label}</Text>
-              <Text style={[s.metric, textScale.bodySmall, { color: colors.text }]}>
-                {item.value}
-              </Text>
-            </View>
-          ))}
-          {!!footerAction && <View style={{ marginLeft: "auto" }}>{footerAction}</View>}
+          {metaGroup}
+          <View
+            style={[
+              s.row,
+              {
+                flexWrap: "wrap",
+                alignItems: "center",
+                justifyContent: stacked ? "flex-start" : "flex-end",
+                gap: space.xs,
+                marginLeft: stacked ? 0 : "auto",
+              },
+            ]}
+          >
+            {actions}
+            {footerAction}
+          </View>
         </View>
       </View>
     );
@@ -919,7 +1020,7 @@ function QuoteTabPanel({
                 showMA={showMA}
                 precision={precision}
                 width={chartWidth}
-                height={240}
+                height={340}
               />
             )}
           </View>
@@ -1247,181 +1348,70 @@ function ReportView({
     valuation?.method === "range_heuristic" || valuation?.method === "price_band_heuristic";
   return (
     <View style={{ gap: space.xxs }}>
-      <View style={[s.between, { gap: space.tight, marginBottom: space.xxs }]}>
-        <Text style={[s.heading, { flex: 1 }]}>{report.title}</Text>
-        <Text style={s.small}>{new Date(report.generatedAt).toLocaleDateString()}</Text>
-      </View>
-      <Text style={s.small}>
-        {report.symbolCode} · {new Date(report.generatedAt).toLocaleString()}
-      </Text>
-
-      <SectionLabel first>{t("research.overview")}</SectionLabel>
-      <Text style={s.text}>{report.companyOverview || "—"}</Text>
-
-      <SectionLabel>{t("research.financials")}</SectionLabel>
+      {/* 报告抬头：主标题独占一行（20/28 w600），代码与生成时间作为一行淡色元信息，
+          底部用 1px 分隔线与正文切分，确立「报告头 → 正文章节」的第一层结构。 */}
       <View
         style={{
-          borderWidth: 1,
-          borderColor: colors.line,
-          borderRadius: radius.medium,
-          overflow: "hidden",
+          gap: space.xs,
+          paddingBottom: space.md,
+          borderBottomWidth: 1,
+          borderBottomColor: colors.line,
         }}
       >
-        {visibleEntries.map(([key, value], index) => (
-          <View
-            key={key}
-            style={[
-              s.between,
-              {
-                paddingHorizontal: space.sm,
-                minHeight: 34,
-                borderTopWidth: index ? 1 : 0,
-                borderTopColor: colors.lineSoft,
-              },
-            ]}
-          >
-            <Text style={[s.muted, { fontSize: 12 }]}>
-              {FIN_KEYS[key] ? t(FIN_KEYS[key]) : key}
-            </Text>
-            <Text style={[s.metric, { fontSize: 12, color: colors.text }]}>
-              {displayValue(value)}
-            </Text>
-          </View>
-        ))}
-      </View>
-      {financialEntries.length > 6 && (
-        <Pressable
-          accessibilityRole="button"
-          onPress={() => setShowAllFields((current) => !current)}
-          style={{ paddingVertical: 6 }}
-        >
-          <Text style={[s.small, { color: colors.primaryStrong, fontWeight: "600" }]}>
-            {showAllFields
-              ? t("research.showLess")
-              : t("research.showAll", { count: financialEntries.length })}
+        <View style={[s.between, { gap: space.tight, alignItems: "baseline" }]}>
+          <Text style={[reportType.title, { flex: 1 }]}>{report.title}</Text>
+          <Text style={[s.small, { color: colors.faint, fontVariant: ["tabular-nums"] }]}>
+            {new Date(report.generatedAt).toLocaleDateString()}
           </Text>
-        </Pressable>
-      )}
-      {statements && <StatementsView view={statements} />}
-      {report.unavailable.length > 0 && (
-        <View style={{ marginTop: 6, gap: space.xxs }}>
-          {/* 字段名换成可读标题（总市值 / 市盈率 …），并在下一行说明含义：
-              这是数据源未覆盖、本次没取到的指标，不代表报告出错。 */}
-          <Text style={[s.small, { color: colors.muted }]}>
-            {`${t("research.unavailable")} · ${report.unavailable
-              .map((field) => finFieldLabel(field, t))
-              .join("、")}`}
-          </Text>
-          <Text style={[s.small, { color: colors.faint }]}>{t("research.unavailableHint")}</Text>
         </View>
-      )}
+        <Text style={[s.small, { color: colors.faint, fontVariant: ["tabular-nums"] }]}>
+          {report.symbolCode} · {new Date(report.generatedAt).toLocaleString()}
+        </Text>
+      </View>
 
-      <SectionLabel>{t("research.news")}</SectionLabel>
+      <SectionLabel no={1} first>
+        {t("research.overview")}
+      </SectionLabel>
+      <Text style={reportType.body}>{report.companyOverview || "—"}</Text>
+
+      <SectionLabel no={2}>{t("research.news")}</SectionLabel>
       {report.news.length ? (
-        report.news.map((item) => (
-          <Pressable
-            key={item.url}
-            accessibilityRole="link"
-            onPress={() => void Linking.openURL(item.url)}
-            style={({ pressed }) => [
-              {
-                paddingVertical: space.xs,
-                borderTopWidth: 1,
-                borderTopColor: colors.lineSoft,
-                gap: space.hairline,
-              },
-              pressed && { backgroundColor: colors.overlay1 },
-            ]}
-          >
-            <Text style={[s.text, { fontSize: 13, color: colors.primaryStrong }]} numberOfLines={2}>
-              {item.title}
-            </Text>
-            {!!item.publishedAt && <Text style={s.small}>{item.publishedAt}</Text>}
-          </Pressable>
-        ))
+        <View style={reportFrame}>
+          {report.news.map((item, index) => (
+            <Pressable
+              key={item.url}
+              accessibilityRole="link"
+              onPress={() => void Linking.openURL(item.url)}
+              style={({ pressed }) => [
+                { paddingHorizontal: space.sm, paddingVertical: space.tight, gap: space.xxs },
+                index ? reportRowDivider : null,
+                pressed && { backgroundColor: colors.overlay1 },
+              ]}
+            >
+              <Text
+                style={[
+                  reportType.body,
+                  { fontSize: 13, lineHeight: 20, color: colors.primaryStrong },
+                ]}
+                numberOfLines={2}
+              >
+                {item.title}
+              </Text>
+              {!!item.publishedAt && (
+                <Text style={[reportType.th, { fontVariant: ["tabular-nums"] }]}>
+                  {item.publishedAt}
+                </Text>
+              )}
+            </Pressable>
+          ))}
+        </View>
       ) : (
         <Text style={s.muted}>{t("research.noNews")}</Text>
       )}
 
-      <SectionLabel>{t("research.peers")}</SectionLabel>
-      {report.peers.length ? (
-        <View
-          style={{
-            borderWidth: 1,
-            borderColor: colors.line,
-            borderRadius: radius.medium,
-            overflow: "hidden",
-          }}
-        >
-          <View
-            style={[
-              s.row,
-              {
-                paddingHorizontal: space.sm,
-                minHeight: 32,
-                backgroundColor: colors.surface,
-              },
-            ]}
-          >
-            <Text style={[s.small, { width: 86 }]}>{t("research.reportSymbol")}</Text>
-            <Text style={[s.small, { flex: 1 }]}>{t("research.reportPeerName")}</Text>
-            <Text style={[s.small, { width: 70, textAlign: "right" }]}>
-              {t("research.finPrice")}
-            </Text>
-            <Text style={[s.small, { width: 64, textAlign: "right" }]}>
-              {t("research.finChangePercent")}
-            </Text>
-          </View>
-          {report.peers.map((peer, index) => (
-            <View
-              key={peer.symbol}
-              style={[
-                s.row,
-                {
-                  paddingHorizontal: space.sm,
-                  minHeight: 34,
-                  borderTopWidth: index ? 1 : 0,
-                  borderTopColor: colors.lineSoft,
-                },
-              ]}
-            >
-              <Text style={[s.text, { width: 86, fontSize: 12, fontWeight: "600" }]}>
-                {peer.symbol}
-              </Text>
-              <Text style={[s.muted, { flex: 1, fontSize: 12 }]} numberOfLines={1}>
-                {peer.name ?? "—"}
-              </Text>
-              <Text style={[s.metric, { width: 70, textAlign: "right", fontSize: 12 }]}>
-                {displayValue(peer.price)}
-              </Text>
-              <Text
-                style={[
-                  s.metric,
-                  {
-                    width: 64,
-                    textAlign: "right",
-                    fontSize: 12,
-                    color:
-                      peer.changePercent === undefined
-                        ? colors.faint
-                        : marketDirectionColor(directionOf(peer.changePercent)),
-                  },
-                ]}
-              >
-                {peer.changePercent === undefined
-                  ? (peer.error ?? "—")
-                  : formatPercent(peer.changePercent)}
-              </Text>
-            </View>
-          ))}
-        </View>
-      ) : (
-        <Text style={s.muted}>{t("research.noPeers")}</Text>
-      )}
-
-      <SectionLabel>{t("research.valuation")}</SectionLabel>
+      <SectionLabel no={3}>{t("research.valuation")}</SectionLabel>
       {valuation ? (
-        <View style={{ gap: space.xs }}>
+        <View style={{ gap: space.sm }}>
           {heuristic && (
             <View
               style={[
@@ -1451,7 +1441,7 @@ function ReportView({
               <View
                 key={item.label}
                 style={[
-                  s.card,
+                  reportFrame,
                   {
                     flexGrow: 1,
                     minWidth: 132,
@@ -1462,12 +1452,12 @@ function ReportView({
                   },
                 ]}
               >
-                <Text style={s.small}>{item.label}</Text>
-                {/* 估值是研报里最该被一眼抓住的数据：给到 18/26 数据字阶 */}
+                <Text style={reportType.th}>{item.label}</Text>
+                {/* 估值是研报里最该被一眼抓住的数据：给到 18/26 w700 数据字阶 */}
                 <Text
                   style={[
                     s.metric,
-                    { fontSize: 18, lineHeight: 26, fontWeight: "600", color: colors.text },
+                    { fontSize: 18, lineHeight: 26, fontWeight: "700", color: colors.text },
                   ]}
                 >
                   {displayValue(item.value)}
@@ -1476,61 +1466,208 @@ function ReportView({
             ))}
           </View>
           {valuation.assumptions.length > 0 && (
-            <View style={{ gap: space.xxs }}>
-              <Text style={[s.small, { fontWeight: "600", color: colors.text }]}>
-                {t("research.assumptions")}
-              </Text>
+            <View style={{ gap: space.xs, paddingTop: space.xxs }}>
+              <Text style={reportType.sub}>{t("research.assumptions")}</Text>
               {valuation.assumptions.map((item) => (
-                <Text key={item} style={s.small}>
+                <Text key={item} style={[reportType.body, { fontSize: 13, lineHeight: 21 }]}>
                   · {item}
                 </Text>
               ))}
             </View>
           )}
-          {!!valuation.caveat && <Text style={s.small}>{valuation.caveat}</Text>}
+          {!!valuation.caveat && (
+            <Text style={[s.small, { color: colors.faint, lineHeight: 19 }]}>
+              {valuation.caveat}
+            </Text>
+          )}
         </View>
       ) : (
         <Text style={s.muted}>{t("research.noValuation")}</Text>
       )}
 
-      <SectionLabel>{t("research.risks")}</SectionLabel>
-      {report.risks.length ? (
-        report.risks.map((risk) => (
-          <Text key={risk} style={[s.text, { fontSize: 13 }]}>
-            · {risk}
+      <SectionLabel no={4}>{t("research.financials")}</SectionLabel>
+      <View style={reportFrame}>
+        {visibleEntries.map(([key, value], index) => (
+          <View
+            key={key}
+            style={[
+              s.between,
+              {
+                paddingHorizontal: space.sm,
+                minHeight: 34,
+                gap: space.xs,
+                borderTopWidth: index ? 1 : 0,
+                borderTopColor: colors.lineSoft,
+              },
+            ]}
+          >
+            <Text style={[reportType.tdLabel, { flex: 1 }]} numberOfLines={1}>
+              {FIN_KEYS[key] ? t(FIN_KEYS[key]) : key}
+            </Text>
+            <Text style={reportType.tdValue}>{displayValue(value)}</Text>
+          </View>
+        ))}
+      </View>
+      {financialEntries.length > 6 && (
+        <Pressable
+          accessibilityRole="button"
+          onPress={() => setShowAllFields((current) => !current)}
+          style={{ paddingVertical: space.compact }}
+        >
+          <Text style={[s.small, { color: colors.primaryStrong, fontWeight: "600" }]}>
+            {showAllFields
+              ? t("research.showLess")
+              : t("research.showAll", { count: financialEntries.length })}
           </Text>
-        ))
+        </Pressable>
+      )}
+      {statements && <StatementsView view={statements} />}
+      {report.unavailable.length > 0 && (
+        <View style={{ marginTop: space.xxs, gap: space.xxs }}>
+          {/* 字段名换成可读标题（总市值 / 市盈率 …），并在下一行说明含义：
+              这是数据源未覆盖、本次没取到的指标，不代表报告出错。 */}
+          <Text style={[s.small, { color: colors.muted }]}>
+            {`${t("research.unavailable")} · ${report.unavailable
+              .map((field) => finFieldLabel(field, t))
+              .join("、")}`}
+          </Text>
+          <Text style={[s.small, { color: colors.faint }]}>{t("research.unavailableHint")}</Text>
+        </View>
+      )}
+
+      <SectionLabel no={5}>{t("research.peers")}</SectionLabel>
+      {report.peers.length ? (
+        <View style={reportFrame}>
+          <View
+            style={[
+              s.row,
+              {
+                paddingHorizontal: space.sm,
+                minHeight: 32,
+                backgroundColor: colors.surfaceSoft,
+                borderBottomWidth: 1,
+                borderBottomColor: colors.lineSoft,
+              },
+            ]}
+          >
+            <Text style={[reportType.th, { width: 86 }]}>{t("research.reportSymbol")}</Text>
+            <Text style={[reportType.th, { flex: 1 }]}>{t("research.reportPeerName")}</Text>
+            <Text style={[reportType.th, { width: 70, textAlign: "right" }]}>
+              {t("research.finPrice")}
+            </Text>
+            <Text style={[reportType.th, { width: 64, textAlign: "right" }]}>
+              {t("research.finChangePercent")}
+            </Text>
+          </View>
+          {report.peers.map((peer, index) => (
+            <View
+              key={peer.symbol}
+              style={[
+                s.row,
+                {
+                  paddingHorizontal: space.sm,
+                  minHeight: 34,
+                  borderTopWidth: index ? 1 : 0,
+                  borderTopColor: colors.lineSoft,
+                },
+              ]}
+            >
+              <Text style={[reportType.tdValue, { width: 86 }]}>{peer.symbol}</Text>
+              <Text style={[reportType.tdLabel, { flex: 1 }]} numberOfLines={1}>
+                {localizedPeerName(peer)}
+              </Text>
+              <Text style={[reportType.tdValue, { width: 70, textAlign: "right" }]}>
+                {displayValue(peer.price)}
+              </Text>
+              <Text
+                style={[
+                  reportType.tdValue,
+                  {
+                    width: 64,
+                    textAlign: "right",
+                    color:
+                      peer.changePercent === undefined
+                        ? colors.faint
+                        : marketDirectionColor(directionOf(peer.changePercent)),
+                  },
+                ]}
+              >
+                {peer.changePercent === undefined
+                  ? (peer.error ?? "—")
+                  : formatPercent(peer.changePercent)}
+              </Text>
+            </View>
+          ))}
+        </View>
+      ) : (
+        <Text style={s.muted}>{t("research.noPeers")}</Text>
+      )}
+
+      <SectionLabel no={6}>{t("research.risks")}</SectionLabel>
+      {report.risks.length ? (
+        <View style={[reportFrame, { paddingHorizontal: space.sm }]}>
+          {report.risks.map((risk, index) => (
+            <View
+              key={risk}
+              style={[
+                s.row,
+                {
+                  alignItems: "flex-start",
+                  gap: space.xs,
+                  paddingVertical: space.tight,
+                },
+                index ? reportRowDivider : null,
+              ]}
+            >
+              <Text
+                style={[reportType.body, { fontSize: 13, lineHeight: 21, color: colors.muted }]}
+              >
+                ·
+              </Text>
+              <Text style={[reportType.body, { flex: 1, fontSize: 13, lineHeight: 21 }]}>
+                {risk}
+              </Text>
+            </View>
+          ))}
+        </View>
       ) : (
         <Text style={s.muted}>—</Text>
       )}
 
-      <SectionLabel>{t("research.sources")}</SectionLabel>
+      <SectionLabel no={7}>{t("research.sources")}</SectionLabel>
       {report.news.length ? (
-        report.news.map((item) => (
-          <Pressable
-            key={`src-${item.url}`}
-            accessibilityRole="link"
-            onPress={() => void Linking.openURL(item.url)}
-          >
-            <Text style={[s.small, { color: colors.primaryStrong }]} numberOfLines={1}>
-              {item.url}
-            </Text>
-          </Pressable>
-        ))
+        <View style={reportFrame}>
+          {report.news.map((item, index) => (
+            <Pressable
+              key={`src-${item.url}`}
+              accessibilityRole="link"
+              onPress={() => void Linking.openURL(item.url)}
+              style={({ pressed }) => [
+                { paddingHorizontal: space.sm, paddingVertical: space.tight },
+                index ? reportRowDivider : null,
+                pressed && { backgroundColor: colors.overlay1 },
+              ]}
+            >
+              <Text style={[reportType.tdLabel, { color: colors.primaryStrong }]} numberOfLines={1}>
+                {item.url}
+              </Text>
+            </Pressable>
+          ))}
+        </View>
       ) : (
         <Text style={s.muted}>{t("research.noNews")}</Text>
       )}
 
-      {/* 报告底部动作组：与正文章节用 16px 拉开，避免和「来源」列表贴在一起 */}
+      {/* 报告底部动作组：与正文章节用 1px 分隔线 + 大留白拉开，避免和「来源」列表贴在一起 */}
       <View
         style={{
           flexDirection: "row",
           flexWrap: "wrap",
           gap: space.tight,
-          marginTop: space.md,
+          marginTop: space.xl,
           paddingTop: space.md,
           borderTopWidth: 1,
-          borderTopColor: colors.lineSoft,
+          borderTopColor: colors.line,
         }}
       >
         <Button icon={FileText} onPress={onExport}>
@@ -1801,6 +1938,19 @@ export function SymbolDetailSheet({
       ]),
       statementsAsOf: t("research.statementsAsOf"),
       unavailableHint: t("research.unavailableHint"),
+      // 移植 EconSwarm 的新增章节标题（暂用内联中文，后续可迁入 i18n）。
+      financialQuality: "财务质量",
+      businessModel: "商业模式",
+      moat: "护城河",
+      growth: "成长性",
+      normalizedGrowth: "正常化增速",
+      governance: "公司治理",
+      intrinsicValue: "内在价值估算",
+      marketSentiment: "市场情绪",
+      safetyMargin: "安全边际",
+      decision: "决策结论",
+      monitor: "监控规则",
+      riskItems: "风险清单",
     };
   }
 

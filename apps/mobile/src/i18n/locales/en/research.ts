@@ -137,7 +137,7 @@ const research = {
   "research.generatedAt": "Generated",
   "research.overview": "Company overview",
   "research.financials": "Financials",
-  "research.news": "Recent news",
+  "research.news": "News",
   "research.peers": "Peer comparison",
   "research.valuation": "Valuation",
   "research.risks": "Risks",
