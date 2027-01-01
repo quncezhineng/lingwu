@@ -1022,15 +1022,6 @@ export function ChannelChatScreen({
             >
               {t("channels.chatEmptyDetail")}
             </Text>
-            {members.length > 0 && (
-              <View style={{ flexDirection: "row", marginTop: 4 }}>
-                {members.map((m, i) => (
-                  <View key={m.id} style={{ marginLeft: i ? -8 : 0 }}>
-                    <AgentOrb avatar={m.avatar} bot={agentBotConfig(m)} size={32} />
-                  </View>
-                ))}
-              </View>
-            )}
           </View>
         ) : (
           messages.map((msg) => {

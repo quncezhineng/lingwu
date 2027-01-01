@@ -73,7 +73,12 @@ import {
 } from "./icons";
 import { IdeasOverlay } from "./ideas-overlay";
 import { IosStack } from "./ios-stack";
-import { type BotPreview, type HomePreviews, latestReplyPreview } from "./mobile-bots";
+import {
+  type BotPreview,
+  type HomePreviews,
+  latestReplyPreview,
+  orderBotsByActivity,
+} from "./mobile-bots";
 import { MobileBotsHome } from "./mobile-bots-home";
 import { MOBILE_CONTROL } from "./mobile-chrome";
 import { ModalOverlay } from "./modal-overlay";
@@ -124,6 +129,14 @@ type ChannelMenuAnchor = {
   width: number;
   height: number;
 };
+
+/**
+ * 侧栏一行：Agent 或频道。置顶区与非置顶区都把两者混在一起按「最近回复时间」排序，
+ * 所以统一成同一种形状，方便一起排序、一起渲染。
+ */
+type RailEntry =
+  | { id: string; kind: "agent"; agent: AgentDefinition }
+  | { id: string; kind: "channel"; channel: Channel };
 
 /** 菜单行：置顶 / 取消置顶、进入设置、删除。 */
 function AgentMenuRow({
@@ -1103,39 +1116,6 @@ function AgentRail({
   const [pendingDeleteChannel, setPendingDeleteChannel] = useState<Channel>();
   const { agents, current, selectAgent, deleteAgent, setAgentPinned } = useAgentSpace();
   const { channels, currentChannelId, selectChannel, deleteChannel, updateChannel } = useChannels();
-  // 排序规则：系统内置默认 Agent 永远置顶 → 用户置顶的 → 其余（同组内保持创建顺序）。
-  const orderedAgents = useMemo(
-    () =>
-      [...agents].sort((a, b) => {
-        if (a.system !== b.system) return a.system ? -1 : 1;
-        const pinnedDiff = Number(!!b.pinned) - Number(!!a.pinned);
-        if (pinnedDiff !== 0) return pinnedDiff;
-        return 0;
-      }),
-    [agents],
-  );
-  // 列表分块：系统智能体独占最顶部；置顶 Agent 与置顶频道一起构成「置顶区」，
-  // 排在自然列表最前面，但永远不会盖过系统智能体。
-  const { systemAgents, pinnedAgents, restAgents } = useMemo(() => {
-    const system: AgentDefinition[] = [];
-    const pinned: AgentDefinition[] = [];
-    const rest: AgentDefinition[] = [];
-    for (const agent of orderedAgents) {
-      if (agent.system) system.push(agent);
-      else if (agent.pinned) pinned.push(agent);
-      else rest.push(agent);
-    }
-    return { systemAgents: system, pinnedAgents: pinned, restAgents: rest };
-  }, [orderedAgents]);
-  // 频道分块：置顶频道进入顶部置顶区，与置顶 Agent 并列；其余频道留在自然列表。
-  const { pinnedChannels, restChannels } = useMemo(() => {
-    const pinned: Channel[] = [];
-    const rest: Channel[] = [];
-    for (const channel of channels) {
-      (channel.pinned ? pinned : rest).push(channel);
-    }
-    return { pinnedChannels: pinned, restChannels: rest };
-  }, [channels]);
   const { navigate, open, workspace, api } = useWorkspace();
   const { data: agentData } = useAgentWorkspace();
   // 列表第二行的小字：Agent 取最近一条助手回复，频道取最近一条成员回复。
@@ -1175,6 +1155,32 @@ function AgentRail({
       alive = false;
     };
   }, [api, agentKey, channelKey, current.id, currentChannelId]);
+  // 排序规则：系统内置 Agent 永远在最上面 → 置顶区 → 非置顶区；
+  // 置顶区与非置顶区各自把「智能体 + 频道」混在一起，按最近一条回复时间倒序（越新越靠前）。
+  // 还没拉到预览（首帧）的条目没有 at，统一接在后面并保持原有顺序，避免列表跳动。
+  const { systemAgents, pinnedEntries, restEntries } = useMemo(() => {
+    const system: AgentDefinition[] = [];
+    const pinned: RailEntry[] = [];
+    const rest: RailEntry[] = [];
+    const activityAt: Record<string, string | undefined> = {};
+    for (const agent of agents) {
+      if (agent.system) {
+        system.push(agent);
+        continue;
+      }
+      activityAt[agent.id] = previews[agent.id]?.at;
+      (agent.pinned ? pinned : rest).push({ id: agent.id, kind: "agent", agent });
+    }
+    for (const channel of channels) {
+      activityAt[channel.id] = channelPreviews[channel.id]?.at;
+      (channel.pinned ? pinned : rest).push({ id: channel.id, kind: "channel", channel });
+    }
+    return {
+      systemAgents: system,
+      pinnedEntries: orderBotsByActivity(pinned, activityAt),
+      restEntries: orderBotsByActivity(rest, activityAt),
+    };
+  }, [agents, channels, previews, channelPreviews]);
   const unreadNotifications = unreadCount(agentData?.notifications);
   const accountNickname = workspace.profile.name.trim() || t("agentSpace.account");
   const choose = (agent: AgentDefinition) => {
@@ -1197,6 +1203,18 @@ function AgentRail({
     navigate("channel");
     onClose?.();
   };
+  /** 智能体行：置顶区与普通区复用同一渲染。 */
+  const renderAgent = (agent: AgentDefinition) => (
+    <AgentListItem
+      key={agent.id}
+      agent={agent}
+      active={agent.id === current.id && !currentChannelId}
+      preview={previews[agent.id]?.text}
+      detailed={!compact}
+      onPress={() => choose(agent)}
+      onOpenMenu={setMenuAnchor}
+    />
+  );
   /** 频道行：置顶区与普通区复用同一渲染，避免出现三份重复代码。 */
   const renderChannel = (channel: Channel) => (
     <ChannelListItem
@@ -1213,6 +1231,9 @@ function AgentRail({
       onOpenMenu={setChannelMenuAnchor}
     />
   );
+  /** 一行：Agent 与频道混排，按 kind 分派到各自的渲染。 */
+  const renderEntry = (entry: RailEntry) =>
+    entry.kind === "agent" ? renderAgent(entry.agent) : renderChannel(entry.channel);
   return (
     <View
       style={{
@@ -1311,58 +1332,24 @@ function AgentRail({
         showsVerticalScrollIndicator={false}
       >
         {/* 系统智能体永远在最顶部，不参与置顶，也不会被置顶项盖过。 */}
-        {systemAgents.map((agent) => (
-          <AgentListItem
-            key={agent.id}
-            agent={agent}
-            active={agent.id === current.id && !currentChannelId}
-            preview={previews[agent.id]?.text}
-            detailed={!compact}
-            onPress={() => choose(agent)}
-            onOpenMenu={setMenuAnchor}
-          />
-        ))}
+        {systemAgents.map(renderAgent)}
         {/*
          * 置顶区：置顶 Agent + 置顶频道，排在自然列表最上面（系统智能体之后）。
+         * 区内两者混排，按最近一条回复时间倒序（越新越靠前）。
          * 与 PC 端一致，手机抽屉里也不再铺灰底圆角卡，仅靠下方那条 1px 分隔线区分置顶区。
          */}
-        {(pinnedAgents.length > 0 || pinnedChannels.length > 0) && (
-          <View style={{ gap: 2 }}>
-            {pinnedAgents.map((agent) => (
-              <AgentListItem
-                key={agent.id}
-                agent={agent}
-                active={agent.id === current.id && !currentChannelId}
-                preview={previews[agent.id]?.text}
-                detailed={!compact}
-                onPress={() => choose(agent)}
-                onOpenMenu={setMenuAnchor}
-              />
-            ))}
-            {pinnedChannels.map(renderChannel)}
-          </View>
+        {pinnedEntries.length > 0 && (
+          <View style={{ gap: 2 }}>{pinnedEntries.map(renderEntry)}</View>
         )}
         {/*
          * 置顶区与下方自然列表之间的分隔线：只有两侧都真的有内容时才画，
          * 否则会在列表顶部或底部留一条悬空的线。
          */}
-        {(pinnedAgents.length > 0 || pinnedChannels.length > 0) &&
-          restAgents.length + restChannels.length > 0 && (
-            <View style={{ height: 1, marginVertical: space.xxs, backgroundColor: colors.line }} />
-          )}
-        {/* 频道与 Agent 的对话互斥，左侧栏也只高亮当前真正打开的那一个。 */}
-        {restAgents.map((agent) => (
-          <AgentListItem
-            key={agent.id}
-            agent={agent}
-            active={agent.id === current.id && !currentChannelId}
-            preview={previews[agent.id]?.text}
-            detailed={!compact}
-            onPress={() => choose(agent)}
-            onOpenMenu={setMenuAnchor}
-          />
-        ))}
-        {restChannels.map(renderChannel)}
+        {pinnedEntries.length > 0 && restEntries.length > 0 && (
+          <View style={{ height: 1, marginVertical: space.xxs, backgroundColor: colors.line }} />
+        )}
+        {/* 非置顶区：其余 Agent 与频道混排，同样按最近一条回复时间倒序。 */}
+        {restEntries.map(renderEntry)}
       </ScrollView>
       {compact && !desktopLikeCompactFooter ? (
         <View

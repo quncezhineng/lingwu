@@ -1,11 +1,5 @@
 /** 手机 bots 首页用的纯函数：最近一条消息、未读点和搜索过滤。 */
 
-export interface BotPreviewMessage {
-  role: string;
-  content?: unknown;
-  createdAt?: string;
-}
-
 export interface BotPreview {
   text: string;
   at?: string;
@@ -112,18 +106,6 @@ export function messagePreviewText(content: unknown): string {
       ? content
       : "";
   return stripMarkdownFlags(raw);
-}
-
-/** 取最后一条用户或助手正文。没有时间戳就不编一个。 */
-export function latestBotPreview(messages: readonly BotPreviewMessage[]): BotPreview | null {
-  for (let index = messages.length - 1; index >= 0; index -= 1) {
-    const message = messages[index];
-    if (!message || (message.role !== "user" && message.role !== "assistant")) continue;
-    const text = messagePreviewText(message.content);
-    if (!text) continue;
-    return message.createdAt ? { text, at: message.createdAt } : { text };
-  }
-  return null;
 }
 
 /**

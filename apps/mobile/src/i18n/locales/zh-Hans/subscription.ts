@@ -55,6 +55,7 @@ const subscription = {
   "subscription.ledgerConsume": "模型消耗",
   "subscription.ledgerExpire": "已过期",
   "subscription.ledgerInvite": "邀请奖励",
+  "subscription.ledgerPageLabel": "跳转到第 {page} 页",
 
   // —— 套餐订阅 ——
   "subscription.title": "套餐订阅",

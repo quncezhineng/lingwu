@@ -5,6 +5,108 @@
 
 ## 变更记录
 
+### 2027-01-01 · 左侧栏与手机悬浮首页统一按「最新回复时间」排序
+
+**背景**
+
+- PC 端左侧栏（`agent-product.tsx` 的 `AgentRail`）与手机端左侧悬浮首页（`mobile-bots-home.tsx` 的
+  `MobileBotsHome`）是同一批数据的两种呈现：智能体定义存在浏览器本地（`localStorage`），频道元数据存在
+  服务端（`/api/channels`），二者的「最近一条回复」都来自 `/api/home/previews` 批量接口。
+- 用户要求两端一致：**系统内置智能体永远排在最上面**；其余条目（智能体与频道混排）在「置顶区」与
+  「非置顶区」内**都按最新回复时间倒序**，回复越新越靠前。
+- 此前两端的实现并不一致：PC 侧栏已按上述规则排好，手机悬浮首页却用了**不同的预览口径**
+  （`latestBotPreview`，会把用户自己最后发的话也算作一条时间），且用内联 `Array.sort`（无 `at` 时的
+  次序、同 `at` 时的次序与 PC 不同）。同一份数据在两端会排出不同顺序。
+
+**处理**
+
+- [agent-product.tsx](../apps/mobile/src/agent-product.tsx)（PC 侧栏 `AgentRail`，含 `compact` 抽屉）：
+  - 新增 `RailEntry` 联合类型（`{ kind: "agent" } | { kind: "channel" }`），让智能体与频道能在同一个
+    数组里混排。
+  - 三区分组 memo（`systemAgents / pinnedEntries / restEntries`）：系统 Agent 先挑出单独成组；其余按
+    `pinned` 分入置顶区与非置顶区，并收集每条条目的活跃时间 `preview.at`（Agent 取
+    `previews[id].at`，频道取 `channelPreviews[id].at`），再交给共享助手 `orderBotsByActivity` 排序。
+  - Agent 预览改用 `latestReplyPreview(result.agents[threadId] ?? [])`（只取 `assistant` 回复），频道用
+    `latestReplyPreview(result.channels[id] ?? [], ["member"])`，与手机端口径对齐。
+  - 拆出 `renderAgent / renderChannel / renderEntry` 三个渲染助手，置顶区与非置顶区复用同一份，避免重复。
+- [mobile-bots-home.tsx](../apps/mobile/src/mobile-bots-home.tsx)（手机悬浮首页）：
+  - import 由 `latestBotPreview` 换成 `orderBotsByActivity`；`MobileHomeEntry` 去掉内联 `at` 字段。
+  - Agent 预览统一改为 `latestReplyPreview`（原 `latestBotPreview`）。
+  - `rows` useMemo 重写为「系统 / 置顶 / 非置顶」三分组，组内用 `orderBotsByActivity` 排序，与 PC 侧栏
+    完全同规则、同时间口径。
+- [mobile-bots.ts](../apps/mobile/src/mobile-bots.ts) 中的 `orderBotsByActivity` 为本次两端共用的排序助手
+  （有 `at` 的按 `at` 倒序，无 `at` 的接在后面并保持原顺序；因此元素必须带 `id`）。
+
+**验证**
+
+- `npx tsc --noEmit -p apps/mobile/tsconfig.json` 退出码 0；`npx biome check`（改动文件）无修复；
+  `node --test apps/mobile/test/mobile-bots.test.ts` → 5 pass / 0 fail。
+- 浏览器实测（Chrome DevTools MCP）：
+  - 手机宽 500×844 下 `mobile-bots-home` 条目顺序 = 桌面宽 1440×900 下左侧栏 `aria-label` 顺序，
+    逐条完全一致：小悟 → Coding Agent → Polymarket 团队 → 研究 Agent → 新能源研究 → 资产 Agent →
+    AI 产业研究 → 宏观 Agent → 比特币交易 Agent → Scout → Trader → Risk → Builder → 比特币策略团队 →
+    地产观察（共 15 条）。
+  - 系统 Agent「小悟」在两端恒居首；置顶的 Coding Agent 紧随其后；其余按各自最近回复时间倒序。
+- 数据佐证：`/api/home/previews` 中小悟线程最新 `2027-01-01T05:31:20Z`、研究 Agent `2026-12-26T21:09:43Z`、
+  Coding Agent `2026-12-08T11:59:27Z`、资产 Agent `2026-12-02T18:13:19Z`，与实测顺序吻合。
+
+**注意事项**
+
+- 排序时间口径统一为「**最近一条回复**」（Agent 取 `assistant`、频道取 `member`），不含用户自己最后发言的
+  时间；这既是「最新回复」的字面含义，也是两端能排出同一顺序的前提。若日后想改成「最近任意一条消息」，
+  两端必须同时改，否则顺序会再次分叉。
+- 首帧尚未拿到 `/api/home/previews` 时所有条目都没有 `at`，`orderBotsByActivity` 会保持原顺序接在后面，
+  避免列表在数据到达前后跳动。
+- 顺手清理了 `mobile-bots.ts` 中只被单测引用的 `latestBotPreview` 与其 `BotPreviewMessage` 类型，并删去
+  `mobile-bots.test.ts` 里对应的用例（预览文案现统一由 `latestReplyPreview` 负责）；同时把
+  `apps/server/src/app.ts` 中提及该函数的注释改为只提 `latestReplyPreview`。
+
+### 2027-01-01 · 频道详情页把「失效成员」标出来并支持清理
+
+**背景**
+
+- 频道元数据存在服务端（`/api/channels`），成员 Agent 却存在浏览器本地（`localStorage` 的
+  `lingwu.agent.space.v1.*`，按工作区分片），二者仅靠 `channel.agentIds` 关联。成员 Agent 被删除、
+  或创建频道的系统智能体写入了并未真正落地的成员 id 时，`agentIds` 里就会留下**解不出来的旧 id**。
+- 频道详情页的成员面板此前只渲染「能找到对应 Agent」的成员，这些悬空 id 会被静默丢弃——用户看不到、
+  也不知道频道里为什么少了人，更没法清理。上一轮把手机悬浮首页的成员数改成「只数真实存在的成员」后，
+  这种「数目吻合但详情页空空」的落差会更明显，需要在详情页把它们**显式标出来**。
+
+**处理**
+
+- [channel-settings-screen.tsx](../apps/mobile/src/channel-settings-screen.tsx)：
+  - `ChannelMembersPanel` 新增 `invalidIds`：从 `channel.agentIds` 中筛出在当前工作区 `agents` 里找不到
+    对应 Agent 的 id。
+  - 成员列表末尾新增失效成员渲染块：灰底（`colors.overlay2`）+ `Users` 图标占位 → 文案「失效成员」+
+    `StatusBadge tone="failed"`「已失效」→ 原始 id（`numberOfLines={1}`，`colors.faint`，便于排查来源）→
+    「移除」按钮（复用既有 `setRemoving` → `confirmRemove`，走 `updateChannel({ agentIds: 过滤后 })`），
+    并在末尾补一句说明文案解释「为何失效、可以删除清理」。
+  - 该组件顶部补 `const { agents } = useAgentSpace();`，并把左侧栏头部的成员数改为
+    `channel.agentIds.filter(id => agents.some(a => a.id === id)).length`，与左侧栏、频道列表、手机悬浮
+    首页统一口径（失效成员不计入）。
+- [zh-Hans/channels.ts](../apps/mobile/src/i18n/locales/zh-Hans/channels.ts) 与
+  [en/channels.ts](../apps/mobile/src/i18n/locales/en/channels.ts)：新增 `channels.invalidMember`、
+  `channels.invalidMemberBadge`、`channels.invalidMemberHint` 三组 key（中英各一份）。
+
+**验证**
+
+- `npx tsc --noEmit -p apps/mobile/tsconfig.json` 与 `npx biome check --write`（三个改动文件）均退出码 0。
+- 现网频道此时不含失效成员，为可视化验证，用 `POST /api/channels` 造了一条临时频道
+  「（临时）失效成员验证」（`agentIds = [资产 Agent, 研究 Agent, agent-missing-demo-0000]`）：
+  - 手机悬浮首页该频道显示「（临时）失效成员验证 (2)」——只有 2 位真实成员，假 id 未计入，口径正确。
+  - 经「更多 → 设置」进入频道详情页，成员区依次为「资产 Agent（组长）」「研究 Agent」，随后是
+    「失效成员 / 已失效 / agent-missing-demo-0000 / 移除」，底部说明文案正常展示（截图确认）。
+  - 点「移除」弹出「确定移除「失效成员」？智能体本身会保留。」，确认后该行消失，`agentIds` 落库为 2 人。
+- 验证后已 `DELETE /api/channels/c600c60a-...` 删除临时频道，页面重载确认列表恢复原状。
+
+**注意事项**
+
+- 「至少保留 2 位成员」的下限仍按**原始** `agentIds.length` 判断（含失效成员），因此当频道总 id 数为 2
+  （即使其中有失效成员）时，失效成员行也会一并禁用「移除」——这是刻意的：一次移除会让 `agentIds`
+  低于后端 `channelUpdateSchema` 的 `.min(2)` 而被拒绝。若后续希望放宽，需要连同后端校验一起调整。
+- 失效成员的「移除」提示文案用的是通用名「失效成员」（拿不到真实姓名），确认弹窗因此显示
+  「确定移除「失效成员」？」，属预期。
+
 ### 2027-01-01 · 系统智能体把「构建一个团队：A、B、C、D」可靠地落成真实智能体
 
 **背景**

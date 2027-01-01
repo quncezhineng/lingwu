@@ -167,7 +167,7 @@ function previewChannelMessage(
  * 入参用 `unknown`：会话历史返回的是 Rich Threads 的 ThreadMessage，比 AG-UI 的
  * `Message` 宽（多了 activity 等形态），按字段安全取值即可。
  *
- * 只保留「用户 / 助手」正文：预览文案（latestReplyPreview / latestBotPreview）只读这两种角色，
+ * 只保留「用户 / 助手」正文：预览文案（latestReplyPreview）只读回复角色，
  * 而工具结果、系统消息可能高达数 MB（例如 agent_status 的整份任务清单、桌面截图），
  * 带进预览会把响应体从几十 KB 撑到数 MB，是打开首页变慢的主因之一。
  */

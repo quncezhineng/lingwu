@@ -101,6 +101,7 @@ export function ChannelSettingsScreen({
   onTabIntentConsumed?: () => void;
 }) {
   const { t } = useTranslation();
+  const { agents } = useAgentSpace();
   const { updateChannel, deleteChannel } = useChannels();
   const { notify } = useWorkspace();
   const { width: windowWidth } = useWindowDimensions();
@@ -288,7 +289,15 @@ export function ChannelSettingsScreen({
                   {channel.name}
                 </Text>
                 <Text numberOfLines={1} style={[s.small, { fontSize: 11, color: colors.faint }]}>
-                  {t("channels.memberCount", { count: channel.agentIds.length })}
+                  {/*
+                   * 与左侧栏、手机悬浮首页同一口径：只数当前工作区里真实存在的成员，
+                   * 失效成员（见成员列表里的「已失效」标记）不计入。
+                   */}
+                  {t("channels.memberCount", {
+                    count: channel.agentIds.filter(
+                      (id) => !agents || agents.some((agent) => agent.id === id),
+                    ).length,
+                  })}
                 </Text>
               </View>
             </View>
@@ -420,6 +429,18 @@ function ChannelMembersPanel({ channel }: { channel: Channel }) {
       .filter((m): m is NonNullable<typeof m> => Boolean(m));
   }, [agents, channel.agentIds, currentLeaderId]);
 
+  /**
+   * 失效成员：`agentIds` 里在当前工作区中找不到对应 Agent 的 id。
+   *
+   * 频道元数据存在服务端、成员 Agent 存在本地，成员被删除或换了工作区后，这里会留下解不出来的
+   * 旧 id（例如系统智能体创建团队频道时写入、却并未真正落地的成员）。它们进不了上面的 `members`，
+   * 会被静默忽略——所以在下面单独列出来并标记为「失效」，让用户看得见、也能清理。
+   */
+  const invalidIds = useMemo(
+    () => channel.agentIds.filter((id) => !agents.some((agent) => agent.id === id)),
+    [agents, channel.agentIds],
+  );
+
   // 候选：尚未加入频道的智能体；频道上限 10 人，已满则不再提供可选项。
   const MAX_MEMBERS = 10;
   const remaining = Math.max(0, MAX_MEMBERS - channel.agentIds.length);
@@ -538,6 +559,48 @@ function ChannelMembersPanel({ channel }: { channel: Channel }) {
           </View>
         </View>
       ))}
+      {/* 失效成员排在正常成员之后，标记出来并允许移除清理。 */}
+      {invalidIds.map((id) => (
+        <View key={id} style={[s.row, { gap: 10, alignItems: "center" }]}>
+          {/* 没有对应的 Agent，渲染不出真实形象，用中性灰底 + 成员图标占位。 */}
+          <View
+            style={{
+              width: 30,
+              height: 30,
+              borderRadius: radius.full,
+              alignItems: "center",
+              justifyContent: "center",
+              backgroundColor: colors.overlay2,
+            }}
+          >
+            <Users size={15} color={colors.faint} />
+          </View>
+          <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+            <View style={[s.row, { gap: 6, alignItems: "center" }]}>
+              <Text style={[s.text, { fontWeight: "600", color: colors.muted }]}>
+                {t("channels.invalidMember")}
+              </Text>
+              <StatusBadge tone="failed" label={t("channels.invalidMemberBadge")} />
+            </View>
+            {/* 原始 id 一行略过，方便排查这条失效成员是从哪来的。 */}
+            <Text numberOfLines={1} style={[s.small, { color: colors.faint }]}>
+              {id}
+            </Text>
+          </View>
+          <Button
+            small
+            danger
+            icon={CircleMinus}
+            disabled={!canRemove({ id }) || busy}
+            onPress={() => setRemoving({ id, name: t("channels.invalidMember") })}
+          >
+            {t("channels.removeMember")}
+          </Button>
+        </View>
+      ))}
+      {invalidIds.length > 0 && (
+        <Text style={[s.small, { color: colors.faint }]}>{t("channels.invalidMemberHint")}</Text>
+      )}
       {atMinimum && (
         <Text style={[s.small, { color: colors.faint }]}>{t("channels.removeMemberMin")}</Text>
       )}

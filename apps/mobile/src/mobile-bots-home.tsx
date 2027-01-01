@@ -26,8 +26,8 @@ import {
 import {
   type BotPreview,
   type HomePreviews,
-  latestBotPreview,
   latestReplyPreview,
+  orderBotsByActivity,
 } from "./mobile-bots";
 import {
   attachWebRubberBand,
@@ -41,8 +41,8 @@ import { colors, fonts, radius, shadow, space } from "./theme";
 import { useWorkspace } from "./workspace";
 
 type MobileHomeEntry =
-  | { id: string; kind: "agent"; agent: AgentDefinition; at?: string }
-  | { id: string; kind: "channel"; channel: Channel; at?: string };
+  | { id: string; kind: "agent"; agent: AgentDefinition }
+  | { id: string; kind: "channel"; channel: Channel };
 
 /** 是否为「置顶区」条目：置顶的 Agent（系统智能体不算）或置顶频道。 */
 function isPinnedEntry(entry: MobileHomeEntry) {
@@ -377,7 +377,7 @@ export function MobileBotsHome({
         if (!active) return;
         const nextAgents: Record<string, BotPreview | null> = {};
         for (const agent of agents) {
-          nextAgents[agent.id] = latestBotPreview(result.agents[agent.threadId] ?? []);
+          nextAgents[agent.id] = latestReplyPreview(result.agents[agent.threadId] ?? []);
         }
         const nextChannels: Record<string, BotPreview | null> = {};
         for (const channel of channels) {
@@ -406,39 +406,33 @@ export function MobileBotsHome({
     return attachWebRubberBand(node);
   }, []);
 
+  // 与左侧栏（agent-product.tsx 的 AgentRail）同一套规则，两端的列表顺序必须一致：
+  // 系统内置智能体固定最前；其余按「置顶 / 非置顶」分组，组内智能体与频道混排，
+  // 按最近一条回复时间倒序（越新越靠前）；没有回复的接在后面并保持原有顺序。
   const rows = useMemo(() => {
-    const ranked: MobileHomeEntry[] = [
-      ...agents.map((agent) => ({
-        id: `agent:${agent.id}`,
-        kind: "agent" as const,
-        agent,
-        at: previews[agent.id]?.at,
-      })),
-      ...channels.map((channel) => ({
-        id: `channel:${channel.id}`,
-        kind: "channel" as const,
-        channel,
-        at: channelPreviews[channel.id]?.at,
-      })),
+    const activityAt: Record<string, string | undefined> = {};
+    const system: MobileHomeEntry[] = [];
+    const pinned: MobileHomeEntry[] = [];
+    const rest: MobileHomeEntry[] = [];
+    for (const agent of agents) {
+      const entry: MobileHomeEntry = { id: `agent:${agent.id}`, kind: "agent", agent };
+      if (agent.system) {
+        system.push(entry);
+        continue;
+      }
+      activityAt[entry.id] = previews[agent.id]?.at;
+      (agent.pinned ? pinned : rest).push(entry);
+    }
+    for (const channel of channels) {
+      const entry: MobileHomeEntry = { id: `channel:${channel.id}`, kind: "channel", channel };
+      activityAt[entry.id] = channelPreviews[channel.id]?.at;
+      (channel.pinned ? pinned : rest).push(entry);
+    }
+    return [
+      ...system,
+      ...orderBotsByActivity(pinned, activityAt),
+      ...orderBotsByActivity(rest, activityAt),
     ];
-    ranked.sort((left, right) => {
-      const leftSystem = left.kind === "agent" && left.agent.system;
-      const rightSystem = right.kind === "agent" && right.agent.system;
-      if (leftSystem !== rightSystem) return leftSystem ? -1 : 1;
-      const leftPinned =
-        left.kind === "agent"
-          ? Number(!!left.agent.pinned && !left.agent.system)
-          : Number(!!left.channel.pinned);
-      const rightPinned =
-        right.kind === "agent"
-          ? Number(!!right.agent.pinned && !right.agent.system)
-          : Number(!!right.channel.pinned);
-      if (leftPinned !== rightPinned) return rightPinned - leftPinned;
-      if (left.at && right.at && left.at !== right.at) return right.at.localeCompare(left.at);
-      if (left.at !== right.at) return left.at ? -1 : 1;
-      return left.id.localeCompare(right.id);
-    });
-    return ranked;
   }, [agents, channels, previews, channelPreviews]);
   // 置顶区与自然列表之间的分隔线落点，与左侧栏（agent-product.tsx 的 AgentRail）保持一致的逻辑：
   // 系统智能体固定在最顶部、不属于「置顶区」，所以跳过它，落到第一个既非系统也非置顶的条目
@@ -573,7 +567,13 @@ export function MobileBotsHome({
               }
               const { channel } = entry;
               const preview = channelPreviews[channel.id];
-              const label = `${channel.name} (${channel.agentIds.length})`;
+              // 成员数按「当前工作区里真实存在的 Agent」统计：频道存在服务端、Agent 存在本地，
+              // 成员 Agent 被删除或换了工作区后，agentIds 里会留下解不出来的旧 id。
+              // 直接取 agentIds.length 会把已不存在的成员也算进去（与左侧栏、频道列表的计数口径不一致）。
+              const memberCount = channel.agentIds.filter((id) =>
+                agents.some((agent) => agent.id === id),
+              ).length;
+              const label = `${channel.name} (${memberCount})`;
               const menuRef = { current: null as View | null };
               return (
                 <Fragment key={entry.id}>

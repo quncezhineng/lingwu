@@ -26,6 +26,10 @@ const channels = {
   "channels.removeMemberConfirm": 'Remove "{name}"? The Agent itself is kept.',
   "channels.removeMemberMin": "A channel needs at least 2 members — cannot remove more.",
   "channels.removeMemberSuccess": "Member removed.",
+  "channels.invalidMember": "Missing member",
+  "channels.invalidMemberBadge": "Missing",
+  "channels.invalidMemberHint":
+    "Invalid members no longer in this workspace — they cannot reply. Remove to clean up.",
   "channels.setLeader": "Set as lead",
   "channels.setLeaderSuccess": '"{name}" is now the channel lead.',
   "channels.nameRequired": "Give the channel a name.",
