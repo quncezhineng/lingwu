@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { Modal, Pressable, ScrollView, useWindowDimensions, View } from "react-native";
 import type { Channel } from "../../../packages/domain/src/channel";
 import { todayEnabled } from "../../../packages/domain/src/features";
@@ -43,6 +43,13 @@ import { useWorkspace } from "./workspace";
 type MobileHomeEntry =
   | { id: string; kind: "agent"; agent: AgentDefinition; at?: string }
   | { id: string; kind: "channel"; channel: Channel; at?: string };
+
+/** 是否为「置顶区」条目：置顶的 Agent（系统智能体不算）或置顶频道。 */
+function isPinnedEntry(entry: MobileHomeEntry) {
+  return entry.kind === "agent"
+    ? !!entry.agent.pinned && !entry.agent.system
+    : !!entry.channel.pinned;
+}
 
 type CreateEntryAnchor = {
   x: number;
@@ -433,6 +440,15 @@ export function MobileBotsHome({
     });
     return ranked;
   }, [agents, channels, previews, channelPreviews]);
+  // 置顶区与自然列表之间的分隔线落点，与左侧栏（agent-product.tsx 的 AgentRail）保持一致的逻辑：
+  // 系统智能体固定在最顶部、不属于「置顶区」，所以跳过它，落到第一个既非系统也非置顶的条目
+  // （= 自然列表的第一条）上；只有置顶区与自然列表都真的有内容时才画线，避免留下悬空的线。
+  const dividerIndex = useMemo(() => {
+    if (!rows.some(isPinnedEntry)) return -1;
+    return rows.findIndex(
+      (entry) => !isPinnedEntry(entry) && !(entry.kind === "agent" && entry.agent.system),
+    );
+  }, [rows]);
   const nickname = workspace.profile.name.trim() || t("agentSpace.account");
   const unreadNotifications = unreadCount(data?.notifications);
   const edge = 16;
@@ -461,23 +477,117 @@ export function MobileBotsHome({
               {t("agentSpace.noBotMessages")}
             </Text>
           ) : (
-            rows.map((entry) => {
+            rows.map((entry, index) => {
+              // 分隔线作为对应行的兄弟节点渲染（而不是塞进行内），这样不会挤到行内绝对定位的「更多」按钮。
+              const divider =
+                index === dividerIndex ? (
+                  <View
+                    style={{ height: 1, marginVertical: space.xxs, backgroundColor: colors.line }}
+                  />
+                ) : null;
               if (entry.kind === "agent") {
                 const { agent } = entry;
                 const preview = previews[agent.id];
                 const label = agent.name;
                 const menuRef = { current: null as View | null };
                 return (
-                  <View key={entry.id} style={{ position: "relative" }}>
+                  <Fragment key={entry.id}>
+                    {divider}
+                    <View style={{ position: "relative" }}>
+                      <Pressable
+                        testID={`mobile-bot-${agent.id}`}
+                        accessibilityRole="button"
+                        accessibilityLabel={label}
+                        onPress={() => onOpenBot(agent)}
+                        style={({ pressed }) => ({
+                          minHeight: 64,
+                          paddingLeft: space.xs,
+                          paddingRight: 40,
+                          paddingVertical: space.sm,
+                          borderRadius: radius.card,
+                          flexDirection: "row",
+                          alignItems: "center",
+                          gap: space.sm,
+                          backgroundColor: pressed ? colors.overlay1 : "transparent",
+                        })}
+                      >
+                        <AgentOrb avatar={agent.avatar} bot={agentBotConfig(agent)} size={40} />
+                        <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+                          <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+                            <Text
+                              numberOfLines={1}
+                              style={{
+                                flex: 1,
+                                fontFamily: fonts.serif,
+                                fontSize: 15,
+                                lineHeight: 21,
+                                fontWeight: "600",
+                                color: colors.text,
+                              }}
+                            >
+                              {label}
+                            </Text>
+                          </View>
+                          <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+                            <Text
+                              numberOfLines={1}
+                              style={{ flex: 1, fontSize: 12, lineHeight: 18, color: colors.muted }}
+                            >
+                              {preview?.text || t("agentSpace.noBotMessages")}
+                            </Text>
+                          </View>
+                        </View>
+                      </Pressable>
+                      <Pressable
+                        ref={(node) => {
+                          menuRef.current = node;
+                        }}
+                        testID={`mobile-bot-more-${agent.id}`}
+                        accessibilityRole="button"
+                        accessibilityLabel={t("ui.moreActions")}
+                        accessibilityHint={agent.name}
+                        hitSlop={4}
+                        onPress={(event) => {
+                          event.stopPropagation();
+                          menuRef.current?.measureInWindow((x, y, width, height) => {
+                            setAgentMenuAnchor({ agent, x, y, width, height });
+                          });
+                        }}
+                        style={({ pressed }) => ({
+                          position: "absolute",
+                          top: 10,
+                          right: 8,
+                          width: 28,
+                          height: 28,
+                          borderRadius: radius.badge,
+                          alignItems: "center",
+                          justifyContent: "center",
+                          backgroundColor: pressed ? colors.overlay2 : "transparent",
+                        })}
+                      >
+                        <MoreHorizontal size={15} color={colors.muted} />
+                      </Pressable>
+                    </View>
+                  </Fragment>
+                );
+              }
+              const { channel } = entry;
+              const preview = channelPreviews[channel.id];
+              const label = `${channel.name} (${channel.agentIds.length})`;
+              const menuRef = { current: null as View | null };
+              return (
+                <Fragment key={entry.id}>
+                  {divider}
+                  <View style={{ position: "relative" }}>
                     <Pressable
-                      testID={`mobile-bot-${agent.id}`}
+                      testID={`mobile-channel-${channel.id}`}
                       accessibilityRole="button"
-                      accessibilityLabel={label}
-                      onPress={() => onOpenBot(agent)}
+                      accessibilityLabel={channel.name}
+                      onPress={() => onOpenChannel(channel)}
                       style={({ pressed }) => ({
-                        minHeight: 64,
+                        minHeight: 72,
                         paddingLeft: space.xs,
-                        paddingRight: 40,
+                        paddingRight: 44,
                         paddingVertical: space.sm,
                         borderRadius: radius.card,
                         flexDirection: "row",
@@ -486,7 +596,18 @@ export function MobileBotsHome({
                         backgroundColor: pressed ? colors.overlay1 : "transparent",
                       })}
                     >
-                      <AgentOrb avatar={agent.avatar} bot={agentBotConfig(agent)} size={40} />
+                      <View
+                        style={{
+                          width: 40,
+                          height: 40,
+                          borderRadius: radius.full,
+                          alignItems: "center",
+                          justifyContent: "center",
+                          backgroundColor: colors.sky,
+                        }}
+                      >
+                        <ChannelOrb channel={channel} size={36} />
+                      </View>
                       <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
                         <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
                           <Text
@@ -494,8 +615,8 @@ export function MobileBotsHome({
                             style={{
                               flex: 1,
                               fontFamily: fonts.serif,
-                              fontSize: 15,
-                              lineHeight: 21,
+                              fontSize: 16,
+                              lineHeight: 22,
                               fontWeight: "600",
                               color: colors.text,
                             }}
@@ -503,37 +624,35 @@ export function MobileBotsHome({
                             {label}
                           </Text>
                         </View>
-                        <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-                          <Text
-                            numberOfLines={1}
-                            style={{ flex: 1, fontSize: 12, lineHeight: 18, color: colors.muted }}
-                          >
-                            {preview?.text || t("agentSpace.noBotMessages")}
-                          </Text>
-                        </View>
+                        <Text
+                          numberOfLines={1}
+                          style={{ flex: 1, fontSize: 12, lineHeight: 18, color: colors.muted }}
+                        >
+                          {preview?.text || t("agentSpace.noBotMessages")}
+                        </Text>
                       </View>
                     </Pressable>
                     <Pressable
                       ref={(node) => {
                         menuRef.current = node;
                       }}
-                      testID={`mobile-bot-more-${agent.id}`}
+                      testID={`mobile-channel-more-${channel.id}`}
                       accessibilityRole="button"
                       accessibilityLabel={t("ui.moreActions")}
-                      accessibilityHint={agent.name}
+                      accessibilityHint={channel.name}
                       hitSlop={4}
                       onPress={(event) => {
                         event.stopPropagation();
                         menuRef.current?.measureInWindow((x, y, width, height) => {
-                          setAgentMenuAnchor({ agent, x, y, width, height });
+                          setChannelMenuAnchor({ channel, x, y, width, height });
                         });
                       }}
                       style={({ pressed }) => ({
                         position: "absolute",
                         top: 10,
                         right: 8,
-                        width: 28,
-                        height: 28,
+                        width: 26,
+                        height: 26,
                         borderRadius: radius.badge,
                         alignItems: "center",
                         justifyContent: "center",
@@ -543,97 +662,7 @@ export function MobileBotsHome({
                       <MoreHorizontal size={15} color={colors.muted} />
                     </Pressable>
                   </View>
-                );
-              }
-              const { channel } = entry;
-              const preview = channelPreviews[channel.id];
-              const label = `${channel.name} (${channel.agentIds.length})`;
-              const menuRef = { current: null as View | null };
-              return (
-                <View key={entry.id} style={{ position: "relative" }}>
-                  <Pressable
-                    testID={`mobile-channel-${channel.id}`}
-                    accessibilityRole="button"
-                    accessibilityLabel={channel.name}
-                    onPress={() => onOpenChannel(channel)}
-                    style={({ pressed }) => ({
-                      minHeight: 72,
-                      paddingLeft: space.xs,
-                      paddingRight: 44,
-                      paddingVertical: space.sm,
-                      borderRadius: radius.card,
-                      flexDirection: "row",
-                      alignItems: "center",
-                      gap: space.sm,
-                      backgroundColor: pressed ? colors.overlay1 : "transparent",
-                    })}
-                  >
-                    <View
-                      style={{
-                        width: 40,
-                        height: 40,
-                        borderRadius: radius.full,
-                        alignItems: "center",
-                        justifyContent: "center",
-                        backgroundColor: colors.sky,
-                      }}
-                    >
-                      <ChannelOrb channel={channel} size={36} />
-                    </View>
-                    <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-                      <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-                        <Text
-                          numberOfLines={1}
-                          style={{
-                            flex: 1,
-                            fontFamily: fonts.serif,
-                            fontSize: 16,
-                            lineHeight: 22,
-                            fontWeight: "600",
-                            color: colors.text,
-                          }}
-                        >
-                          {label}
-                        </Text>
-                      </View>
-                      <Text
-                        numberOfLines={1}
-                        style={{ flex: 1, fontSize: 12, lineHeight: 18, color: colors.muted }}
-                      >
-                        {preview?.text || t("agentSpace.noBotMessages")}
-                      </Text>
-                    </View>
-                  </Pressable>
-                  <Pressable
-                    ref={(node) => {
-                      menuRef.current = node;
-                    }}
-                    testID={`mobile-channel-more-${channel.id}`}
-                    accessibilityRole="button"
-                    accessibilityLabel={t("ui.moreActions")}
-                    accessibilityHint={channel.name}
-                    hitSlop={4}
-                    onPress={(event) => {
-                      event.stopPropagation();
-                      menuRef.current?.measureInWindow((x, y, width, height) => {
-                        setChannelMenuAnchor({ channel, x, y, width, height });
-                      });
-                    }}
-                    style={({ pressed }) => ({
-                      position: "absolute",
-                      top: 10,
-                      right: 8,
-                      width: 26,
-                      height: 26,
-                      borderRadius: radius.badge,
-                      alignItems: "center",
-                      justifyContent: "center",
-                      backgroundColor: pressed ? colors.overlay2 : "transparent",
-                    })}
-                  >
-                    <MoreHorizontal size={15} color={colors.muted} />
-                  </Pressable>
-                </View>
+                </Fragment>
               );
             })
           )}

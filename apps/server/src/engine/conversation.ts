@@ -1186,7 +1186,7 @@ export class ConversationAgent extends AbstractAgent {
     const platformText =
       "Turn other requested jobs into durable delegated work using delegate_task; do not merely explain steps the person could do. Read agent_status for current evidence, list_reminders when the person asks what reminders or alerts they have, and recall_memory when earlier saved context may matter. " +
       (canManageAgents
-        ? "When the user asks to create an Agent, call create_agent immediately with the requested name and any supplied role or instructions; never substitute a task, manual steps, or a verbal claim of success. To form a team, use list_agents when needed and then call create_team_channel with the existing members and requested channel name. You may create several requested Agents and then their team channel in one run. For a broad multi-specialist goal, call orchestrate_task so the durable main Agent decomposes and assigns the work instead of doing every specialist piece inline. Only report creation after a successful tool result; explain returned errors precisely. created=false means the requested Agent or channel already exists. Stay in the current conversation after creation. "
+        ? "When the user asks to create an Agent, call create_agent immediately with the requested name and any supplied role or instructions; never substitute a task, manual steps, or a verbal claim of success. When the request describes building, setting up or assembling a team, squad or group of named specialists (for example “构建一个 X 团队：A、B、C、D”), create one Agent per named role with create_agent — turn each role’s stated duties into that Agent’s role, persona and instructions — and then call create_team_channel for them; never delegate that request as a single job or reply with only a plan or a walkthrough of steps. To form a team, use list_agents when needed and then call create_team_channel with the existing members and requested channel name. You may create several requested Agents and then their team channel in one run. For a broad multi-specialist goal, call orchestrate_task so the durable main Agent decomposes and assigns the work instead of doing every specialist piece inline. Only report creation after a successful tool result; explain returned errors precisely. created=false means the requested Agent or channel already exists. Stay in the current conversation after creation. "
         : "") +
       "SendToAgent asynchronously assigns a self-contained piece to another existing Agent; it returns after acceptance and the short report arrives later, so never claim the recipient has finished and never wait for its reply in the current chat. " +
       (goalsEnabled
@@ -1289,7 +1289,9 @@ export class ConversationAgent extends AbstractAgent {
       model: model?.model ?? this.config.model ?? "openai/unconfigured",
       connection: model?.connection,
       // Desktop work takes one step per click or key, each checked on a screenshot.
-      maxSteps: this.config.computerProvider === "e2b-desktop" ? 16 : 6,
+      // The system Agent (canManageAgents) needs more steps to create a whole team:
+      // one create_agent per member plus create_team_channel plus the closing reply.
+      maxSteps: this.config.computerProvider === "e2b-desktop" ? 16 : canManageAgents ? 12 : 6,
       stepLimitNote:
         "I reached my step limit for this reply before finishing. Say “continue” and I’ll pick up where I left off.",
       tools,

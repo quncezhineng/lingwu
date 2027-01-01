@@ -56,6 +56,21 @@ test("追问建议提示词：突出用户提问与助手回复，更早的轮�
   assert.match(prompt, /用户刚才的提问\n贵州茅台12-22放量上涨的原因是什么？/);
   assert.match(prompt, /助手刚才的回复\n主要是资金面与消息面的共振。/);
   assert.match(prompt, /更早的对话/);
+  // 没传记忆时不应出现记忆段落。
+  assert.doesNotMatch(prompt, /用户的长期记忆/);
+});
+
+test("追问建议提示词：把用户长期记忆作为出题背景带入", () => {
+  const turns: FollowUpTurn[] = [{ role: "assistant", content: "茅台今日放量上涨。" }];
+  const prompt = suggestionPrompt(turns, ["我重仓持有贵州茅台", "偏好白酒与新能源板块"]);
+  assert.match(prompt, /## 用户的长期记忆/);
+  assert.match(prompt, /- 我重仓持有贵州茅台/);
+  assert.match(prompt, /- 偏好白酒与新能源板块/);
+  // 记忆段落排在提问/回复之前，先给模型背景。
+  assert.ok(prompt.indexOf("用户的长期记忆") < prompt.indexOf("助手刚才的回复"));
+  // 空白记忆被过滤，不会产生空的条目。
+  const blank = suggestionPrompt(turns, ["  ", ""]);
+  assert.doesNotMatch(blank, /用户的长期记忆/);
 });
 
 async function makeServer(t: TestContext) {
@@ -94,7 +109,15 @@ async function makeServer(t: TestContext) {
     assert.equal(response.status, 200, await response.clone().text());
     return (await response.json()) as { suggestions: string[] };
   };
-  return { server, post };
+  const saveMemory = async (text: string) => {
+    const response = await server.app.request("/api/agent/memories", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ text }),
+    });
+    assert.equal(response.status, 201, await response.clone().text());
+  };
+  return { server, post, saveMemory };
 }
 
 test("追问建议：无消息时直接返回空，不触发模型", async (t) => {
@@ -152,4 +175,28 @@ test("追问建议：模型可用时回三条追问，失败时降级为空", as
   ]);
   // 提示词里必须带上这一轮的提问与回复，模型才有具体对象可问。
   assert.match(requests[0]?.body ?? "", /12-22放量上涨的原因是什么/);
+});
+
+test("追问建议：提示词带上用户的全部长期记忆", async (t) => {
+  const { server, post, saveMemory } = await makeServer(t);
+  t.mock.method(server.workspace.models, "resolve", async () => ({
+    model: "openai/fixture",
+    configured: true,
+    source: "server" as const,
+  }));
+  await saveMemory("我重仓持有贵州茅台");
+  await saveMemory("偏好白酒与新能源板块");
+  const { requests } = await modelFixture(t, () => undefined, {
+    assistantText: () => '["茅台仓位要不要减？","白酒板块还有机会吗？","新能源怎么看？"]',
+  });
+  await post({
+    messages: [
+      { role: "user", content: "分析一下贵州茅台" },
+      { role: "assistant", content: "茅台今日放量上涨。" },
+    ],
+  });
+  const body = requests[0]?.body ?? "";
+  assert.match(body, /用户的长期记忆/);
+  assert.match(body, /我重仓持有贵州茅台/);
+  assert.match(body, /偏好白酒与新能源板块/);
 });

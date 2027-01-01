@@ -1322,20 +1322,12 @@ function AgentRail({
             onOpenMenu={setMenuAnchor}
           />
         ))}
-        {/* 置顶区：置顶 Agent + 置顶频道，排在自然列表最上面（系统智能体之后）。 */}
+        {/*
+         * 置顶区：置顶 Agent + 置顶频道，排在自然列表最上面（系统智能体之后）。
+         * 与 PC 端一致，手机抽屉里也不再铺灰底圆角卡，仅靠下方那条 1px 分隔线区分置顶区。
+         */}
         {(pinnedAgents.length > 0 || pinnedChannels.length > 0) && (
-          <View
-            style={{
-              gap: 2,
-              ...(compact
-                ? {
-                    padding: 4,
-                    borderRadius: radius.control,
-                    backgroundColor: colors.overlay1,
-                  }
-                : null),
-            }}
-          >
+          <View style={{ gap: 2 }}>
             {pinnedAgents.map((agent) => (
               <AgentListItem
                 key={agent.id}

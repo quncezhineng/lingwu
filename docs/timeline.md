@@ -5,6 +5,128 @@
 
 ## 变更记录
 
+### 2027-01-01 · 系统智能体把「构建一个团队：A、B、C、D」可靠地落成真实智能体
+
+**背景**
+
+- 用户在系统智能体（小悟）里发了一段「为 5 分钟『比特币涨还是跌』市场构建一个 Polymarket 团队：
+  Scout、Trader、Risk 和 Builder……」的诉求，期望它创建这 4 个智能体，但整段回复里一个都没创建。
+- 根因是**意图识别**：平台基础规则里第一条是「把任务交给 `delegate_task`」，而创建智能体的硬性指引
+  （`When the user asks to create an Agent…`）只覆盖「明确要求创建 Agent」的措辞。用户这类「构建/搭建一个
+  团队，并列出若干命名角色」的说法被模型当成了「一个待委派的任务」或「一份方案」，于是走了
+  `delegate_task` 或只回了一段计划，而非调用 `create_agent`。此外单聊步数上限为 6，一旦真的去创建
+  4 个智能体 + 1 个团队频道（5 次工具步 + 1 次收尾），余量过小。
+
+**决策**
+
+- 只改服务端单聊提示词与步数上限，不动工具契约、不动前端：`create_agent` / `create_team_channel`
+  的实现、Schema、返回结构完全不变。
+
+**处理**
+
+- [conversation.ts](../apps/server/src/engine/conversation.ts)：
+  - 在 `canManageAgents` 分支的平台文案中，`create_agent` 指引后新增一条明确规则：当请求是
+    「构建/搭建/组建一个团队、小队或命名专家群（示例『构建一个 X 团队：A、B、C、D』）」时，为每个命名角色
+    各调一次 `create_agent`（并把角色描述的职责写进该 Agent 的 role/persona/instructions），随后调
+    `create_team_channel`；**不得**把该请求当成单个任务委派，也**不得**只回一段计划或步骤说明。
+  - 单聊 `maxSteps`：`e2b-desktop ? 16 : 6` → `e2b-desktop ? 16 : canManageAgents ? 12 : 6`。
+    只有系统智能体（`canManageAgents`）放宽，普通智能体仍为 6；创建 4 个智能体 + 频道 + 收尾也够用。
+
+**验证**
+
+- `npx tsx --import ./tests/setup.ts --test tests/agent-management.test.ts` 全绿（6/6）；其中
+  `system chat really creates an Agent and then its team channel` 仍断言系统提示词命中
+  `call create_agent immediately`，且 `create_agent → create_team_channel` 正常落库。
+- 系统智能体的 `platform` 段由 4210 字符增至 5406 字符（新增团队规则），`prompt.report` 各档未触发降级。
+- `npx tsc --noEmit -p tsconfig.json` 退出码 0；`npx biome check apps/server/src/engine/conversation.ts` 退出码 0。
+
+**注意事项**
+
+- 这是**提示词层**的意图识别修复：是否真的创建仍取决于模型是否遵循。若线上仍出现「只给方案不创建」，
+  下一步可考虑在服务端对「构建团队」类意图做规则化前置（如未产生 `create_agent` 工具调用时补一次强提示），
+  但本次不改主链路，避免过度工程。
+- 普通业务智能体不受影响：它们不挂载 `create_agent` / `create_team_channel`，步数上限仍为 6。
+
+### 2027-01-01 · 追问建议改为结合「最新回复 + 用户最新提问 + 用户全部记忆」生成
+
+**背景**
+- 智能体对话（[chat.tsx](../apps/mobile/src/chat.tsx)）与频道对话（[channel-chat.tsx](../apps/mobile/src/channel-chat.tsx)）
+  的最新一条回复下方都会展示三条追问建议，由服务端 `/api/suggestions` 现想。
+- 原提示词只喂「用户刚才的提问 + 助手刚才的回复 + 更早的对话」，出的题不贴用户自己
+  的持仓与关注点。用户要求把「用户所有的记忆内容」也作为出题依据。
+
+**决策**
+- 只改服务端，前端组件与接口契约不变（仍只回传最近几轮消息）：记忆由服务端按登录用户
+  （`owner`）自行读取，避免前端多传一份、也天然保证了记忆的作用域与隐私边界。
+
+**处理**
+- [suggestions.ts](../apps/server/src/engine/suggestions.ts)：
+  - `suggestionPrompt(turns, memories)` 新增第二个入参：记忆按新→旧取最近 `MAX_MEMORY_ITEMS`（15）条、
+    单条裁剪 `MAX_MEMORY_CHARS`（120）字，作为 `## 用户的长期记忆` 段落插在提问/回复之前当背景。
+  - `SuggestFollowUpsInput` 新增可选 `memories`；`suggestFollowUps` 透传给提示词。
+  - SYSTEM 增加一条要求：当这一轮与用户自己关注的标的或仓位相关时，优先顺着他的仓位与关注点出题。
+- [suggestion-routes.ts](../apps/server/src/engine/suggestion-routes.ts)：
+  - 模型可用后读取 `service.db.list(owner, "memories")`，过滤空文本、按 `createdAt` 新→旧排序，
+    取正文数组传给 `suggestFollowUps`。条数与字符上限在提示词侧兜底，路由不做截断。
+
+**验证**
+- `npx tsx --import ./tests/setup.ts --test tests/suggestions.test.ts` 全绿（9/9），新增两条用例：
+  ① `suggestionPrompt` 携带记忆时输出记忆段落、空白记忆被过滤、记忆段排在回复段之前；
+  ② 通过 `/api/agent/memories` 写入两条记忆后打 `/api/suggestions`，断言模型请求体里带上
+  `用户的长期记忆` 与两条记忆正文。
+- `npx tsc --noEmit` 退出码 0；`npx biome check` 三个改动文件退出码 0。
+
+**注意事项**
+- 记忆注入是「背景」而非「强制」，模型仍以这一轮的具体对象为主出题；记忆过多时按新→旧截断，
+  不会无限膨胀提示词预算。
+- 沿用原有降级策略：模型不可用 / 超时 / 解析失败一律返回空数组，前端不展示，不影响对话主链路。
+
+### 2027-01-01 · 手机悬浮首页置顶区与自然列表之间补一条分隔线
+
+**背景**
+
+- 电脑端左侧栏（[agent-product.tsx](../apps/mobile/src/agent-product.tsx) 的 `AgentRail`）把列表分成三段：
+  系统智能体 → 置顶区（置顶 Agent + 置顶频道）→ 其余 Agent + 频道，并在置顶区与自然列表之间有一条
+  1px 分隔线（见下方「左侧栏置顶区与自然列表之间补一条分隔线」）。
+- 手机端左侧悬浮页（[mobile-bots-home.tsx](../apps/mobile/src/mobile-bots-home.tsx)）的首页列表
+  虽是同一套排序（系统智能体 → 置顶 → 其余），但缺这条线，置顶项与自然列表在视觉上连成一片、
+  看不出「哪里是置顶」。用户要求「跟 PC 端一样」补上。
+
+**处理**
+
+- [mobile-bots-home.tsx](../apps/mobile/src/mobile-bots-home.tsx)：
+  - 新增辅助函数 `isPinnedEntry(entry)`：判定某条目是否属于「置顶区」——置顶的 Agent（系统智能体
+    `agent.system` 不算）或置顶频道 `channel.pinned`。
+  - 新增 `dividerIndex` `useMemo`：先要求列表里确实存在置顶项，再取「第一个既非置顶、也非系统智能体」
+    的条目下标（即自然列表的第一条）；找不到时返回 `-1`，不画线，避免留下悬空的线。
+  - `rows.map` 由原来的直接返回行，改为 `(entry, index) => ...`：当 `index === dividerIndex` 时，
+    把 1px 分隔线（`height: 1`、`marginVertical: space.xxs`、`backgroundColor: colors.line`）
+    作为该行的**兄弟节点**用 `Fragment` 渲染。
+- 分隔线刻意放在行外而非行内：列表行内部有一个绝对定位的「更多」按钮（`position:"absolute"; right:8`），
+  线若塞进行内会把它往下挤；作为兄弟节点渲染则只占自身高度，不影响任何现有行样式。
+- 分割线样式与 PC `AgentRail` 完全一致（同 1px 高度、同 `colors.line`、同 `marginVertical: space.xxs`）。
+- 同时同步手机端抽屉（`AgentRail` 的 `compact` 分支）：去掉置顶区原先的灰底圆角卡
+  （`padding:4` + `radius.control` + `colors.overlay1`），只保留 `gap:2` 的容器，使手机抽屉与 PC 端
+  观感完全一致——仅靠那条 1px 分隔线区分置顶区。
+
+**验证**
+
+- 浏览器（`localhost:8081`）实测：手机首页（视口宽 500）置顶项与下一自然项之间出现一条
+  1px 分隔线，DOM 实测 `{ top: 291, backgroundColor: rgb(230,230,230), width: 484 }`，位置正确
+  （置顶项 `top 222`、下一自然项 `top 296`）；取消置顶后线随之消失。
+- 浏览器实测（视口宽 900、打开左侧抽屉）全页已无 `rgba(48,48,48,0.045)`（`colors.overlay1`）灰底卡，
+  置顶区与自然列表之间仍有 1px 分隔线（DOM 实测 `{ left: 20, top: 250, width: 311 }`）。
+- `npx tsc --noEmit -p apps/mobile/tsconfig.json` 退出码 0；
+  `npx biome check apps/mobile/src/mobile-bots-home.tsx apps/mobile/src/agent-product.tsx` 退出码 0。
+
+**注意事项**
+
+- 只加在置顶区与自然列表之间；系统智能体与置顶区之间**没有**加线（与 PC 端一致，系统智能体本就固定
+  在最顶部、不属于「另一组置顶项」）。
+- 落点判定与 PC `AgentRail` 对齐：跳过系统智能体，线永远画在「自然列表第一条」之前。
+- 手机抽屉里置顶区的灰底圆角卡本次已按「与 PC 一致」去掉；两处（手机首页列表、手机抽屉）现均为
+  「无色块 + 一条线」的置顶区呈现。
+
 ### 2027-01-01 · 移动端悬浮首页与 bot 首页整体紧凑化
 
 **背景**
@@ -435,31 +557,37 @@
 - 频道头像（`ChannelAvatarId`）不走形象系统，仍由 `ChannelStack` 渲染，`bot` 对其无效。
 - 新增字段一律 `.strict()`，前后端与旧客户端需同步；旧数据经 `normalizeAgent` / `agentBotConfig` 兜底为默认形象。
 
-### 2026-12-31 · 左侧栏顶部「新建」改为纯圆形「+」（与手机首页同款）
+### 2026-12-31 · 左侧栏顶部「新建」改为纯图标「+」（与手机首页同款）
 
 **背景**
 
 - 上一条把左侧栏（`AgentRail`）顶部右端的「+ 新建」做成「带 + 图标的文字胶囊」。
-- 用户希望与手机首页完全一致：改成**纯圆形「+」图标按钮**（不带「新建」文字），
+- 用户希望与手机首页完全一致：改成**纯「+」图标按钮**（不带「新建」文字），
   点击仍要弹出原来「新建 Agent / 新建频道」的选择菜单。
+- 初版按「纯圆形毛玻璃按钮」实现（`mobileGlassStyle` + `radius.full` + `colors.primaryStrong`）；
+  随后用户要求**去掉图标外的圆边框**，再把图标颜色**改成与左侧通知 / 搜索一致**，遂定型为下述纯图标形态。
 
 **处理**
 
 - [agent-product.tsx](../apps/mobile/src/agent-product.tsx)：
-  - 顶部「+ 新建」按钮改为 `34×34` 的**纯圆形毛玻璃按钮**（`mobileGlassStyle` + `radius.full`），
-    只保留 `Plus` 图标（`size 18`，颜色 `colors.primaryStrong`），去掉文字标签。
+  - 顶部「+ 新建」按钮改为 `34×34` 的**纯图标按钮**：`width/height:34`、`alignItems/justifyContent:center`、
+    按下时 `opacity 0.6`，**无背景、无描边、无圆角、无阴影**；只保留 `Plus` 图标
+    （`size 18`、`strokeWidth 2`、颜色 `colors.muted`，与通知 `Bell`、搜索 `Search` 同色），去掉文字标签。
   - 点击逻辑不变：仍是 `measureInWindow` 记下按钮窗口坐标 → 打开 `CreateEntryMenu`
     （内含「新建 Agent / 新建频道」两项），因此功能与之前完全一致。
-  - 补上 `mobileGlassStyle` 的导入（`./mobile-chrome`）。
+  - 不再需要 `mobileGlassStyle`（毛玻璃圆底是初版形态，最终已按要求去掉）。
 
 **验证**
 
+- 浏览器（`localhost:8081`）实测：`rail-create-entry` DOM 尺寸 `34×34`、`backgroundColor rgba(0,0,0,0)`、
+  `border 0px`、`borderRadius 0px`、`boxShadow none`、图标 `svg stroke rgb(105,105,105)`
+  （= `#696969` = `colors.muted`，与通知 / 搜索图标一致）。
 - `npx tsc --noEmit -p apps/mobile/tsconfig.json` 退出码 0；`biome check` 对该文件无告警。
 
 **注意事项**
 
-- 与手机首页（`MobileBotsHome`）的纯圆「+」（`testID="mobile-bots-create"`）保持同款视觉；
-  侧栏这枚用 `testID="rail-create-entry"` 便于区分两处入口。
+- 与手机首页（`MobileBotsHome`）的纯圆「+」入口保持同款视觉；侧栏这枚用 `testID="rail-create-entry"`
+  便于区分两处入口。
 - 菜单对齐方向仍贴按钮右缘（见下一条记录），圆形按钮据此仍能正确展开在按钮下方。
 
 ### 2026-12-31 · 左侧栏顶部改为「通知 + 搜索 + 新建」，去掉品牌 logo
